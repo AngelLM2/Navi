@@ -15,6 +15,8 @@ public static class Screen2 {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Box box);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     public static IntPtr Shown(uint wanted) {
         IntPtr found = IntPtr.Zero;
@@ -42,6 +44,21 @@ function Save-Screen($name) {
     $pen.Dispose(); $picture.Dispose()
 }
 
+# The corners, 8 pixels in, and the middle of the left side: what color each has now.
+function Get-Colors($box) {
+    $places = @(
+        @(($box.Left + 8), ($box.Top + 8)), @(($box.Right - 9), ($box.Top + 8)),
+        @(($box.Left + 8), ($box.Bottom - 9)), @(($box.Right - 9), ($box.Bottom - 9)),
+        @(($box.Left + 8), [int](($box.Top + $box.Bottom) / 2)))
+    $dot = New-Object System.Drawing.Bitmap 1, 1
+    $pen = [System.Drawing.Graphics]::FromImage($dot)
+    foreach ($place in $places) {
+        $pen.CopyFromScreen($place[0], $place[1], 0, 0, $dot.Size)
+        $dot.GetPixel(0, 0).Name
+    }
+    $pen.Dispose(); $dot.Dispose()
+}
+
 function Wait-Shown($wanted, $what) {
     foreach ($i in 1..60) {
         $shown = [Screen2]::Shown($navi.Id) -ne [IntPtr]::Zero
@@ -59,8 +76,19 @@ try {
     Save-Screen '1-aberto'
     $front = [Screen2]::GetForegroundWindow() -eq [Screen2]::Shown($navi.Id)
     Write-Host "in front: $front"
+    $box = New-Object Screen2+Box
+    [Screen2]::GetWindowRect([Screen2]::Shown($navi.Id), [ref]$box) | Out-Null
+    $with = Get-Colors $box
     [Screen2]::Press(0x1B)                  # Esc
-    if ($front) { Wait-Shown $false 'Esc hides it' }
+    if ($front) {
+        Wait-Shown $false 'Esc hides it'
+        Start-Sleep 1
+        $without = Get-Colors $box
+        Write-Host "with Navi: $with; without: $without"
+        if ("$($with[0..3])" -ne "$($without[0..3])") { throw 'failed: the corners are not round' }
+        if ($with[4] -eq $without[4]) { throw 'failed: the window was not drawn' }
+        Write-Host 'ok: what is behind shows at the corners'
+    }
     [Screen2]::Press(0x11, 0x10, 0x20)      # Ctrl+Shift+Space
     Wait-Shown $true 'the hotkey shows it'
     Start-Sleep 1

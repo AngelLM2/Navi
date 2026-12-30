@@ -1,4 +1,4 @@
-//! What depends on the system: where the window goes, its corners and edge, whether things move.
+//! What depends on the system: where the window goes, its frame, whether things move.
 
 use slint::winit_030::winit::window::Window;
 
@@ -15,7 +15,7 @@ pub struct Place {
 mod system {
     use super::{Place, Window};
 
-    pub fn dress(_window: &Window, _edge: slint::Color) {}
+    pub fn undress(_window: &Window) {}
 
     pub fn place(window: &Window) -> Option<Place> {
         let monitor = window.current_monitor()?;
@@ -40,9 +40,10 @@ mod system {
     use std::mem::size_of_val;
 
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::{COLORREF, HWND, POINT};
+    use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::Graphics::Dwm::{
-        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+        DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -62,18 +63,17 @@ mod system {
 
     fn set<T>(window: HWND, attribute: DWMWINDOWATTRIBUTE, value: &T) {
         // SAFETY: `value` lives through the call, and its size is the one given.
-        // Windows 10 has neither of them: the window is square there, and that is fine.
+        // Windows 10 has neither of them, and nothing to take off.
         let _ = unsafe {
             DwmSetWindowAttribute(window, attribute, std::ptr::from_ref(value).cast(), size_of_val(value) as u32)
         };
     }
 
-    /// Windows 11's round corners (and with them its shadow), and an edge in the rice's color.
-    pub fn dress(window: &Window, edge: slint::Color) {
+    /// Without the corners and the edge Windows 11 gives: Navi draws its own, rounder.
+    pub fn undress(window: &Window) {
         if let Some(window) = handle(window) {
-            let edge = COLORREF(u32::from_le_bytes([edge.red(), edge.green(), edge.blue(), 0]));
-            set(window, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND);
-            set(window, DWMWA_BORDER_COLOR, &edge);
+            set(window, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_DONOTROUND);
+            set(window, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
         }
     }
 
@@ -114,4 +114,4 @@ mod system {
     }
 }
 
-pub use system::{dress, motion, place};
+pub use system::{motion, place, undress};

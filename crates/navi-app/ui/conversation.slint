@@ -41,15 +41,15 @@ component Code inherits Rectangle {
     in property <string> language;
     callback copy(string);
     private property <bool> copied;
-    border-radius: Metrics.radius;
+    border-radius: Metrics.card-radius;
     background: Theme.panel;
     clip: true;
 
     VerticalLayout {
-        padding-left: 14px;
-        padding-right: 6px;
-        padding-top: 4px;
-        padding-bottom: 12px;
+        padding-left: 20px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 16px;
 
         HorizontalLayout {
             height: 34px;
@@ -158,20 +158,29 @@ export component PermissionCard inherits Rectangle {
     callback allow;
     callback allow-always;
     callback refuse;
-    background: Theme.panel;
-    height: inside.preferred-height;
+    preferred-height: inside.preferred-height + 12px;
+    height: self.preferred-height;
 
     // Its edge says how serious it is.
     Rectangle {
-        x: 0;
-        width: 4px;
-        background: root.view.danger != "" ? Theme.alert : Theme.accent;
+        x: 12px;
+        y: 0;
+        width: root.width - 24px;
+        height: inside.preferred-height;
+        border-radius: 26px;
+        border-width: 2px;
+        border-color: root.view.danger != "" ? Theme.alert : Theme.accent;
+        background: Theme.panel;
     }
 
     inside := VerticalLayout {
+        x: 12px;
+        y: 0;
+        width: root.width - 24px;
+        height: self.preferred-height;
         padding: 18px;
-        padding-left: 24px;
-        padding-right: 24px;
+        padding-left: 22px;
+        padding-right: 22px;
         spacing: 12px;
 
         HorizontalLayout {
@@ -205,15 +214,16 @@ export component PermissionCard inherits Rectangle {
 
         if root.view.arguments != "": Rectangle {
             height: min(150px, arguments.preferred-height + 20px);
-            border-radius: Metrics.radius;
+            border-radius: 16px;
             background: Theme.bg;
             clip: true;
             ScrollView {
                 min-height: 0px;
+                bar-end: 12px;
                 arguments := Text {
-                    x: 12px;
+                    x: 16px;
                     y: 10px;
-                    width: parent.width - 24px;
+                    width: parent.width - 32px;
                     text: root.view.arguments;
                     color: Theme.ink;
                     font-family: Theme.mono-font;
@@ -234,7 +244,7 @@ export component PermissionCard inherits Rectangle {
         arguments-size := Text {
             visible: false;
             height: 0px;
-            width: root.width - 72px;
+            width: root.width - 100px;
             text: root.view.arguments;
             font-family: Theme.mono-font;
             font-size: 12.5px;
@@ -307,11 +317,11 @@ export component ExchangeView inherits VerticalLayout {
         alignment: end;
         Rectangle {
             max-width: 520px;
-            border-radius: 16px;
+            border-radius: 21px;
             background: Theme.panel;
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
+                padding-left: 18px;
+                padding-right: 18px;
                 padding-top: 10px;
                 padding-bottom: 10px;
                 Text {

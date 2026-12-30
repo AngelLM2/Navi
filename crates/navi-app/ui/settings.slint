@@ -120,11 +120,11 @@ component RiceTile inherits Pressable {
     width: 50px;
     height: 38px;
     label: root.rice.name;
-    ring-radius: 13px;
+    ring-radius: 19px;
     accessible-item-selected: root.selected;
 
     Rectangle {
-        border-radius: 12px;
+        border-radius: 19px;
         border-width: root.selected ? 2.5px : 1px;
         border-color: root.selected ? Theme.accent : root.has-hover ? Theme.dim : root.rice.line;
         background: root.rice.bg;
@@ -358,11 +358,11 @@ component VoicePage inherits VerticalLayout {
     }
 
     for model in root.view.models: Rectangle {
-        border-radius: Metrics.radius;
+        border-radius: Metrics.card-radius;
         background: Theme.panel;
         HorizontalLayout {
             padding: 14px;
-            padding-left: 16px;
+            padding-left: 20px;
             spacing: 10px;
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -525,11 +525,11 @@ component ToolsPage inherits VerticalLayout {
     }
 
     for server in root.view.servers: Rectangle {
-        border-radius: Metrics.radius;
+        border-radius: Metrics.card-radius;
         background: Theme.panel;
         HorizontalLayout {
             padding: 12px;
-            padding-left: 16px;
+            padding-left: 20px;
             spacing: 10px;
             VerticalLayout {
                 horizontal-stretch: 1;

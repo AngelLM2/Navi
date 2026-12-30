@@ -82,7 +82,8 @@ export component Button inherits Pressable {
     preferred-width: content.preferred-width;
     height: root.large ? 48px : Metrics.control;
     vertical-stretch: 0;
-    border-radius: Metrics.radius;
+    ring-radius: self.height / 2;
+    border-radius: self.height / 2;
     border-width: root.primary ? 0px : 1px;
     border-color: root.has-hover ? Theme.dim : Theme.line;
     background: root.primary ? (root.pressed ? Theme.accent.mix(Theme.bg, 80%) : root.has-hover ? Theme.accent.mix(Theme.ink, 86%) : Theme.accent)
@@ -91,7 +92,7 @@ export component Button inherits Pressable {
     animate background, border-color { duration: Theme.quick; }
 
     content := HorizontalLayout {
-        padding-left: root.large ? 22px : 16px;
+        padding-left: root.large ? 24px : 19px;
         padding-right: self.padding-left;
         spacing: 8px;
         alignment: center;
@@ -167,11 +168,11 @@ export global Tip {
 
 export component TipLayer inherits Rectangle {
     if Tip.text != "": Rectangle {
-        width: tip-text.preferred-width + 20px;
+        width: tip-text.preferred-width + 26px;
         height: 30px;
-        x: max(6px, min(root.width - self.width - 6px, Tip.x - self.width / 2));
+        x: max(14px, min(root.width - self.width - 14px, Tip.x - self.width / 2));
         y: Tip.bottom + 6px + self.height > root.height ? Tip.top - 6px - self.height : Tip.bottom + 6px;
-        border-radius: 8px;
+        border-radius: 15px;
         background: Theme.ink;
         tip-text := Text {
             text: Tip.text;
@@ -455,8 +456,8 @@ export component LineEdit inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 13px;
-        padding-right: 13px;
+        padding-left: 18px;
+        padding-right: 18px;
         spacing: 9px;
 
         if root.icon.width > 0: VerticalLayout {
@@ -600,8 +601,8 @@ export component ComboBox inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 10px;
+        padding-left: 18px;
+        padding-right: 14px;
         spacing: 6px;
 
         Text {
@@ -652,7 +653,7 @@ export component ComboBox inherits Rectangle {
                 for text[i] in root.model: Rectangle {
                     y: i * root.option-height;
                     height: root.option-height;
-                    border-radius: 8px;
+                    border-radius: 15px;
                     background: i == root.current-index ? Theme.accent : option.has-hover ? Theme.line : transparent;
                     accessible-role: AccessibleRole.list-item;
                     accessible-label: text;
@@ -662,8 +663,8 @@ export component ComboBox inherits Rectangle {
                     }
 
                     Text {
-                        x: 9px;
-                        width: parent.width - 18px;
+                        x: 13px;
+                        width: parent.width - 26px;
                         text: text;
                         color: i == root.current-index ? Theme.on : Theme.ink;
                         font-size: 14px;
@@ -695,7 +696,7 @@ export component Segmented inherits Rectangle {
     height: 46px;
     vertical-stretch: 0;
     horizontal-stretch: 0;
-    border-radius: 13px;
+    border-radius: 23px;
     background: Theme.panel;
     opacity: root.enabled ? 1 : 0.42;
     accessible-role: AccessibleRole.radio-group;
@@ -731,7 +732,7 @@ export component Segmented inherits Rectangle {
         for text[i] in root.model: Rectangle {
             horizontal-stretch: 1;
             min-width: label.preferred-width + 28px;
-            border-radius: 10px;
+            border-radius: 20px;
             background: i == root.current-index ? Theme.accent : option.has-hover ? Theme.line.transparentize(40%) : transparent;
             animate background { duration: Theme.quick; }
             accessible-role: AccessibleRole.radio-button;
@@ -764,12 +765,13 @@ export component Segmented inherits Rectangle {
 
     FocusRing {
         shown: focus-scope.has-focus;
-        radius: 13px;
+        radius: 23px;
     }
 }
 
 // A page that scrolls, with a thin bar at the side while there is more to see.
 export component ScrollView inherits Rectangle {
+    in property <length> bar-end: 4px;      // where the bar ends, for a round corner under it
     in-out property <length> content-y <=> area.content-y;
     out property <length> visible-width: area.width;
     out property <length> visible-height: area.height;
@@ -793,12 +795,12 @@ export component ScrollView inherits Rectangle {
         visible: self.needed;
 
         thumb := Rectangle {
-            property <length> run: parent.height - 8px - self.height;
+            property <length> run: parent.height - 4px - root.bar-end - self.height;
             property <length> hidden: max(1px, area.content-height - area.height);
             x: (parent.width - self.width) / 2;
             y: 4px + self.run * clamp(-area.content-y / self.hidden, 0, 1);
             width: grab.has-hover || grab.pressed ? 6px : 4px;
-            height: max(36px, (parent.height - 8px) * min(1, area.height / max(1px, area.content-height)));
+            height: max(36px, (parent.height - 4px - root.bar-end) * min(1, area.height / max(1px, area.content-height)));
             border-radius: self.width / 2;
             background: grab.has-hover || grab.pressed ? Theme.dim : Theme.line;
         }

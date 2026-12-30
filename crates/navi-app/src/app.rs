@@ -293,7 +293,7 @@ impl App {
 
     /// At the top of the screen the person is on, in its scale.
     fn settle(&self, window: &winit::window::Window) {
-        desktop::dress(window, self.window.get_look().line);
+        desktop::undress(window);
         if let Some(place) = desktop::place(window) {
             let room = (place.height as f32 / place.scale - 2.0 * GAP).min(TALLEST);
             self.window.set_room(room);
@@ -352,9 +352,7 @@ impl App {
     }
 
     fn wear(&self) {
-        let look = view::look(Rice::find(&self.settings.borrow().rice));
-        self.window.window().with_winit_window(|window| desktop::dress(window, look.line));
-        self.window.set_look(look);
+        self.window.set_look(view::look(Rice::find(&self.settings.borrow().rice)));
     }
 
     fn copy(&self, text: &str) {

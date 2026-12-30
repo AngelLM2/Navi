@@ -1,6 +1,5 @@
 //! Draws the window without a screen, in the states that matter, into pictures:
-//! `cargo run -p navi-app --example preview -- <folder>`. The colors, texts and sizes are the real ones;
-//! round corners and the shadow are Windows' own and do not show here.
+//! `cargo run -p navi-app --example preview -- <folder>`. The colors, texts and sizes are the real ones.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -15,9 +14,9 @@ use navi_app::ui::{
 use navi_app::view;
 use navi_core::conversation::{Part, ToolUse, UseState};
 use navi_core::theme::Rice;
-use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalSize, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedString, VecModel};
+use slint::{ComponentHandle, LogicalSize, ModelRc, PhysicalSize, PlatformError, SharedString, VecModel};
 
 thread_local! {
     static NOW: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
@@ -36,6 +35,9 @@ impl Platform for Screen {
 }
 
 const SCALE: f32 = 2.0;
+/// What shows around the window, for its corners to be seen.
+const AROUND: usize = 48;
+const WALL: [u8; 3] = [118, 132, 160];
 
 struct Studio {
     screen: Rc<MinimalSoftwareWindow>,
@@ -58,9 +60,9 @@ impl Studio {
         }
     }
 
-    fn draw(&self) -> Vec<Rgb8Pixel> {
+    fn draw(&self) -> Vec<PremultipliedRgbaColor> {
         let size = self.screen.size();
-        let mut pixels = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
+        let mut pixels = vec![PremultipliedRgbaColor::default(); (size.width * size.height) as usize];
         self.screen.request_redraw();
         self.screen.draw_if_needed(|renderer| {
             renderer.render(&mut pixels, size.width as usize);
@@ -72,9 +74,17 @@ impl Studio {
         self.wait(600);
         let size = self.screen.size();
         let pixels = self.draw();
-        let mut encoder = png::Encoder::new(std::fs::File::create(file)?, size.width, size.height);
+        let (width, height) = (size.width as usize, size.height as usize);
+        let (whole_width, whole_height) = (width + 2 * AROUND, height + 2 * AROUND);
+        let mut bytes = WALL.repeat(whole_width * whole_height);
+        for (index, pixel) in pixels.iter().enumerate() {
+            let at = 3 * ((index / width + AROUND) * whole_width + index % width + AROUND);
+            for (byte, color) in bytes[at..at + 3].iter_mut().zip([pixel.red, pixel.green, pixel.blue]) {
+                *byte = color + (u16::from(*byte) * u16::from(255 - pixel.alpha) / 255) as u8;
+            }
+        }
+        let mut encoder = png::Encoder::new(std::fs::File::create(file)?, whole_width as u32, whole_height as u32);
         encoder.set_color(png::ColorType::Rgb);
-        let bytes: Vec<u8> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
         encoder.write_header()?.write_image_data(&bytes)?;
         println!("{} {}x{}", file.display(), size.width, size.height);
         Ok(())

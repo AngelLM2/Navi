@@ -91,7 +91,7 @@ export component AppWindow inherits Window {
     icon: @image-url("icon.png");
     no-frame: true;
     always-on-top: true;
-    background: Theme.bg;
+    background: transparent;    // the corners: what is seen is `panel`
     default-font-family: Theme.text-font;
     width: 680px;
     min-height: root.header-height;
@@ -231,6 +231,11 @@ export component AppWindow inherits Window {
     }
 
     dye := Dye { }
+
+    panel := Rectangle {
+        border-radius: min(self.height / 2, Metrics.window-radius);
+        background: Theme.bg;
+    }
 
     keys := FocusScope {
         focus-on-click: false;
@@ -484,7 +489,9 @@ export component AppWindow inherits Window {
             clip: true;
 
             Rectangle {
+                x: 24px;
                 y: 0;
+                width: parent.width - 48px;
                 height: 1px;
                 background: Theme.line;
             }
@@ -496,6 +503,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 1px;
                 visible: !root.in-settings;
+                bar-end: 26px;
 
                 function go-to-end() {
                     self.content-y = min(0px, self.visible-height - self.content-height);
@@ -546,6 +554,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 1px;
                 visible: root.in-settings;
+                bar-end: 26px;
                 settings-page := SettingsPage {
                     width: parent.width;
                     view: root.settings;
@@ -565,6 +574,7 @@ export component AppWindow inherits Window {
 
     // Its own edge, in the rice's color.
     Rectangle {
+        border-radius: panel.border-radius;
         border-width: 1px;
         border-color: Theme.line;
     }
