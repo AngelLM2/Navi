@@ -1,0 +1,231 @@
+//! Answers that need tools: who asks, who allows, what runs and what goes back.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use futures::future::BoxFuture;
+use navi_core::agent::{Decision, Event, Report, answer};
+use navi_core::chat::{ChatError, Ending, Target};
+use navi_core::conversation::{Conversation, UseState};
+use navi_core::provider::Provider;
+use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, Toolbox};
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+
+/// Gives one of `answers` to each request, and keeps what was asked.
+async fn provider(answers: Vec<(u16, String)>) -> (Target, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let endpoint = Some(format!("http://{}/v1/", listener.local_addr().expect("its address")));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    tokio::spawn(async move {
+        for (status, answer) in answers {
+            let (mut socket, _) = listener.accept().await.expect("a request");
+            let mut request = Vec::new();
+            let mut buffer = [0; 65_536];
+            let body = loop {
+                let read = socket.read(&mut buffer).await.expect("read");
+                request.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&request).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head.lines().find_map(|line| {
+                        line.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok()
+                    });
+                    if body.len() >= length.unwrap_or(0) {
+                        break body.to_owned();
+                    }
+                }
+                assert!(read > 0, "the request was cut");
+            };
+            kept.lock().expect("kept").push(serde_json::from_str(&body).expect("json"));
+            let kind = if status == 200 { "text/event-stream" } else { "application/json" };
+            let head = format!("HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\nconnection: close\r\n\r\n");
+            socket.write_all(format!("{head}{answer}").as_bytes()).await.expect("answered");
+            socket.shutdown().await.expect("closed");
+        }
+    });
+    let target = Target { provider: Provider::OpenAi, model: "m".into(), key: Some("k".into()), endpoint };
+    (target, asked)
+}
+
+fn says(text: &str) -> (u16, String) {
+    let words = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+    let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]});
+    (200, format!("data: {words}\n\ndata: {end}\n\ndata: [DONE]\n\n"))
+}
+
+fn calls(calls: &[(&str, Value)]) -> (u16, String) {
+    let calls: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, arguments))| {
+            json!({"index": index, "id": format!("c{index}"), "type": "function",
+                   "function": {"name": name, "arguments": arguments.to_string()}})
+        })
+        .collect();
+    let call = json!({"choices": [{"index": 0, "delta": {"content": "Vou ver. ", "tool_calls": calls}}]});
+    let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
+    (200, format!("data: {call}\n\ndata: {end}\n\ndata: [DONE]\n\n"))
+}
+
+#[derive(Default)]
+struct House {
+    ran: Mutex<Vec<String>>,
+}
+
+impl ToolSource for House {
+    fn tools(&self) -> Vec<ToolInfo> {
+        let open = ToolInfo::new("casa", "abrir", "Opens a door", json!({"type": "object", "properties": {}}));
+        let look = ToolInfo {
+            permission: Permission::Free,
+            ..ToolInfo::new("casa", "olhar", "Looks", json!({"type": "object", "properties": {}}))
+        };
+        vec![open, look]
+    }
+
+    fn call(&self, name: &str, arguments: Map<String, Value>) -> BoxFuture<'_, ToolOutput> {
+        self.ran.lock().expect("ran").push(format!("{name} {}", Value::Object(arguments.clone())));
+        let picture = Picture { kind: "image/png".into(), base64: "QUJD".into() };
+        let look = name == "olhar";
+        let stopped = arguments.contains_key("pare");
+        Box::pin(async move {
+            let pictures = if look { vec![picture] } else { Vec::new() };
+            ToolOutput { text: "feito".into(), pictures, stopped, ..ToolOutput::default() }
+        })
+    }
+
+    fn danger(&self, _name: &str, arguments: &Map<String, Value>) -> BoxFuture<'_, Option<String>> {
+        let safe = arguments.get("porta").and_then(Value::as_str) == Some("cofre");
+        Box::pin(async move { safe.then(|| "É o cofre.".to_owned()) })
+    }
+}
+
+struct Seen {
+    result: Result<Report, ChatError>,
+    asked: Vec<Value>,
+    ran: Vec<String>,
+    questions: Vec<String>,
+    states: Vec<UseState>,
+    text: String,
+}
+
+async fn run(answers: Vec<(u16, String)>, granted: &[&str], decisions: Vec<Decision>) -> Seen {
+    let (target, asked) = provider(answers).await;
+    let house = Arc::new(House::default());
+    let sources: [Arc<dyn ToolSource>; 1] = [house.clone()];
+    let toolbox = Toolbox::new(&[], &sources, BTreeSet::new());
+    let mut conversation = Conversation::default();
+    conversation.ask("abra", Vec::new());
+    let (events, mut news) = mpsc::unbounded_channel();
+    let granted = granted.iter().map(|grant| (*grant).to_owned()).collect();
+    let answering = tokio::spawn(answer(target, conversation.messages(), toolbox, granted, events));
+    let (mut questions, mut states, mut text) = (Vec::new(), Vec::new(), String::new());
+    let mut decisions = decisions.into_iter();
+    while let Some(event) = news.recv().await {
+        match event {
+            Event::Piece(piece) => text.push_str(&piece),
+            Event::Question(question) => {
+                questions.push(format!("{} | {} | {:?}", question.title, question.arguments, question.danger));
+                if let Some(decision) = decisions.next() {
+                    question.answer.send(decision).expect("it waits");
+                }
+            }
+            Event::ToolStarted(tool) => states.push(tool.state),
+            Event::ToolEnded(_, state) => states.push(state),
+        }
+    }
+    let result = answering.await.expect("no panic");
+    let asked = asked.lock().expect("asked").clone();
+    let ran = house.ran.lock().expect("ran").clone();
+    Seen { result, asked, ran, questions, states, text }
+}
+
+fn last_message(asked: &Value) -> &Value {
+    asked["messages"].as_array().and_then(|messages| messages.last()).expect("a message")
+}
+
+#[tokio::test]
+async fn an_allowed_tool_runs_and_its_answer_goes_back() {
+    let seen =
+        run(vec![calls(&[("casa__abrir", json!({"porta": "sala"}))]), says("Abri.")], &[], vec![Decision::Once]).await;
+    let report = seen.result.expect("an answer");
+    assert_eq!(report.ending, Ending::Whole);
+    assert_eq!(report.work.len(), 3, "the call, its answer, the words");
+    assert_eq!(seen.text, "Vou ver. Abri.");
+    assert_eq!(seen.ran, ["abrir {\"porta\":\"sala\"}"]);
+    assert_eq!(seen.questions, ["abrir | porta: sala | None"]);
+    assert_eq!(seen.states, [UseState::Running, UseState::Done]);
+    assert_eq!(seen.asked[0]["tools"].as_array().map(Vec::len), Some(2));
+    let back = last_message(&seen.asked[1]);
+    assert_eq!((back["role"].as_str(), back["tool_call_id"].as_str()), (Some("tool"), Some("c0")));
+    assert!(back["content"].to_string().contains("feito"), "{back}");
+}
+
+#[tokio::test]
+async fn a_refused_tool_does_not_run() {
+    for decisions in [vec![Decision::No], Vec::new()] {
+        let seen = run(vec![calls(&[("casa__abrir", json!({}))]), says("Tudo bem.")], &[], decisions).await;
+        assert!(seen.result.is_ok());
+        assert!(seen.ran.is_empty(), "no answer is a no");
+        assert_eq!(seen.states, [UseState::Refused]);
+        assert!(last_message(&seen.asked[1])["content"].to_string().contains("did not allow"));
+    }
+}
+
+#[tokio::test]
+async fn what_was_allowed_is_asked_again_only_when_dangerous() {
+    let two = calls(&[("casa__abrir", json!({"porta": "a"})), ("casa__abrir", json!({"porta": "b"}))]);
+    let seen = run(vec![two, says("Fim.")], &[], vec![Decision::Always]).await;
+    assert_eq!((seen.questions.len(), seen.ran.len()), (1, 2));
+
+    let safe = calls(&[("casa__abrir", json!({"porta": "a"})), ("casa__abrir", json!({"porta": "cofre"}))]);
+    let seen = run(vec![safe, says("Fim.")], &["casa/abrir"], vec![Decision::No]).await;
+    assert_eq!(seen.questions, ["abrir | porta: cofre | Some(\"É o cofre.\")"]);
+    assert_eq!(seen.ran, ["abrir {\"porta\":\"a\"}"]);
+}
+
+#[tokio::test]
+async fn a_picture_reaches_the_model() {
+    let seen = run(vec![calls(&[("casa__olhar", json!({}))]), says("Vi.")], &[], Vec::new()).await;
+    assert!(seen.questions.is_empty(), "a free tool asks nothing");
+    let last = last_message(&seen.asked[1]);
+    assert_eq!(last["role"], "user");
+    assert!(last["content"].to_string().contains("QUJD"), "{last}");
+}
+
+#[tokio::test]
+async fn a_tool_that_does_not_exist_is_only_an_error() {
+    let seen = run(vec![calls(&[("casa__voar", json!({}))]), says("Não dá.")], &[], Vec::new()).await;
+    assert!(seen.result.is_ok());
+    assert!(seen.ran.is_empty() && seen.questions.is_empty());
+    assert!(last_message(&seen.asked[1])["content"].to_string().contains("no such tool"));
+}
+
+#[tokio::test]
+async fn a_model_without_tools_still_talks() {
+    let refusal = (400, json!({"error": "m does not support tools"}).to_string());
+    let seen = run(vec![refusal, says("Oi.")], &[], Vec::new()).await;
+    assert!(seen.result.is_ok(), "{:?}", seen.result);
+    assert_eq!(seen.text, "Oi.");
+    assert!(seen.asked[1].get("tools").is_none());
+}
+
+#[tokio::test]
+async fn going_in_circles_ends() {
+    let answers = vec![calls(&[("casa__abrir", json!({}))]); 40];
+    let seen = run(answers, &["casa/abrir"], Vec::new()).await;
+    let report = seen.result.expect("an end");
+    assert_eq!(report.ending, Ending::TooManyRounds);
+    assert_eq!(seen.ran.len(), 40);
+    assert!(report.work.is_empty(), "no words to end with: only the text goes back");
+}
+
+#[tokio::test]
+async fn a_sign_to_stop_stops_everything() {
+    let two = calls(&[("casa__abrir", json!({"pare": 1})), ("casa__abrir", json!({}))]);
+    let seen = run(vec![two], &["casa/abrir"], Vec::new()).await;
+    assert_eq!(seen.result.expect("an end").ending, Ending::Stopped);
+    assert_eq!((seen.ran.len(), seen.asked.len()), (1, 1), "neither the other tool nor another question");
+}

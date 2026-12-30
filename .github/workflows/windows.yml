@@ -24,14 +24,17 @@ jobs:
         run: |
           rustup toolchain install 1.101.0 --profile minimal --component clippy --component rustfmt
           rustup default 1.101.0
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-${{ hashFiles('Cargo.lock') }}
-          restore-keys: windows-
+          key: windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            windows-${{ hashFiles('Cargo.lock') }}-
+            windows-
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
@@ -56,3 +59,12 @@ jobs:
           name: prints
           path: prints
           if-no-files-found: ignore
+      # A failed run keeps what it compiled too: the next one starts from there.
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

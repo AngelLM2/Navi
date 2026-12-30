@@ -1,5 +1,5 @@
 .env
-tests
+/legacy/tests
 __pycache__
 .pytest_cache
 vosk-model-small-en-us-0.15
