@@ -8,8 +8,12 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use navi_app::ui::{AppWindow, Exchange, Phase, Remedy, SettingsView};
+use navi_app::ui::{
+    AppWindow, ChipView, Exchange, PermissionView, Phase, Remedy, ServerState, ServerView, SettingsView, Speech,
+    ToolsView, VoiceModelView, VoiceView,
+};
 use navi_app::view;
+use navi_core::conversation::{Part, ToolUse, UseState};
 use navi_core::theme::Rice;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
@@ -79,7 +83,7 @@ impl Studio {
 
 fn exchange(question: &str, answer: &str) -> Exchange {
     let blocks = Rc::new(VecModel::default());
-    view::show_answer(answer, &blocks);
+    view::show_answer(&[Part::Text(answer.into())], &blocks);
     Exchange {
         question: question.into(),
         blocks: ModelRc::from(blocks),
@@ -133,6 +137,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     studio.picture(&folder.join("03-escrevendo.png"))?;
     ui.set_question("".into());
+    let chip = |label: &str, on, is_picture| ChipView { label: label.into(), on, is_picture };
+    let chips =
+        vec![chip("Texto selecionado (312 letras)", true, false), chip("Janela: Proposta.docx - Word", false, true)];
+    ui.set_chips(ModelRc::new(VecModel::from(chips)));
+    ui.set_can_speak(true);
+    studio.picture(&folder.join("10-contexto.png"))?;
+    ui.set_chips(ModelRc::default());
+    ui.set_speech(Speech::Listening);
+    ui.set_level(0.8);
+    studio.picture(&folder.join("11-ouvindo.png"))?;
+    ui.set_speech(Speech::None);
 
     let show = |exchanges: Vec<Exchange>, phase: Phase| {
         ui.set_exchanges(ModelRc::new(VecModel::from(exchanges)));
@@ -159,6 +174,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     show(vec![exchange(question, ANSWER), exchange(question, ANSWER), failed], Phase::Failed);
     studio.picture(&folder.join("07-erro-e-rolagem.png"))?;
 
+    let used = |id, title: &str, server: &str, state| {
+        Part::Tool(ToolUse { id, title: title.into(), server: server.into(), state })
+    };
+    let blocks = Rc::new(VecModel::default());
+    let parts = [
+        Part::Text("Vou ver o que falta na proposta.".into()),
+        used(1, "Ler a janela", "Navi", UseState::Done),
+        used(2, "create_issue", "github", UseState::Refused),
+        Part::Text("Faltam o prazo e o valor. Escrevo no documento?".into()),
+        used(3, "Digitar", "Navi", UseState::Running),
+    ];
+    view::show_answer(&parts, &blocks);
+    let working =
+        Exchange { question: "Complete a proposta".into(), blocks: ModelRc::from(blocks), ..Exchange::default() };
+    show(vec![working], Phase::Writing);
+    studio.picture(&folder.join("12-ferramentas.png"))?;
+    ui.set_permission(PermissionView {
+        title: "Create issue".into(),
+        server: "github".into(),
+        arguments: "repo: AngelLM2/Navi\ntitle: Botão de login não funciona no Windows".into(),
+        danger: "".into(),
+        always: "Sempre permitir".into(),
+    });
+    ui.set_asking_permission(true);
+    studio.picture(&folder.join("13-permissao.png"))?;
+    ui.set_permission(PermissionView {
+        title: "Clicar".into(),
+        server: "Navi".into(),
+        arguments: "element: 14".into(),
+        danger: "Vai apertar “Enviar”.".into(),
+        always: "".into(),
+    });
+    studio.picture(&folder.join("14-permissao-perigo.png"))?;
+    ui.set_asking_permission(false);
+
     show(Vec::new(), Phase::Rest);
     ui.set_in_settings(true);
     ui.set_settings(settings("tokyo-midnight"));
@@ -170,5 +220,53 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..settings("tokyo-midnight")
     });
     studio.picture(&folder.join("09-ajustes-sem-chave.png"))?;
+
+    ui.set_settings_tab(1);
+    let model = |name: &str, about: &str, here, coming| VoiceModelView {
+        name: name.into(),
+        about: about.into(),
+        here,
+        chosen: here,
+        coming,
+        progress: 0.42,
+        ..VoiceModelView::default()
+    };
+    ui.set_voice(VoiceView {
+        models: ModelRc::new(VecModel::from(vec![
+            model("Leve", "335 MB, até 0,8 GB de memória enquanto usa", true, false),
+            model("Preciso", "1,4 GB, até 1,8 GB de memória enquanto usa", false, true),
+        ])),
+        languages: ModelRc::new(VecModel::from_iter(
+            ["Português", "English", "Español", "Automático"].map(SharedString::from),
+        )),
+        ask_at_once: true,
+        ..VoiceView::default()
+    });
+    studio.picture(&folder.join("15-ajustes-voz.png"))?;
+
+    ui.set_settings_tab(2);
+    let server = |name: &str, summary: &str, state, note: &str| ServerView {
+        name: name.into(),
+        summary: summary.into(),
+        state,
+        note: note.into(),
+    };
+    ui.set_tools(ToolsView {
+        can_use_computer: true,
+        computer: true,
+        servers: ModelRc::new(VecModel::from(vec![
+            server("github", "npx -y @modelcontextprotocol/server-github", ServerState::On, "26 ferramentas"),
+            server("notion", "https://mcp.notion.com/mcp", ServerState::NeedsLogin, "precisa da sua conta"),
+            server(
+                "banco",
+                "uvx mcp-server-sqlite --db-path dados.db",
+                ServerState::Failed,
+                "Não achei o programa “uvx” neste computador. Instale o uv.",
+            ),
+        ])),
+        allowed: 3,
+        problem: "".into(),
+    });
+    studio.picture(&folder.join("16-ajustes-ferramentas.png"))?;
     Ok(())
 }

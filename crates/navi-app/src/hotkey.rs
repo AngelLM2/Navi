@@ -5,6 +5,12 @@ use std::str::FromStr;
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Down,
+    Up,
+}
+
 pub struct Hotkey {
     manager: Option<GlobalHotKeyManager>,
     current: Option<HotKey>,
@@ -12,11 +18,12 @@ pub struct Hotkey {
 
 impl Hotkey {
     /// `pressed` is called from the system's own thread.
-    pub fn new(pressed: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(pressed: impl Fn(Press) + Send + Sync + 'static) -> Self {
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            if event.state == HotKeyState::Pressed {
-                pressed();
-            }
+            pressed(match event.state {
+                HotKeyState::Pressed => Press::Down,
+                HotKeyState::Released => Press::Up,
+            });
         }));
         Self { manager: GlobalHotKeyManager::new().ok(), current: None }
     }

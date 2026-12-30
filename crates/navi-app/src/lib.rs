@@ -3,6 +3,7 @@
 
 pub mod app;
 mod desktop;
+mod ear;
 mod hotkey;
 pub mod view;
 

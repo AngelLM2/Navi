@@ -4,10 +4,79 @@ import { Dye, Look, Metrics, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton, Pressable, ScrollView, Tip, TipLayer } from "controls.slint";
 import { Mascot, Mood } from "mascot.slint";
-import { BlockKind, BlockView, Exchange, ExchangeView, Remedy } from "conversation.slint";
-import { RiceView, SettingsPage, SettingsView } from "settings.slint";
+import {
+    BlockKind, BlockView, Exchange, ExchangeView, PermissionCard, PermissionView, Remedy, ToolState,
+} from "conversation.slint";
+import { RiceView, ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView } from "settings.slint";
 
-export { BlockKind, BlockView, Exchange, Look, Remedy, RiceView, SettingsView, Theme }
+export {
+    BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
+    ToolState, ToolsView, VoiceModelView, VoiceView,
+}
+
+// Speaking: not now, being heard, being written down.
+export enum Speech { none, listening, writing }
+
+// Something of where the person was that may go with the question.
+export struct ChipView {
+    label: string,
+    on: bool,
+    is-picture: bool,
+}
+
+component Chip inherits Pressable {
+    in property <ChipView> view;
+    label: root.view.label;
+    height: 30px;
+    width: chip-row.preferred-width;
+    border-radius: 15px;
+    ring-radius: 15px;
+    border-width: root.view.on ? 0px : 1px;
+    border-color: root.has-hover ? Theme.dim : Theme.line;
+    background: root.view.on ? Theme.accent : root.has-hover ? Theme.panel : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-checkable: true;
+    accessible-checked: root.view.on;
+
+    chip-row := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 13px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                size: 15px;
+                source: root.view.on ? Icons.check : root.view.is-picture ? Icons.window : Icons.text;
+                color: root.view.on ? Theme.on : Theme.dim;
+            }
+        }
+
+        Text {
+            text: root.view.label;
+            max-width: 260px;
+            color: root.view.on ? Theme.on : Theme.ink;
+            font-size: Metrics.small-text;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: AccessibleRole.none;
+        }
+    }
+}
+
+// The voice, as it is heard.
+component Waves inherits Rectangle {
+    in property <float> level;
+    for weight[i] in [0.45, 0.75, 1.0, 0.6, 0.9, 0.5, 0.8, 0.4]: Rectangle {
+        x: i * 9px;
+        width: 5px;
+        height: 5px + 25px * clamp(root.level * weight, 0, 1);
+        y: (parent.height - self.height) / 2;
+        border-radius: 2.5px;
+        background: Theme.accent;
+        animate height { duration: Theme.motion ? 90ms : 0ms; }
+    }
+}
 
 export enum Phase {
     rest,
@@ -36,6 +105,16 @@ export component AppWindow inherits Window {
     in property <[string]> providers;
     in property <[RiceView]> rices;
     in property <string> notice;            // something about Navi itself (the hotkey is taken)
+    in property <PermissionView> permission;
+    in property <bool> asking-permission;
+    in property <[ChipView]> chips;
+    in property <Speech> speech;
+    in property <float> level;              // how loud the voice is, 0..1
+    in property <bool> can-speak;           // there is a voice model
+    in property <VoiceView> voice;
+    in property <ToolsView> tools;
+    in-out property <int> settings-tab <=> settings-page.tab;
+    in-out property <string> pasted <=> settings-page.pasted;
     in property <length> room: 640px;       // the most this screen has for the window
     in-out property <bool> in-settings;
     in-out property <string> question <=> input.text;
@@ -49,6 +128,11 @@ export component AppWindow inherits Window {
     callback copy(string);
     callback open-link(string);
     callback retry;
+    callback allow;
+    callback allow-always;
+    callback refuse;
+    callback toggle-chip(int);
+    callback speak;                         // the microphone's button: starts, and then ends
     callback settings-opened;
     callback pick-provider <=> settings-page.pick-provider;
     callback save-key <=> settings-page.save-key;
@@ -56,6 +140,18 @@ export component AppWindow inherits Window {
     callback pick-rice <=> settings-page.pick-rice;
     callback save-hotkey <=> settings-page.save-hotkey;
     callback quit <=> settings-page.quit;
+    callback download-voice <=> settings-page.download-voice;
+    callback cancel-download <=> settings-page.cancel-download;
+    callback choose-voice <=> settings-page.choose-voice;
+    callback remove-voice <=> settings-page.remove-voice;
+    callback pick-language <=> settings-page.pick-language;
+    callback set-ask-at-once <=> settings-page.set-ask-at-once;
+    callback set-computer <=> settings-page.set-computer;
+    callback add-server <=> settings-page.add-server;
+    callback set-server <=> settings-page.set-server;
+    callback sign-in <=> settings-page.sign-in;
+    callback remove-server <=> settings-page.remove-server;
+    callback forget-allowed <=> settings-page.forget-allowed;
 
     private property <bool> busy: root.phase == Phase.waiting || root.phase == Phase.writing;
     private property <bool> glad;           // for a moment, when an answer is whole
@@ -63,9 +159,13 @@ export component AppWindow inherits Window {
     private property <length> header-height: max(76px, min(input.preferred-height, 120px) + 46px);
     private property <length> body-height: root.in-settings ? settings-page.preferred-height
         : root.exchanges.length > 0 ? talk.preferred-height : 0px;
+    private property <bool> show-chips: root.chips.length > 0 && !root.in-settings && !root.busy && !root.asking-permission;
+    private property <length> chips-height: root.show-chips ? 42px : 0px;
+    private property <length> permission-height: root.asking-permission ? permission-card.preferred-height : 0px;
+    private property <length> top-height: root.header-height + root.chips-height + root.notice-height + root.permission-height;
     private property <length> notice-height: root.notice != "" ? notice-text.preferred-height + 24px : 0px;
     out property <length> wanted-height: min(root.room,
-        root.header-height + root.notice-height + (root.body-height > 0px ? root.body-height + 1px : 0px));
+        root.top-height + (root.body-height > 0px ? root.body-height + 1px : 0px));
 
     public function focus-question() {
         input.focus();
@@ -78,7 +178,7 @@ export component AppWindow inherits Window {
     }
 
     function send() {
-        if (!root.busy && input.text != "") {
+        if (!root.busy && root.speech == Speech.none && input.text != "") {
             root.in-settings = false;
             root.ask(input.text);
         }
@@ -135,7 +235,11 @@ export component AppWindow inherits Window {
         focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (root.in-settings) {
+                if (root.asking-permission) {
+                    root.refuse();
+                } else if (root.busy) {
+                    root.stop();
+                } else if (root.in-settings) {
                     root.toggle-settings();
                 } else {
                     root.hide-window();
@@ -171,7 +275,9 @@ export component AppWindow inherits Window {
                 x: 18px;
                 y: 19px;
                 width: 56px;
-                mood: root.busy ? Mood.thinking
+                mood: root.speech == Speech.listening ? Mood.surprised
+                    : root.asking-permission ? Mood.curious
+                    : root.busy || root.speech == Speech.writing ? Mood.thinking
                     : root.phase == Phase.failed ? Mood.sad
                     : root.fresh ? Mood.star
                     : root.glad ? Mood.happy
@@ -186,10 +292,28 @@ export component AppWindow inherits Window {
                 height: parent.height - 46px;
                 clip: true;
 
-                if input.text == "": Text {
+                if root.speech == Speech.listening: HorizontalLayout {
                     x: 0;
                     height: 30px;
-                    text: root.ready ? "Pergunte ao Navi" : "Escolha quem responde nos ajustes";
+                    spacing: 14px;
+                    alignment: start;
+                    Waves {
+                        width: 70px;
+                        level: root.level;
+                    }
+
+                    Text {
+                        text: "Ouvindo";
+                        color: Theme.dim;
+                        font-size: 19px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if input.text == "" && root.speech != Speech.listening: Text {
+                    x: 0;
+                    height: 30px;
+                    text: root.speech == Speech.writing ? "Escrevendo o que você disse" : root.ready ? "Pergunte ao Navi" : "Escolha quem responde nos ajustes";
                     color: Theme.dim;
                     font-size: 19px;
                     vertical-alignment: center;
@@ -203,6 +327,8 @@ export component AppWindow inherits Window {
                     y: max(min(0px, parent.height - self.height), self.shift);
                     width: parent.width;
                     height: max(30px, self.preferred-height);
+                    visible: root.speech != Speech.listening;
+                    read-only: root.speech != Speech.none;
                     single-line: false;
                     wrap: word-wrap;
                     color: Theme.ink;
@@ -259,6 +385,19 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                if root.can-speak && !root.busy: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.speech == Speech.listening ? Icons.stop : Icons.mic;
+                        tone: root.speech == Speech.listening ? Theme.accent : Theme.dim;
+                        enabled: root.speech != Speech.writing;
+                        label: root.speech == Speech.listening ? "Pronto" : "Falar (ou segure " + root.settings.hotkey + ")";
+                        clicked => {
+                            root.speak();
+                        }
+                    }
+                }
+
                 VerticalLayout {
                     alignment: center;
                     padding-left: 6px;
@@ -289,10 +428,27 @@ export component AppWindow inherits Window {
             }
         }
 
+        // ---- what may go with the question ----
+        if root.show-chips: HorizontalLayout {
+            x: 92px;
+            y: root.header-height - 12px;
+            width: root.width - 108px;
+            height: 30px;
+            spacing: 8px;
+            alignment: start;
+            for chip[i] in root.chips: Chip {
+                view: chip;
+                clicked => {
+                    root.toggle-chip(i);
+                    input.focus();
+                }
+            }
+        }
+
         notice-text := Text {
             visible: root.notice != "";
             x: 24px;
-            y: root.header-height;
+            y: root.header-height + root.chips-height;
             width: root.width - 48px;
             text: root.notice;
             color: Theme.alert;
@@ -301,9 +457,24 @@ export component AppWindow inherits Window {
             wrap: word-wrap;
         }
 
+        permission-card := PermissionCard {
+            visible: root.asking-permission;
+            y: root.header-height + root.chips-height + root.notice-height;
+            view: root.permission;
+            allow => {
+                root.allow();
+            }
+            allow-always => {
+                root.allow-always();
+            }
+            refuse => {
+                root.refuse();
+            }
+        }
+
         // ---- under it ----
         body := Rectangle {
-            y: root.header-height + root.notice-height;
+            y: root.top-height;
             height: max(0px, root.height - self.y);
             visible: root.body-height > 0px;
             clip: true;
@@ -373,6 +544,8 @@ export component AppWindow inherits Window {
                 settings-page := SettingsPage {
                     width: parent.width;
                     view: root.settings;
+                    voice: root.voice;
+                    tools: root.tools;
                     providers: root.providers;
                     rices: root.rices;
                 }

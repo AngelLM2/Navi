@@ -13,12 +13,20 @@ name = "navi_app"
 name = "navi"
 path = "src/main.rs"
 
+[features]
+default = ["voice"]
+# Speech to text. It compiles C++, so it needs CMake; without it Navi only takes what is typed.
+voice = ["dep:navi-voice"]
+
 [dependencies]
+navi-computer = { path = "../navi-computer" }
 navi-core = { path = "../navi-core" }
+navi-voice = { path = "../navi-voice", optional = true }
 arboard = { version = "3", default-features = false }
 global-hotkey = "0.11"
 open = "5"
-tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+directories = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 # The software renderer, as in Ricing Manager: a small window that costs no GPU.
 # Pinned to 1.19.x: the `unstable-` parts may change in the next one.
@@ -45,6 +53,7 @@ winresource = "0.1"
 [dev-dependencies]
 i-slint-backend-testing = "~1.19.1"
 png = "0.18"
+serde_json = "1"
 tempfile = "3"
 
 [lints]

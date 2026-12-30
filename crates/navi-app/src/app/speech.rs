@@ -1,0 +1,266 @@
+//! Speaking to Navi: only while the key is held, or between two clicks on the microphone.
+
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
+use tokio::sync::watch;
+use tokio::task::AbortHandle;
+
+use super::{App, Transcriber};
+use crate::ear::{MODELS, Microphone, VoiceModel};
+use crate::ui::{Speech, VoiceModelView, VoiceView};
+
+/// As the settings keep them, and as the person reads them.
+const LANGUAGES: [(&str, &str); 4] = [("pt", "Português"), ("en", "English"), ("es", "Español"), ("", "Automático")];
+
+pub(super) struct Voice {
+    folder: PathBuf,
+    transcriber: Arc<Transcriber>,
+    microphone: RefCell<Option<Microphone>>,
+    /// Which time of speaking is the current one.
+    turn: Cell<u64>,
+    /// Runs while the hotkey is down and it is not yet known what for.
+    pub hold: Timer,
+    pub began_in_front: Cell<bool>,
+    level: Timer,
+    coming: RefCell<Option<(&'static str, AbortHandle)>>,
+    progress: Cell<f32>,
+    problem: RefCell<String>,
+}
+
+impl Voice {
+    /// The models stay beside the settings, or in the system's place for large files.
+    pub(super) fn new(settings: Option<&Path>) -> Self {
+        let system = directories::ProjectDirs::from("", "", "Navi").map(|dirs| dirs.data_local_dir().to_owned());
+        let own = std::env::var_os("NAVI_SETTINGS").is_some();
+        let beside = settings.and_then(Path::parent).map(Path::to_owned);
+        let folder = if own { beside.or(system) } else { system.or(beside) };
+        Self {
+            folder: folder.unwrap_or_else(std::env::temp_dir).join("voz"),
+            transcriber: Arc::default(),
+            microphone: RefCell::default(),
+            turn: Cell::default(),
+            hold: Timer::default(),
+            began_in_front: Cell::default(),
+            level: Timer::default(),
+            coming: RefCell::default(),
+            progress: Cell::default(),
+            problem: RefCell::default(),
+        }
+    }
+}
+
+impl App {
+    pub(super) fn listen_to_speech(self: &Rc<Self>) {
+        let window = &self.window;
+        window.on_speak(self.then(|app| match app.window.get_speech() {
+            Speech::None => app.listen(),
+            Speech::Listening => app.stop_listening(),
+            Speech::Writing => {}
+        }));
+        window.on_download_voice(self.with(|app, id: SharedString| app.download_voice(&id)));
+        window.on_cancel_download(self.then(|app| {
+            if let Some((_, task)) = app.voice.coming.take() {
+                task.abort();
+            }
+            app.show_voice();
+        }));
+        window.on_choose_voice(self.with(|app, id: SharedString| app.choose_voice(&id)));
+        window.on_remove_voice(self.with(|app, id: SharedString| app.remove_voice(&id)));
+        window.on_pick_language(self.with(|app, index: i32| {
+            let language =
+                usize::try_from(index).ok().and_then(|index| LANGUAGES.get(index)).map_or("", |(code, _)| code);
+            app.settings.borrow_mut().voice.language = language.to_owned();
+            app.settings_changed();
+            app.show_voice();
+        }));
+        window.on_set_ask_at_once(self.with(|app, on: bool| {
+            app.settings.borrow_mut().voice.ask_at_once = on;
+            app.settings_changed();
+            app.show_voice();
+        }));
+    }
+
+    /// The chosen model, if it is on this computer.
+    fn voice_file(&self) -> Option<PathBuf> {
+        let model = VoiceModel::find(&self.settings.borrow().voice.model)?;
+        model.is_here(&self.voice.folder).then(|| model.path(&self.voice.folder))
+    }
+
+    pub(super) fn can_speak(&self) -> bool {
+        self.window.get_can_speak()
+    }
+
+    pub(super) fn listen(self: &Rc<Self>) {
+        let Some(model) = self.voice_file() else { return self.show_voice() };
+        if self.window.get_speech() != Speech::None || self.running.borrow().is_some() {
+            return;
+        }
+        let turn = self.voice.turn.get() + 1;
+        self.voice.turn.set(turn);
+        self.window.set_level(0.0);
+        self.window.set_speech(Speech::Listening);
+        // The model loads while the person speaks.
+        self.voice.transcriber.prepare(&model);
+        let opening = self.runtime.handle().clone();
+        let opened = async move { opening.spawn_blocking(Microphone::open).await };
+        self.later(opened, move |app, opened| {
+            // Let go before it opened: it closes by itself.
+            if app.voice.turn.get() != turn || app.window.get_speech() != Speech::Listening {
+                return;
+            }
+            match opened {
+                Ok(Ok(microphone)) => {
+                    app.voice.microphone.replace(Some(microphone));
+                    app.voice.level.start(
+                        TimerMode::Repeated,
+                        Duration::from_millis(60),
+                        app.then(|app| {
+                            if let Some(microphone) = app.voice.microphone.borrow().as_ref() {
+                                app.window.set_level(microphone.level());
+                            }
+                        }),
+                    );
+                }
+                Ok(Err(error)) => app.speech_failed(&error.to_string()),
+                Err(_) => app.speech_failed("O microfone falhou."),
+            }
+        });
+    }
+
+    pub(super) fn stop_listening(self: &Rc<Self>) {
+        self.voice.level.stop();
+        let (Some(microphone), Some(model)) = (self.voice.microphone.take(), self.voice_file()) else {
+            // It had not opened yet: nothing was heard.
+            self.voice.turn.set(self.voice.turn.get() + 1);
+            return self.window.set_speech(Speech::None);
+        };
+        self.window.set_speech(Speech::Writing);
+        let transcriber = self.voice.transcriber.clone();
+        let language = Some(self.settings.borrow().voice.language.clone()).filter(|code| !code.is_empty());
+        let handle = self.runtime.handle().clone();
+        let writing = async move {
+            let heard = handle.spawn_blocking(move || microphone.finish()).await;
+            match heard {
+                Ok(Ok(Some(samples))) => transcriber.transcribe(&model, samples, language.as_deref()).await,
+                Ok(Ok(None)) => Ok(String::new()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("O microfone falhou.".to_owned()),
+            }
+        };
+        self.later(writing, |app, said| match said {
+            Ok(said) if said.is_empty() => app.speech_failed("Não ouvi nada."),
+            Ok(said) => app.heard(&said),
+            Err(why) => app.speech_failed(&why),
+        });
+    }
+
+    pub(super) fn heard(self: &Rc<Self>, said: &str) {
+        self.window.set_speech(Speech::None);
+        self.window.set_notice(SharedString::new());
+        // What was already typed stays before it.
+        let typed = self.window.get_question();
+        let whole = if typed.trim().is_empty() { said.to_owned() } else { format!("{} {said}", typed.trim_end()) };
+        self.window.set_question(whole.as_str().into());
+        self.window.invoke_focus_question();
+        if self.settings.borrow().voice.ask_at_once && self.window.get_ready() {
+            self.window.set_in_settings(false);
+            self.ask(&whole);
+        }
+    }
+
+    fn speech_failed(&self, why: &str) {
+        self.voice.level.stop();
+        self.voice.microphone.take();
+        self.window.set_speech(Speech::None);
+        self.window.set_notice(why.into());
+    }
+
+    // ---- the models ----
+
+    fn download_voice(self: &Rc<Self>, id: &str) {
+        let Some(model) = VoiceModel::find(id) else { return };
+        if self.voice.coming.borrow().is_some() {
+            return;
+        }
+        self.voice.problem.borrow_mut().clear();
+        self.voice.progress.set(0.0);
+        let folder = self.voice.folder.clone();
+        let (tell, mut told) = watch::channel(0.0);
+        let coming = async move {
+            model
+                .download(&folder, |part| {
+                    tell.send_replace(part);
+                })
+                .await
+        };
+        let task = self.later(coming, move |app, came| {
+            app.voice.coming.take();
+            match came {
+                Ok(()) => app.choose_voice(model.id),
+                Err(error) => {
+                    app.voice.problem.replace(error.to_string());
+                    app.show_voice();
+                }
+            }
+        });
+        self.voice.coming.replace(Some((model.id, task)));
+        self.show_voice();
+        let app = Rc::downgrade(self);
+        let watching = slint::spawn_local(async move {
+            while told.changed().await.is_ok() {
+                let part: f32 = *told.borrow_and_update();
+                let Some(app) = app.upgrade() else { return };
+                // A new view for each hundredth is plenty.
+                if part - app.voice.progress.get() >= 0.01 {
+                    app.voice.progress.set(part);
+                    app.show_voice();
+                }
+            }
+        });
+        debug_assert!(watching.is_ok(), "there is an event loop");
+    }
+
+    fn choose_voice(self: &Rc<Self>, id: &str) {
+        self.settings.borrow_mut().voice.model = id.to_owned();
+        self.settings_changed();
+        self.show_voice();
+    }
+
+    fn remove_voice(self: &Rc<Self>, id: &str) {
+        let Some(model) = VoiceModel::find(id) else { return };
+        let removed = model.remove(&self.voice.folder);
+        // Windows keeps a file that is in use.
+        self.voice.problem.replace(match removed {
+            Ok(()) => String::new(),
+            Err(error) => format!("Não consegui apagar agora, tente daqui a alguns minutos: {error}"),
+        });
+        self.show_voice();
+    }
+
+    pub(super) fn show_voice(&self) {
+        self.window.set_can_speak(self.voice_file().is_some());
+        let settings = self.settings.borrow();
+        let coming = self.voice.coming.borrow().as_ref().map(|(id, _)| *id);
+        let models = MODELS.iter().map(|model| VoiceModelView {
+            id: model.id.into(),
+            name: model.name.into(),
+            about: model.about.into(),
+            here: model.is_here(&self.voice.folder),
+            chosen: settings.voice.model == model.id,
+            coming: coming == Some(model.id),
+            progress: self.voice.progress.get(),
+        });
+        self.window.set_voice(VoiceView {
+            models: ModelRc::new(VecModel::from_iter(models)),
+            languages: ModelRc::new(VecModel::from_iter(LANGUAGES.iter().map(|(_, name)| SharedString::from(*name)))),
+            language: LANGUAGES.iter().position(|(code, _)| *code == settings.voice.language).unwrap_or(0) as i32,
+            ask_at_once: settings.voice.ask_at_once,
+            problem: self.voice.problem.borrow().as_str().into(),
+        });
+    }
+}

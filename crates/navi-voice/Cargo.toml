@@ -1,0 +1,24 @@
+[package]
+name = "navi-voice"
+description = "Speech to text on this computer: the microphone, the models, the transcription."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+cpal = "0.18"
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "system-proxy"] }
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "sync"] }
+# Whisper's successors on ggml. It compiles C++: it needs CMake.
+transcribe-cpp = "0.6"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+
+[lints]
+workspace = true

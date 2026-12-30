@@ -7,3 +7,6 @@ vosk-model-en-us-0.22
 
 # Rust
 /target
+
+# Tools and models only for testing here (delete the folder to be rid of them)
+/.ferramentas

@@ -1,7 +1,7 @@
 // Who answers, how it looks, how it is called.
 import { Theme, Metrics } from "theme.slint";
 import { Icons, Icon } from "icons.slint";
-import { Button, ComboBox, LineEdit, Pressable, Segmented, Tip } from "controls.slint";
+import { Button, ComboBox, IconButton, LineEdit, Pressable, Segmented, Switch, Tip } from "controls.slint";
 
 export struct RiceView {
     id: string,
@@ -51,6 +51,45 @@ component ShownEdit inherits LineEdit {
     changed provider => {
         root.text = root.shown;
     }
+}
+
+export enum ServerState { off, connecting, on, needs-login, failed }
+
+export struct ServerView {
+    name: string,
+    summary: string,        // what runs, or where it is
+    state: ServerState,
+    note: string,           // how many tools, or what went wrong
+}
+
+export struct ToolsView {
+    can-use-computer: bool, // this system lets it
+    computer: bool,
+    servers: [ServerView],
+    allowed: int,           // tools that run without asking
+    problem: string,
+}
+
+export struct VoiceModelView {
+    id: string,
+    name: string,
+    about: string,
+    here: bool,
+    chosen: bool,
+    coming: bool,
+    progress: float,        // 0..1
+}
+
+export struct VoiceView {
+    models: [VoiceModelView],
+    languages: [string],
+    language: int,
+    ask-at-once: bool,
+    problem: string,
+}
+
+component Middle inherits VerticalLayout {
+    alignment: center;
 }
 
 component Row inherits HorizontalLayout {
@@ -109,7 +148,8 @@ component RiceTile inherits Pressable {
     }
 }
 
-export component SettingsPage inherits VerticalLayout {
+component GeneralPage inherits VerticalLayout {
+    padding-top: 20px;
     in property <SettingsView> view;
     in property <[string]> providers;
     in property <[RiceView]> rices;
@@ -124,8 +164,6 @@ export component SettingsPage inherits VerticalLayout {
     changed shown-provider => {
         root.changing-key = false;
     }
-    padding: 24px;
-    padding-top: 18px;
     spacing: 18px;
 
     Row {
@@ -237,8 +275,7 @@ export component SettingsPage inherits VerticalLayout {
             height: Metrics.control;
             spacing: 7px;
             alignment: start;
-            for rice in root.rices: VerticalLayout {
-                alignment: center;
+            for rice in root.rices: Middle {
                 RiceTile {
                     rice: rice;
                     selected: rice.id == root.view.rice;
@@ -287,5 +324,371 @@ export component SettingsPage inherits VerticalLayout {
         font-size: Metrics.body-text;
         font-weight: 600;
         wrap: word-wrap;
+    }
+}
+
+component Problem inherits Text {
+    color: Theme.alert;
+    font-size: Metrics.body-text;
+    font-weight: 600;
+    wrap: word-wrap;
+}
+
+component Quiet inherits Text {
+    color: Theme.dim;
+    font-size: Metrics.small-text;
+    wrap: word-wrap;
+}
+
+component VoicePage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <VoiceView> view;
+    in property <string> hotkey;
+    callback download(string);
+    callback cancel-download;
+    callback choose(string);
+    callback remove(string);
+    callback pick-language(int);
+    callback set-ask-at-once(bool);
+    spacing: 16px;
+
+    Quiet {
+        text: "Segure " + root.hotkey + " e fale; solte para o Navi responder. Sua voz não sai deste computador.";
+        font-size: Metrics.body-text;
+    }
+
+    for model in root.view.models: Rectangle {
+        border-radius: Metrics.radius;
+        background: Theme.panel;
+        HorizontalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                Text {
+                    text: model.name;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
+
+                Quiet {
+                    text: model.about;
+                }
+
+                if model.coming: Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.line;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(model.progress, 0, 1);
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+
+            if model.coming: Middle {
+                Button {
+                    text: Math.round(model.progress * 100) + "%  Parar";
+                    clicked => {
+                        root.cancel-download();
+                    }
+                }
+            }
+
+            if !model.here && !model.coming: Middle {
+                Button {
+                    text: "Baixar";
+                    clicked => {
+                        root.download(model.id);
+                    }
+                }
+            }
+
+            if model.here && !model.chosen: Middle {
+                Button {
+                    text: "Usar";
+                    clicked => {
+                        root.choose(model.id);
+                    }
+                }
+            }
+
+            if model.here && model.chosen: Middle {
+                Icon {
+                    size: 20px;
+                    source: Icons.check;
+                    color: Theme.accent;
+                }
+            }
+
+            if model.here: Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Apagar deste computador";
+                    clicked => {
+                        root.remove(model.id);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.view.models.length == 0: Quiet {
+        text: "Este Navi foi compilado sem voz.";
+    }
+
+    Row {
+        label: "Idioma";
+        Segmented {
+            horizontal-stretch: 1;
+            model: root.view.languages;
+            current-index: root.view.language;
+            selected => {
+                root.pick-language(self.current-index);
+            }
+        }
+    }
+
+    Switch {
+        text: "Perguntar assim que eu soltar a tecla";
+        checked: root.view.ask-at-once;
+        toggled => {
+            root.set-ask-at-once(self.checked);
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+}
+
+component ToolsPage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <ToolsView> view;
+    callback set-computer(bool);
+    callback add(string);
+    callback set-on(string, bool);
+    callback sign-in(string);
+    callback remove(string);
+    callback forget-allowed;
+    // Emptied by the app once what was pasted is in.
+    in-out property <string> pasted <=> paste.text;
+    spacing: 16px;
+
+    if root.view.can-use-computer: VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Deixar a IA ver e usar este computador";
+            checked: root.view.computer;
+            toggled => {
+                root.set-computer(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Ela pede antes de ver e antes de agir em cada conversa, e sempre que for enviar, apagar ou pagar. Esc para na hora.";
+        }
+    }
+
+    Row {
+        label: "Novo MCP";
+        HorizontalLayout {
+            spacing: 8px;
+            paste := LineEdit {
+                mono: true;
+                placeholder-text: "Endereço, comando ou JSON";
+                accessible-label: "Endereço, comando ou JSON do servidor MCP";
+                accepted(text) => {
+                    root.add(text);
+                }
+            }
+
+            Button {
+                text: "Adicionar";
+                primary: true;
+                enabled: paste.text != "";
+                clicked => {
+                    root.add(paste.text);
+                }
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+
+    for server in root.view.servers: Rectangle {
+        border-radius: Metrics.radius;
+        background: Theme.panel;
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: server.name;
+                        color: Theme.ink;
+                        font-size: 15px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: server.note;
+                        color: server.state == ServerState.failed ? Theme.alert : server.state == ServerState.on ? Theme.accent : Theme.dim;
+                        font-size: Metrics.small-text;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        max-width: 330px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Quiet {
+                    text: server.summary;
+                    font-family: Theme.mono-font;
+                    font-size: 12px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+
+            if server.state == ServerState.needs-login: Middle {
+                Button {
+                    text: "Entrar";
+                    primary: true;
+                    clicked => {
+                        root.sign-in(server.name);
+                    }
+                }
+            }
+
+            if server.state == ServerState.failed: Middle {
+                Button {
+                    text: "Tentar";
+                    clicked => {
+                        root.set-on(server.name, true);
+                    }
+                }
+            }
+
+            Middle {
+                Switch {
+                    checked: server.state != ServerState.off;
+                    accessible-label: server.name;
+                    toggled => {
+                        root.set-on(server.name, self.checked);
+                    }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Remover";
+                    clicked => {
+                        root.remove(server.name);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.view.allowed > 0: HorizontalLayout {
+        spacing: 12px;
+        Quiet {
+            horizontal-stretch: 1;
+            text: root.view.allowed == 1 ? "1 ferramenta roda sem perguntar." : root.view.allowed + " ferramentas rodam sem perguntar.";
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Perguntar de novo";
+            clicked => {
+                root.forget-allowed();
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits VerticalLayout {
+    in property <SettingsView> view;
+    in property <VoiceView> voice;
+    in property <ToolsView> tools;
+    in property <[string]> providers;
+    in property <[RiceView]> rices;
+    in-out property <int> tab;
+    in-out property <string> pasted;
+    callback pick-provider <=> general.pick-provider;
+    callback save-key <=> general.save-key;
+    callback pick-model <=> general.pick-model;
+    callback pick-rice <=> general.pick-rice;
+    callback save-hotkey <=> general.save-hotkey;
+    callback quit <=> general.quit;
+    callback download-voice(string);
+    callback cancel-download;
+    callback choose-voice(string);
+    callback remove-voice(string);
+    callback pick-language(int);
+    callback set-ask-at-once(bool);
+    callback set-computer(bool);
+    callback add-server(string);
+    callback set-server(string, bool);
+    callback sign-in(string);
+    callback remove-server(string);
+    callback forget-allowed;
+    padding: 24px;
+    padding-top: 18px;
+    alignment: start;
+
+    Segmented {
+        model: ["Geral", "Voz", "Ferramentas"];
+        current-index: root.tab;
+        selected => {
+            root.tab = self.current-index;
+        }
+    }
+
+    general := GeneralPage {
+        visible: root.tab == 0;
+        height: root.tab == 0 ? self.preferred-height : 0px;
+        view: root.view;
+        providers: root.providers;
+        rices: root.rices;
+    }
+
+    if root.tab == 1: VoicePage {
+        view: root.voice;
+        hotkey: root.view.hotkey;
+        download(id) => { root.download-voice(id); }
+        cancel-download => { root.cancel-download(); }
+        choose(id) => { root.choose-voice(id); }
+        remove(id) => { root.remove-voice(id); }
+        pick-language(index) => { root.pick-language(index); }
+        set-ask-at-once(on) => { root.set-ask-at-once(on); }
+    }
+
+    if root.tab == 2: ToolsPage {
+        view: root.tools;
+        pasted <=> root.pasted;
+        set-computer(on) => { root.set-computer(on); }
+        add(text) => { root.add-server(text); }
+        set-on(name, on) => { root.set-server(name, on); }
+        sign-in(name) => { root.sign-in(name); }
+        remove(name) => { root.remove-server(name); }
+        forget-allowed => { root.forget-allowed(); }
     }
 }

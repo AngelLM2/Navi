@@ -1,0 +1,599 @@
+//! The hands on Windows: UI Automation to read, SendInput to act, the Start menu's own list to open apps.
+#![allow(unsafe_code)]
+
+use std::ffi::c_void;
+use std::path::Path;
+use std::time::Duration;
+
+use uiautomation::patterns::{UIInvokePattern, UITextPattern, UIValuePattern};
+use uiautomation::types::{Handle, Point, TreeScope, UIProperty};
+use uiautomation::{UIAutomation, UIElement};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
+    MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
+    VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VkKeyScanW,
+};
+use windows::Win32::UI::Shell::{
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_HIDE, SW_RESTORE,
+    SW_SHOWNA, SW_SHOWNORMAL, SetCursorPos, SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY, WS_EX_TOOLWINDOW, WindowFromPoint,
+};
+use windows::core::{BOOL, HSTRING, PWSTR, w};
+
+use crate::keys::Key;
+use crate::{Button, Element, Focus, Hands, Shot, WindowInfo};
+
+/// Kinds that hold others and say nothing themselves.
+const ONLY_HOLDERS: &[&str] = &["Pane", "Group", "Custom", "Window", "Separator", "Thumb", "ScrollBar", "TitleBar"];
+const NOTCH: i32 = 120;
+
+pub(crate) struct WindowsHands {
+    automation: UIAutomation,
+    /// The window the person was in, before Navi's.
+    window: HWND,
+    elements: Vec<UIElement>,
+}
+
+impl WindowsHands {
+    pub(crate) fn new() -> Result<Self, String> {
+        // SAFETY: both only set how this thread, which is new, deals with the system.
+        unsafe {
+            // Places are real pixels on every monitor.
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+                .ok()
+                .map_err(|error| error.to_string())?;
+        }
+        let automation = UIAutomation::new_direct().map_err(|error| error.to_string())?;
+        let mut hands = Self { automation, window: HWND::default(), elements: Vec::new() };
+        hands.look_who_is_in_front();
+        hands.stopped();
+        Ok(hands)
+    }
+
+    /// Remembers the window in front, unless it is Navi's own.
+    fn look_who_is_in_front(&mut self) -> HWND {
+        // SAFETY: it takes nothing and may give a null window, which is checked.
+        let front = unsafe { GetForegroundWindow() };
+        if !front.is_invalid() && !is_ours(front) {
+            self.window = front;
+        }
+        front
+    }
+
+    /// The person's window, in front again (Navi was, if they just answered it).
+    fn go_there(&mut self) -> Result<HWND, String> {
+        let front = self.look_who_is_in_front();
+        // SAFETY: asking about any window is fine, even one that is gone.
+        if !unsafe { IsWindow(Some(self.window)) }.as_bool() {
+            return Err("there is no active window: open one, or use switch_to_window".to_owned());
+        }
+        if front != self.window {
+            bring_to_front(self.window)?;
+        }
+        Ok(self.window)
+    }
+
+    /// Does `act` at a place, with Navi's window out of the way if it is over it.
+    fn uncovered<T>(&self, x: i32, y: i32, act: impl FnOnce() -> T) -> T {
+        // SAFETY: plain questions and orders about windows; a null window answers false.
+        let over = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+        if over.is_invalid() || !is_ours(over) {
+            return act();
+        }
+        unsafe {
+            let _ = ShowWindow(over, SW_HIDE);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        let done = act();
+        std::thread::sleep(Duration::from_millis(60));
+        unsafe {
+            let _ = ShowWindow(over, SW_SHOWNA);
+        }
+        done
+    }
+}
+
+impl Hands for WindowsHands {
+    fn window(&mut self) -> Result<WindowInfo, String> {
+        self.look_who_is_in_front();
+        let window = self.window;
+        // SAFETY: asking about any window is fine, even one that is gone.
+        if unsafe { IsWindow(Some(window)) }.as_bool() {
+            Ok(info(window))
+        } else {
+            Err("there is no active window".to_owned())
+        }
+    }
+
+    fn windows(&mut self) -> Result<Vec<WindowInfo>, String> {
+        let mut found: Vec<HWND> = Vec::new();
+        // SAFETY: `add` gets this very vector back, only during the call.
+        unsafe { EnumWindows(Some(add), LPARAM(&raw mut found as isize)) }.map_err(|error| error.to_string())?;
+        Ok(found.into_iter().filter(|window| is_for_people(*window)).map(info).collect())
+    }
+
+    fn switch_to(&mut self, window: isize) -> Result<(), String> {
+        let window = HWND(window as *mut c_void);
+        bring_to_front(window)?;
+        self.window = window;
+        Ok(())
+    }
+
+    fn elements(&mut self) -> Result<Vec<Element>, String> {
+        let window = self.go_there()?;
+        let read = || -> uiautomation::Result<(Vec<UIElement>, Vec<Element>)> {
+            let wanted = self.automation.create_cache_request()?;
+            for property in [
+                UIProperty::Name,
+                UIProperty::ControlType,
+                UIProperty::IsEnabled,
+                UIProperty::IsOffscreen,
+                UIProperty::IsPassword,
+                UIProperty::ValueValue,
+                UIProperty::IsKeyboardFocusable,
+            ] {
+                wanted.add_property(property)?;
+            }
+            let root = self.automation.element_from_handle(Handle::from(window))?;
+            let all = root.find_all_build_cache(
+                TreeScope::Descendants,
+                &self.automation.get_control_view_condition()?,
+                &wanted,
+            )?;
+            Ok(all
+                .into_iter()
+                .filter(|element| !element.is_cached_offscreen().unwrap_or(false))
+                .filter_map(|element| describe(&element).map(|described| (element, described)))
+                .unzip())
+        };
+        let (elements, described) = read().map_err(|error| error.to_string())?;
+        self.elements = elements;
+        Ok(described)
+    }
+
+    fn press(&mut self, element: usize, button: Button, times: u32) -> Result<(), String> {
+        self.go_there()?;
+        let element = self.elements.get(element).cloned().ok_or("there is no such element")?;
+        let gone = "it is no longer there: use read_window again";
+        // Asking for something new tells whether it still exists.
+        element.get_process_id().map_err(|_| gone)?;
+        if let Ok(Some(point)) = element.get_clickable_point() {
+            let (x, y) = (point.get_x(), point.get_y());
+            if self.uncovered(x, y, || belongs_to(x, y, self.window)) {
+                return self.click(x, y, button, times);
+            }
+        }
+        // Under another window, or with no place of its own: pressed without the mouse.
+        if button == Button::Left
+            && let Ok(pattern) = element.get_pattern::<UIInvokePattern>()
+        {
+            return pattern.invoke().map_err(|error| error.to_string());
+        }
+        element.set_focus().map_err(|_| "it cannot be clicked: scroll to it, or use look_at_screen".to_owned())
+    }
+
+    fn shot(&mut self, whole_screen: bool) -> Result<Shot, String> {
+        let window = self.go_there()?;
+        let failed = |error: xcap::XCapError| format!("the picture failed: {error}");
+        if !whole_screen {
+            let id = window.0 as usize as u32;
+            let found = xcap::Window::all()
+                .map_err(failed)?
+                .into_iter()
+                .find(|other| other.id().is_ok_and(|other| other == id));
+            if let Some(found) = found {
+                let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
+                return Ok(Shot { image: found.capture_image().map_err(failed)?, left, top });
+            }
+        }
+        let mut place = windows::Win32::Foundation::RECT::default();
+        // SAFETY: `place` is written during the call.
+        unsafe { GetWindowRect(window, &raw mut place) }.map_err(|error| error.to_string())?;
+        let middle = (i32::midpoint(place.left, place.right), i32::midpoint(place.top, place.bottom));
+        let monitor = xcap::Monitor::from_point(middle.0, middle.1).map_err(failed)?;
+        let (left, top) = (monitor.x().map_err(failed)?, monitor.y().map_err(failed)?);
+        let ours = our_windows();
+        hide_from_pictures(&ours, WDA_EXCLUDEFROMCAPTURE);
+        std::thread::sleep(Duration::from_millis(50));
+        let image = monitor.capture_image();
+        hide_from_pictures(&ours, WDA_NONE);
+        Ok(Shot { image: image.map_err(failed)?, left, top })
+    }
+
+    fn name_at(&mut self, x: i32, y: i32) -> String {
+        let found = self.uncovered(x, y, || self.automation.element_from_point(Point::new(x, y)));
+        found.and_then(|element| element.get_name()).unwrap_or_default()
+    }
+
+    fn click(&mut self, x: i32, y: i32, button: Button, times: u32) -> Result<(), String> {
+        self.go_there()?;
+        let (down, up) = match button {
+            Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+            Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        };
+        self.uncovered(x, y, || {
+            // SAFETY: it only moves the pointer.
+            unsafe { SetCursorPos(x, y) }.map_err(|error| error.to_string())?;
+            std::thread::sleep(Duration::from_millis(30));
+            let events: Vec<INPUT> = (0..times).flat_map(|_| [mouse(down, 0), mouse(up, 0)]).collect();
+            send(&events)
+        })
+    }
+
+    fn scroll(&mut self, at: Option<(i32, i32)>, right: i32, down: i32) -> Result<(), String> {
+        let window = self.go_there()?;
+        let (x, y) = match at {
+            Some(place) => place,
+            None => {
+                let mut place = windows::Win32::Foundation::RECT::default();
+                // SAFETY: `place` is written during the call.
+                unsafe { GetWindowRect(window, &raw mut place) }.map_err(|error| error.to_string())?;
+                (i32::midpoint(place.left, place.right), i32::midpoint(place.top, place.bottom))
+            }
+        };
+        self.uncovered(x, y, || {
+            // SAFETY: it only moves the pointer.
+            unsafe { SetCursorPos(x, y) }.map_err(|error| error.to_string())?;
+            let (event, notch) = if down != 0 {
+                (MOUSEEVENTF_WHEEL, -down.signum() * NOTCH)
+            } else {
+                (MOUSEEVENTF_HWHEEL, right.signum() * NOTCH)
+            };
+            for _ in 0..down.abs().max(right.abs()) {
+                send(&[mouse(event, notch)])?;
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Ok(())
+        })
+    }
+
+    fn focus(&mut self) -> Focus {
+        let Ok(window) = self.go_there() else { return Focus::default() };
+        let mut focus = Focus { window: title(window), ..Focus::default() };
+        if let Ok(element) = self.automation.get_focused_element() {
+            let kind = element.get_control_type().map(|kind| format!("{kind:?}")).unwrap_or_default();
+            focus.name = element.get_name().unwrap_or_default();
+            focus.id = element.get_automation_id().unwrap_or_default();
+            focus.takes_text = matches!(kind.as_str(), "Edit" | "Document" | "ComboBox");
+            focus.password = element.is_password().unwrap_or(false);
+        }
+        focus
+    }
+
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        self.go_there()?;
+        for line in text.split_inclusive('\n') {
+            let words = line.trim_end_matches(['\n', '\r']);
+            let events: Vec<INPUT> = words
+                .encode_utf16()
+                .flat_map(|unit| [character(unit, KEYBD_EVENT_FLAGS(0)), character(unit, KEYEVENTF_KEYUP)])
+                .collect();
+            // In small bites: some programs lose what comes all at once.
+            for bite in events.chunks(40) {
+                send(bite)?;
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            if line.ends_with('\n') {
+                press_all(&[VK_SHIFT, VK_RETURN])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn keys(&mut self, keys: &[Key]) -> Result<(), String> {
+        self.go_there()?;
+        let mut codes = Vec::new();
+        for key in keys {
+            match code(*key)? {
+                (code, false) => codes.push(code),
+                (code, true) => codes.extend([VK_SHIFT, code]),
+            }
+        }
+        press_all(&codes)?;
+        if keys.contains(&Key::Escape) {
+            // Ours, not the person's.
+            self.stopped();
+        }
+        Ok(())
+    }
+
+    fn apps(&mut self) -> Result<Vec<(String, String)>, String> {
+        let list = || -> windows::core::Result<Vec<(String, String)>> {
+            let mut apps = Vec::new();
+            // SAFETY: COM was started in this thread, and `next` holds what each call writes.
+            unsafe {
+                let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+                let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+                loop {
+                    let mut next = [None];
+                    let mut count = 0;
+                    items.Next(&mut next, Some(&raw mut count))?;
+                    let Some(item) = next[0].take().filter(|_| count == 1) else { break };
+                    if let (Ok(name), Ok(id)) =
+                        (shell_name(&item, SIGDN_NORMALDISPLAY), shell_name(&item, SIGDN_PARENTRELATIVEPARSING))
+                    {
+                        apps.push((name, format!(r"shell:AppsFolder\{id}")));
+                    }
+                }
+            }
+            Ok(apps)
+        };
+        list().map_err(|error| format!("could not list the apps: {error}"))
+    }
+
+    fn open(&mut self, what: &str) -> Result<(), String> {
+        let is_page = what.starts_with("https://") || what.starts_with("http://");
+        if !is_page && !what.starts_with(r"shell:AppsFolder\") && !Path::new(what).exists() {
+            return Err(format!("“{what}” does not exist"));
+        }
+        // SAFETY: the texts live through the call.
+        let code = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(what), None, None, SW_SHOWNORMAL) };
+        // Above 32 it worked: a rule from Windows 3.
+        if code.0 as usize > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows did not open “{what}” (error {})", code.0 as usize))
+        }
+    }
+
+    fn selection(&mut self) -> Option<String> {
+        self.look_who_is_in_front();
+        let element = self.automation.get_focused_element().ok()?;
+        if element.is_password().unwrap_or(true) || element.get_process_id().ok()? == own_process() {
+            return None;
+        }
+        let ranges = element.get_pattern::<UITextPattern>().ok()?.get_selection().ok()?;
+        let texts: Vec<String> = ranges.iter().filter_map(|range| range.get_text(-1).ok()).collect();
+        Some(texts.join("\n"))
+    }
+
+    fn stopped(&mut self) -> bool {
+        // SAFETY: it only asks about a key. The low bit is "pressed since the last time you asked".
+        let state = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) };
+        state & 1 != 0 || state < 0
+    }
+
+    fn wait(&mut self, milliseconds: u64) {
+        std::thread::sleep(Duration::from_millis(milliseconds));
+    }
+}
+
+/// What the model is told of an element; nothing for what is only a frame around others.
+fn describe(element: &UIElement) -> Option<Element> {
+    let kind = format!("{:?}", element.get_cached_control_type().ok()?);
+    let name = element.get_cached_name().unwrap_or_default();
+    let password = element.is_cached_password().unwrap_or(true);
+    let value = if password {
+        String::new()
+    } else {
+        element
+            .get_cached_property_value(UIProperty::ValueValue)
+            .ok()
+            .and_then(|value| value.get_string().ok())
+            .or_else(|| element.get_pattern::<UIValuePattern>().ok()?.get_value().ok())
+            .unwrap_or_default()
+    };
+    let says_nothing = name.trim().is_empty() && value.trim().is_empty();
+    let reachable = element.is_cached_keyboard_focusable().unwrap_or(false);
+    if (says_nothing && !reachable) || (ONLY_HOLDERS.contains(&kind.as_str()) && (says_nothing || !reachable)) {
+        return None;
+    }
+    let kind = if password && kind == "Edit" { "Password field".to_owned() } else { kind };
+    Some(Element { kind, name, value, enabled: element.is_cached_enabled().unwrap_or(true) })
+}
+
+unsafe extern "system" fn add(window: HWND, found: LPARAM) -> BOOL {
+    // SAFETY: `windows` passes its own vector, alive until EnumWindows returns.
+    unsafe { (*(found.0 as *mut Vec<HWND>)).push(window) };
+    BOOL(1)
+}
+
+/// The ones Alt+Tab would show.
+fn is_for_people(window: HWND) -> bool {
+    // SAFETY: plain questions about a window.
+    unsafe {
+        IsWindowVisible(window).as_bool()
+            && GetWindow(window, GW_OWNER).is_err()
+            && GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
+            && !is_ours(window)
+            && !title(window).is_empty()
+    }
+}
+
+fn own_process() -> u32 {
+    // SAFETY: it takes nothing and cannot fail.
+    unsafe { GetCurrentProcessId() }
+}
+
+fn process_of(window: HWND) -> u32 {
+    let mut process = 0;
+    // SAFETY: `process` is written during the call.
+    unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
+    process
+}
+
+fn is_ours(window: HWND) -> bool {
+    process_of(window) == own_process()
+}
+
+fn our_windows() -> Vec<HWND> {
+    let mut found: Vec<HWND> = Vec::new();
+    // SAFETY: as in `windows`. What fails leaves the list shorter.
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&raw mut found as isize));
+        found.retain(|window| is_ours(*window) && IsWindowVisible(*window).as_bool());
+    }
+    found
+}
+
+fn hide_from_pictures(windows: &[HWND], how: WINDOW_DISPLAY_AFFINITY) {
+    for window in windows {
+        // SAFETY: it only marks our own windows. On an old Windows 10 it fails and Navi shows: no harm.
+        let _ = unsafe { SetWindowDisplayAffinity(*window, how) };
+    }
+}
+
+fn title(window: HWND) -> String {
+    let mut letters = [0; 512];
+    // SAFETY: the buffer is written up to its size.
+    let count = unsafe { GetWindowTextW(window, &mut letters) };
+    String::from_utf16_lossy(&letters[..usize::try_from(count).unwrap_or(0)])
+}
+
+fn info(window: HWND) -> WindowInfo {
+    let app = program_of(window).unwrap_or_default();
+    WindowInfo { id: window.0 as isize, title: title(window), app }
+}
+
+fn program_of(window: HWND) -> Option<String> {
+    let mut path = [0; 1024];
+    let mut size = path.len() as u32;
+    // SAFETY: the handle is closed before leaving, and `path` is written up to `size`.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_of(window)).ok()?;
+        let asked = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &raw mut size);
+        let _ = CloseHandle(process);
+        asked.ok()?;
+    }
+    let path = String::from_utf16_lossy(&path[..size as usize]);
+    Some(Path::new(&path).file_stem()?.to_string_lossy().into_owned())
+}
+
+fn bring_to_front(window: HWND) -> Result<(), String> {
+    // SAFETY: plain orders about windows; what is refused is seen below.
+    unsafe {
+        if IsIconic(window).as_bool() {
+            let _ = ShowWindow(window, SW_RESTORE);
+        }
+        for _ in 0..3 {
+            if SetForegroundWindow(window).as_bool() {
+                std::thread::sleep(Duration::from_millis(80));
+            } else {
+                // Windows lets only who had the last input do it. A key that does nothing is an input.
+                const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+                let _ = send(&[keyboard(NOTHING, KEYBD_EVENT_FLAGS(0)), keyboard(NOTHING, KEYEVENTF_KEYUP)]);
+                std::thread::sleep(Duration::from_millis(30));
+                let _ = SetForegroundWindow(window);
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            if GetForegroundWindow() == window {
+                return Ok(());
+            }
+        }
+    }
+    Err("Windows did not let that window come to the front".to_owned())
+}
+
+/// Is the window `wanted` (or something of its program, like a menu) what is at this place?
+fn belongs_to(x: i32, y: i32, wanted: HWND) -> bool {
+    // SAFETY: plain questions about windows.
+    let there = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+    there == wanted || process_of(there) == process_of(wanted)
+}
+
+fn shell_name(item: &IShellItem, kind: SIGDN) -> windows::core::Result<String> {
+    // SAFETY: the text is ours to read once and to free.
+    unsafe {
+        let text = item.GetDisplayName(kind)?;
+        let name = text.to_string();
+        CoTaskMemFree(Some(text.0 as *const c_void));
+        Ok(name?)
+    }
+}
+
+/// The key, and whether this keyboard needs Shift for it.
+fn code(key: Key) -> Result<(VIRTUAL_KEY, bool), String> {
+    let code = match key {
+        Key::Ctrl => VK_CONTROL,
+        Key::Alt => VK_MENU,
+        Key::Shift => VK_SHIFT,
+        Key::Win => VK_LWIN,
+        Key::Enter => VK_RETURN,
+        Key::Escape => VK_ESCAPE,
+        Key::Tab => VK_TAB,
+        Key::Space => VK_SPACE,
+        Key::Backspace => VK_BACK,
+        Key::Delete => VK_DELETE,
+        Key::Insert => VK_INSERT,
+        Key::Home => VK_HOME,
+        Key::End => VK_END,
+        Key::PageUp => VK_PRIOR,
+        Key::PageDown => VK_NEXT,
+        Key::Up => VK_UP,
+        Key::Down => VK_DOWN,
+        Key::Left => VK_LEFT,
+        Key::Right => VK_RIGHT,
+        Key::Function(number) => VIRTUAL_KEY(VK_F1.0 + u16::from(number) - 1),
+        Key::Letter(letter) => {
+            let missing = || format!("this keyboard has no “{letter}” key");
+            let unit = u16::try_from(u32::from(letter)).map_err(|_| missing())?;
+            // SAFETY: it only looks a letter up in the keyboard's layout.
+            let found = unsafe { VkKeyScanW(unit) };
+            // -1 is none; 2 and 4 in the high byte would need Ctrl or Alt.
+            if found == -1 || (found >> 8) & 6 != 0 {
+                return Err(missing());
+            }
+            return Ok((VIRTUAL_KEY((found & 0xFF) as u16), (found >> 8) & 1 != 0));
+        }
+    };
+    Ok((code, false))
+}
+
+/// Down in order, up in the other.
+fn press_all(codes: &[VIRTUAL_KEY]) -> Result<(), String> {
+    let down = codes.iter().map(|code| keyboard(*code, KEYBD_EVENT_FLAGS(0)));
+    let up = codes.iter().rev().map(|code| keyboard(*code, KEYEVENTF_KEYUP));
+    let events: Vec<INPUT> = down.chain(up).collect();
+    send(&events)?;
+    std::thread::sleep(Duration::from_millis(20));
+    Ok(())
+}
+
+fn keyboard(code: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    let extended =
+        [VK_DELETE, VK_INSERT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_LWIN];
+    let flags = if extended.contains(&code) { flags | KEYEVENTF_EXTENDEDKEY } else { flags };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: code, dwFlags: flags, ..Default::default() } },
+    }
+}
+
+fn character(unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    let ki = KEYBDINPUT { wScan: unit, dwFlags: flags | KEYEVENTF_UNICODE, ..Default::default() };
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
+}
+
+fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
+    let mi = MOUSEINPUT { dwFlags: flags, mouseData: data as u32, ..Default::default() };
+    INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
+}
+
+fn send(events: &[INPUT]) -> Result<(), String> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: the events live through the call, and the size is theirs.
+    let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
+    if sent as usize == events.len() {
+        Ok(())
+    } else {
+        // A window of an administrator's program takes nothing from one that is not.
+        Err("Windows blocked it: that window may belong to a program running as administrator".to_owned())
+    }
+}

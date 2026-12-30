@@ -2,11 +2,12 @@
 
 use navi_core::blocks::{Block, blocks};
 use navi_core::chat::{ChatError, Ending};
+use navi_core::conversation::{Part, ToolUse, UseState};
 use navi_core::provider::Provider;
 use navi_core::theme::{Color, RICES, Rice};
 use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 
-use crate::ui::{BlockKind, BlockView, Look, Remedy, RiceView};
+use crate::ui::{BlockKind, BlockView, Look, Remedy, RiceView, ToolState};
 
 /// Code inside a text is drawn in the system's monospace font, which may be a typewriter's: from here on
 /// it is the one the code blocks use.
@@ -71,10 +72,31 @@ fn block(block: Block) -> BlockView {
     view
 }
 
+fn tool(tool: &ToolUse) -> BlockView {
+    BlockView {
+        kind: BlockKind::Tool,
+        plain: tool.title.as_str().into(),
+        language: tool.server.as_str().into(),
+        state: match tool.state {
+            UseState::Running => ToolState::Running,
+            UseState::Done => ToolState::Done,
+            UseState::Failed => ToolState::Failed,
+            UseState::Refused => ToolState::Refused,
+        },
+        ..BlockView::default()
+    }
+}
+
 /// Shows `answer` in `shown`, touching only the blocks that changed: while an answer grows, that is
 /// the last one.
-pub fn show_answer(answer: &str, shown: &VecModel<BlockView>) {
-    let new: Vec<BlockView> = blocks(answer).into_iter().map(block).collect();
+pub fn show_answer(answer: &[Part], shown: &VecModel<BlockView>) {
+    let new: Vec<BlockView> = answer
+        .iter()
+        .flat_map(|part| match part {
+            Part::Text(text) => blocks(text).into_iter().map(block).collect(),
+            Part::Tool(used) => vec![tool(used)],
+        })
+        .collect();
     while shown.row_count() > new.len() {
         shown.remove(shown.row_count() - 1);
     }
@@ -105,6 +127,8 @@ pub fn note(ending: Ending) -> &'static str {
         Ending::Whole => "",
         Ending::Cut => "A resposta chegou ao limite do modelo e parou aqui.",
         Ending::Filtered => "O provedor interrompeu esta resposta.",
+        Ending::TooManyRounds => "Usei ferramentas demais sem chegar ao fim e parei. Quer que eu continue?",
+        Ending::Stopped => "Parei: você apertou Esc.",
     }
 }
 
@@ -125,6 +149,7 @@ mod tests {
     #[test]
     fn a_growing_answer_changes_only_its_last_block() {
         let shown = VecModel::default();
+        let show_answer = |text: &str, shown: &VecModel<BlockView>| show_answer(&[Part::Text(text.into())], shown);
         show_answer("Um.\n```\na", &shown);
         assert_eq!(shown.row_count(), 2);
         let first = shown.row_data(0);

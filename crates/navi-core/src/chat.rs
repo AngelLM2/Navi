@@ -1,24 +1,18 @@
-//! Asks a provider and hands over the answer piece by piece.
+//! One request to a provider, and its answer piece by piece. `agent` makes a whole answer of these.
 
 use std::time::Duration;
 
 use futures::StreamExt;
 use genai::adapter::AdapterKind;
-use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, StopReason};
+use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, MessageContent, StopReason, Tool, ToolCall};
 use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver};
 use genai::{Client, ServiceTarget};
 
-use crate::conversation::{Role, Turn};
 use crate::provider::Provider;
 
 /// No sign of life for this long is a lost connection (a model may think for a while, but not in silence
 /// for longer than this).
 const SILENCE: Duration = Duration::from_secs(120);
-
-const SYSTEM: &str = "You are Navi, an assistant in a small floating window on the person's computer. \
-Answer in the language of the question. Be brief and direct: the window is small. \
-Use markdown only when it helps, and put code and commands in fenced blocks. \
-You cannot see the screen, open apps or change anything on this computer yet; say so when asked to.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -36,6 +30,18 @@ pub enum Ending {
     Cut,
     /// The provider's safety stopped it.
     Filtered,
+    /// It kept using tools without getting to an end.
+    TooManyRounds,
+    /// The person made a sign to stop while a tool ran.
+    Stopped,
+}
+
+/// One answer of the model: words, tools it wants used, or both.
+pub(crate) struct Step {
+    pub ending: Ending,
+    /// All of it, as the provider needs it back.
+    pub message: ChatMessage,
+    pub calls: Vec<ToolCall>,
 }
 
 /// What went wrong, in what the person can do about it.
@@ -62,7 +68,14 @@ pub enum ChatError {
 }
 
 impl Target {
-    fn client(&self) -> Result<Client, ChatError> {
+    pub(crate) fn client(&self) -> Result<Client, ChatError> {
+        if self.model.trim().is_empty() {
+            return Err(ChatError::NoModel);
+        }
+        self.any_client()
+    }
+
+    fn any_client(&self) -> Result<Client, ChatError> {
         let auth = match (&self.key, self.provider.needs_key()) {
             (Some(key), _) => AuthData::Key(key.clone()),
             // A server of the person's own (LM Studio) usually wants none.
@@ -97,7 +110,7 @@ impl Target {
 
     /// The models this key can use, from the provider itself.
     pub async fn models(&self) -> Result<Vec<String>, ChatError> {
-        let client = self.client()?;
+        let client = self.any_client()?;
         let auth = AuthData::Key(self.key.clone().unwrap_or_else(|| "none".to_owned()));
         let config = match self.address() {
             Some(address) => ProviderConfig::from((address, auth)),
@@ -109,21 +122,24 @@ impl Target {
         Ok(models)
     }
 
-    /// Asks, and calls `piece` with each piece of the answer. Dropping the future stops the request.
-    pub async fn ask(&self, history: &[Turn], mut piece: impl FnMut(String)) -> Result<Ending, ChatError> {
-        if self.model.trim().is_empty() {
-            return Err(ChatError::NoModel);
+    /// Asks, and calls `piece` with each piece of the words. Dropping the future stops the request.
+    pub(crate) async fn step(
+        &self,
+        client: &Client,
+        messages: Vec<ChatMessage>,
+        system: &str,
+        tools: Vec<Tool>,
+        piece: impl Fn(String),
+    ) -> Result<Step, ChatError> {
+        let mut request = ChatRequest::from_messages(messages).with_system(system);
+        if !tools.is_empty() {
+            request = request.with_tools(tools);
         }
-        let client = self.client()?;
-        let messages = history
-            .iter()
-            .map(|turn| match turn.role {
-                Role::Person => ChatMessage::user(turn.text.clone()),
-                Role::Navi => ChatMessage::assistant(turn.text.clone()),
-            })
-            .collect();
-        let request = ChatRequest::from_messages(messages).with_system(SYSTEM);
-        let options = ChatOptions::default();
+        // What it thought goes back with the tools' answers: some providers ask for it.
+        let options = ChatOptions::default()
+            .with_capture_content(true)
+            .with_capture_tool_calls(true)
+            .with_capture_reasoning_content(true);
         let opening = client.exec_chat_stream(self.model.trim(), request, Some(&options));
         let mut stream = within_silence(self.provider, opening).await?.map_err(|error| self.explain(&error))?.stream;
 
@@ -131,11 +147,14 @@ impl Target {
             match event.map_err(|error| self.explain(&error))? {
                 ChatStreamEvent::Chunk(chunk) => piece(chunk.content),
                 ChatStreamEvent::End(end) => {
-                    return Ok(match end.captured_stop_reason {
+                    let ending = match end.captured_stop_reason {
                         Some(StopReason::MaxTokens(_)) => Ending::Cut,
                         Some(StopReason::ContentFilter(_)) => Ending::Filtered,
                         _ => Ending::Whole,
-                    });
+                    };
+                    let content = end.captured_content.unwrap_or_else(|| MessageContent::from_text(""));
+                    let calls = content.tool_calls().into_iter().cloned().collect();
+                    return Ok(Step { ending, message: ChatMessage::assistant(content), calls });
                 }
                 _ => {}
             }
@@ -191,7 +210,9 @@ async fn within_silence<T>(provider: Provider, wait: impl Future<Output = T>) ->
 /// The provider's own words in an error's JSON, or the beginning of whatever it sent.
 fn message_in(body: &str) -> String {
     let json: Option<serde_json::Value> = serde_json::from_str(body).ok();
-    let message = json.as_ref().and_then(|json| json.pointer("/error/message").or_else(|| json.pointer("/message")));
+    let message = json.as_ref().and_then(|json| {
+        json.pointer("/error/message").or_else(|| json.pointer("/message")).or_else(|| json.pointer("/error"))
+    });
     short(message.and_then(serde_json::Value::as_str).unwrap_or(body))
 }
 

@@ -1,0 +1,379 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc as threads;
+use std::time::Instant;
+
+use navi_core::provider::Provider;
+
+use super::*;
+
+/// A provider on this computer. The test hands it each piece of an answer, when it wants.
+struct FakeProvider {
+    address: String,
+    asked: threads::Receiver<(String, TcpStream)>,
+}
+
+impl FakeProvider {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("http://{}/", listener.local_addr().expect("its address"));
+        let (sender, asked) = threads::channel();
+        std::thread::spawn(move || {
+            for socket in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(socket);
+                let mut length = 0;
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                if reader.read_exact(&mut body).is_err()
+                    || sender.send((String::from_utf8_lossy(&body).into_owned(), reader.into_inner())).is_err()
+                {
+                    return;
+                }
+            }
+        });
+        Self { address, asked }
+    }
+
+    fn next(&self) -> (String, TcpStream) {
+        self.asked.recv_timeout(Duration::from_secs(5)).expect("it was asked")
+    }
+}
+
+fn begin(socket: &mut TcpStream) {
+    socket
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\nconnection: close\r\n\r\n")
+        .expect("the beginning");
+}
+
+fn piece(socket: &mut TcpStream, text: &str, done: bool) {
+    let end = if done { ",\"done_reason\":\"stop\"" } else { "" };
+    let line = format!(
+        "{{\"model\":\"m\",\"message\":{{\"role\":\"assistant\",\"content\":\"{text}\"}},\"done\":{done}{end}}}\n"
+    );
+    // It may have hung up (the person stopped it).
+    let _ = socket.write_all(line.as_bytes());
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(5), "waited too long: {what}");
+        let (sender, later) = tokio::sync::oneshot::channel();
+        Timer::single_shot(Duration::from_millis(5), move || {
+            let _ = sender.send(());
+        });
+        let _ = later.await;
+    }
+}
+
+fn last(app: &App) -> Exchange {
+    app.exchanges.row_data(app.exchanges.row_count() - 1).expect("an exchange")
+}
+
+#[test]
+fn a_conversation_from_the_window_to_the_provider_and_back() {
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("settings.toml");
+    let provider = FakeProvider::new();
+    let mut settings = Settings { provider: Provider::Ollama, ..Settings::default() };
+    settings.set_model("m");
+    settings.endpoints.insert(Provider::Ollama, provider.address.clone());
+    let app = App::new(settings, Some(path.clone()), Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), None)
+        .expect("the window");
+    assert!(app.window.get_ready());
+
+    let finished = Rc::new(Cell::new(false));
+    let done = finished.clone();
+    slint::spawn_local(async move {
+        let window = &app.window;
+
+        // An answer that comes in pieces.
+        window.set_question("oi".into());
+        window.invoke_ask("  oi ".into());
+        assert_eq!(window.get_question(), "", "the box is free for the next one");
+        assert_eq!(window.get_phase(), Phase::Waiting);
+        assert!(last(&app).waiting);
+        window.invoke_ask("outra".into());
+        assert_eq!(app.exchanges.row_count(), 1, "one question at a time");
+        let (asked, mut socket) = provider.next();
+        assert!(asked.contains("oi") && !asked.contains("outra"), "{asked}");
+        begin(&mut socket);
+        piece(&mut socket, "Olá, ", false);
+        until("the first piece", || window.get_phase() == Phase::Writing).await;
+        assert!(!last(&app).waiting);
+        piece(&mut socket, "tudo?", false);
+        piece(&mut socket, "", true);
+        until("the end", || window.get_phase() == Phase::Done).await;
+        assert_eq!(app.conversation.borrow().exchanges()[0].text(), "Olá, tudo?");
+        assert_eq!(last(&app).blocks.row_count(), 1);
+        assert_eq!(last(&app).problem, "");
+
+        // Stopped halfway: what came stays, what comes later does not.
+        window.invoke_ask("conte uma história".into());
+        let (asked, mut socket) = provider.next();
+        assert!(asked.contains("Olá, tudo?"), "it knows what was said: {asked}");
+        begin(&mut socket);
+        piece(&mut socket, "Era uma vez", false);
+        until("the story", || window.get_phase() == Phase::Writing).await;
+        window.invoke_stop();
+        assert_eq!(window.get_phase(), Phase::Rest);
+        assert_eq!(last(&app).note, "Parei aqui.");
+        piece(&mut socket, " um dragão", true);
+
+        // A failure, and once more.
+        window.invoke_ask("e agora?".into());
+        let (_, mut socket) = provider.next();
+        socket
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .expect("an error");
+        drop(socket);
+        until("the failure", || window.get_phase() == Phase::Failed).await;
+        assert_eq!(app.conversation.borrow().exchanges()[1].text(), "Era uma vez", "the late piece was dropped");
+        assert_eq!(last(&app).remedy, Remedy::Retry);
+        assert_ne!(last(&app).problem, "");
+        window.invoke_retry();
+        assert_eq!(app.exchanges.row_count(), 3, "in the place of the one that failed");
+        let (_, mut socket) = provider.next();
+        begin(&mut socket);
+        piece(&mut socket, "Agora sim", true);
+        until("the second try", || window.get_phase() == Phase::Done).await;
+        assert_eq!(last(&app).problem, "");
+
+        // Another conversation, while an answer is on its way.
+        window.invoke_ask("some".into());
+        let (_, _socket) = provider.next();
+        window.invoke_new_conversation();
+        assert_eq!(app.exchanges.row_count(), 0);
+        assert_eq!(window.get_phase(), Phase::Rest);
+        assert!(app.running.borrow().is_none());
+
+        // What is picked is saved.
+        window.invoke_pick_rice("sakura-dawn".into());
+        window.invoke_pick_model("outro".into());
+        assert!(!window.get_look().dark);
+        until("the settings", || path.exists()).await;
+        let saved = Settings::load(&path).expect("saved");
+        assert_eq!((saved.rice.as_str(), saved.model()), ("sakura-dawn", "outro"));
+
+        let provider = FakeProvider::new();
+        let hands = navi_computer::Computer::with(|| Ok(Empty));
+        let mut settings = Settings { provider: Provider::Ollama, computer: true, ..Settings::default() };
+        settings.set_model("m");
+        settings.endpoints.insert(Provider::Ollama, provider.address.clone());
+        let another = || {
+            App::new(settings.clone(), None, Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), None)
+                .expect("the window")
+        };
+        let with_hands =
+            App::new(settings.clone(), None, Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), Some(hands))
+                .expect("the window");
+        uses_the_computer(with_hands.clone(), provider).await;
+        let provider = FakeProvider::new();
+        with_hands.settings.borrow_mut().endpoints.insert(Provider::Ollama, provider.address.clone());
+        sends_what_was_chosen(with_hands, provider).await;
+        takes_servers(another()).await;
+
+        done.set(true);
+        slint::quit_event_loop().expect("the end");
+    })
+    .expect("an event loop");
+    slint::run_event_loop_until_quit().expect("it ran");
+    assert!(finished.get());
+}
+
+#[test]
+fn a_second_navi_finds_the_first() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let settings = folder.path().join("settings.toml");
+    let first = the_only_one(Some(&settings)).expect("a lock");
+    assert!(first.is_some());
+    assert!(the_only_one(Some(&settings)).expect("a lock").is_none());
+    drop(first);
+    assert!(the_only_one(Some(&settings)).expect("a lock").is_some());
+}
+
+/// Hands that find an empty desk.
+struct Empty;
+
+impl navi_computer::Hands for Empty {
+    fn window(&mut self) -> Result<navi_computer::WindowInfo, String> {
+        Ok(navi_computer::WindowInfo { id: 1, title: "Nota".into(), app: "notepad".into() })
+    }
+    fn windows(&mut self) -> Result<Vec<navi_computer::WindowInfo>, String> {
+        Ok(Vec::new())
+    }
+    fn switch_to(&mut self, _: isize) -> Result<(), String> {
+        Ok(())
+    }
+    fn elements(&mut self) -> Result<Vec<navi_computer::Element>, String> {
+        Ok(vec![navi_computer::Element {
+            kind: "Button".into(),
+            name: "Enviar".into(),
+            enabled: true,
+            ..Default::default()
+        }])
+    }
+    fn press(&mut self, _: usize, _: navi_computer::Button, _: u32) -> Result<(), String> {
+        panic!("it was refused")
+    }
+    fn shot(&mut self, _: bool) -> Result<navi_computer::Shot, String> {
+        Err("no picture".into())
+    }
+    fn name_at(&mut self, _: i32, _: i32) -> String {
+        String::new()
+    }
+    fn click(&mut self, _: i32, _: i32, _: navi_computer::Button, _: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn scroll(&mut self, _: Option<(i32, i32)>, _: i32, _: i32) -> Result<(), String> {
+        Ok(())
+    }
+    fn focus(&mut self) -> navi_computer::Focus {
+        navi_computer::Focus::default()
+    }
+    fn write(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn keys(&mut self, _: &[navi_computer::Key]) -> Result<(), String> {
+        Ok(())
+    }
+    fn apps(&mut self) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
+    fn open(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn selection(&mut self) -> Option<String> {
+        Some("texto marcado".into())
+    }
+    fn stopped(&mut self) -> bool {
+        false
+    }
+    fn wait(&mut self, _: u64) {}
+}
+
+fn uses(socket: &mut TcpStream, tool: &str, arguments: &str) {
+    begin(socket);
+    let call = format!("{{\"function\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}");
+    let line = format!(
+        "{{\"model\":\"m\",\"message\":{{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{call}]}},\"done\":true,\"done_reason\":\"stop\"}}\n"
+    );
+    socket.write_all(line.as_bytes()).expect("the call");
+}
+
+fn states(app: &App) -> Vec<crate::ui::ToolState> {
+    last(app).blocks.iter().filter(|block| block.kind == crate::ui::BlockKind::Tool).map(|block| block.state).collect()
+}
+
+async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
+    use crate::ui::ToolState;
+    let window = &app.window;
+
+    // Asked once for the conversation, and not again.
+    window.invoke_ask("leia a janela".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("Navi__read_window"), "{asked}");
+    uses(&mut socket, "Navi__read_window", "{}");
+    until("the question", || window.get_asking_permission()).await;
+    let card = window.get_permission();
+    assert_eq!((card.title.as_str(), card.server.as_str()), ("Ler a janela", "Navi"));
+    assert_eq!((card.danger.as_str(), card.always.as_str()), ("", "Permitir nesta conversa"));
+    assert!(states(&app).is_empty(), "nothing ran yet");
+    window.invoke_allow_always();
+    assert!(!window.get_asking_permission());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("Enviar"), "the window went back to the model: {asked}");
+    until("the tool's end", || states(&app) == [ToolState::Done]).await;
+    uses(&mut socket, "Navi__read_window", "{}");
+    let (_, mut socket) = provider.next();
+    assert!(!window.get_asking_permission());
+
+    // What sends is asked about even so, and refused it does not run.
+    app.conversation.borrow_mut().granted.insert("Navi/usar".into());
+    begin(&mut socket);
+    piece(&mut socket, "Vi.", true);
+    until("the end", || window.get_phase() == Phase::Done).await;
+    window.invoke_ask("envie".into());
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Navi__click", "{\"element\":0}");
+    until("the warning", || window.get_asking_permission()).await;
+    let card = window.get_permission();
+    assert_eq!((card.danger.as_str(), card.always.as_str()), ("Vai apertar “Enviar”.", ""));
+    window.invoke_refuse();
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("did not allow"), "{asked}");
+    uses(&mut socket, "Navi__click", "{\"element\":0}");
+    until("the warning again", || window.get_asking_permission()).await;
+    window.invoke_stop();
+    assert!(!window.get_asking_permission());
+    assert_eq!(window.get_phase(), Phase::Rest);
+    assert_eq!(states(&app), [ToolState::Refused]);
+    assert!(app.settings.borrow().allowed.is_empty(), "this computer is never allowed for good");
+
+    // The next conversation asks again.
+    window.invoke_new_conversation();
+    assert!(app.conversation.borrow().granted.is_empty());
+}
+
+async fn sends_what_was_chosen(app: Rc<App>, provider: FakeProvider) {
+    let window = &app.window;
+    let context = app.computer.as_ref().expect("a computer").context().await;
+    app.context.replace(context);
+    app.show_chips();
+    assert_eq!(window.get_chips().row_count(), 2);
+    window.invoke_ask("sem nada".into());
+    let (asked, socket) = provider.next();
+    assert!(!asked.contains("texto marcado"), "only what was chosen goes");
+    drop(socket);
+    window.invoke_stop();
+    window.invoke_toggle_chip(0);
+    assert!(window.get_chips().row_data(0).expect("a chip").on);
+    window.invoke_ask("traduza".into());
+    let (asked, _socket) = provider.next();
+    assert!(asked.contains("texto marcado"), "{asked}");
+    assert!(!window.get_chips().row_data(0).expect("a chip").on, "for one question only");
+    window.invoke_new_conversation();
+
+    // A picture that fails gives the question back.
+    window.invoke_toggle_chip(1);
+    window.invoke_ask("o que é isso?".into());
+    until("the failure", || window.get_phase() == Phase::Rest).await;
+    assert_eq!(window.get_question(), "o que é isso?");
+    assert!(window.get_notice().contains("no picture"));
+    window.set_question("".into());
+
+    // What was said is asked, or left to be read.
+    app.heard("bom dia");
+    let (asked, _socket) = provider.next();
+    assert!(asked.contains("bom dia"));
+    window.invoke_new_conversation();
+    window.invoke_set_ask_at_once(false);
+    window.set_question("veja:".into());
+    app.heard("bom dia");
+    assert_eq!(window.get_question(), "veja: bom dia");
+    assert_eq!(app.exchanges.row_count(), 0);
+}
+
+async fn takes_servers(app: Rc<App>) {
+    let window = &app.window;
+    window.invoke_add_server("{ruim".into());
+    assert!(!window.get_tools().problem.is_empty());
+    window.set_pasted("nao-existe-mesmo --x".into());
+    window.invoke_add_server("nao-existe-mesmo --x".into());
+    assert_eq!((window.get_pasted().as_str(), window.get_tools().problem.as_str()), ("", ""));
+    let server = || window.get_tools().servers.row_data(0).expect("a server");
+    until("the failure", || server().state == crate::ui::ServerState::Failed).await;
+    assert!(server().note.contains("nao-existe-mesmo"), "{}", server().note);
+    window.invoke_set_server(server().name, false);
+    assert_eq!(server().state, crate::ui::ServerState::Off);
+    window.invoke_remove_server(server().name);
+    assert_eq!(window.get_tools().servers.row_count(), 0);
+    assert!(app.settings.borrow().servers.is_empty());
+}

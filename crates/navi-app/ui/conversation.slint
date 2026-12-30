@@ -1,15 +1,27 @@
 // What was said: each question and, under it, its answer.
 import { Theme, Metrics } from "theme.slint";
-import { Icons } from "icons.slint";
-import { Button, IconButton } from "controls.slint";
+import { Icon, Icons } from "icons.slint";
+import { Button, IconButton, ScrollView } from "controls.slint";
 
-export enum BlockKind { text, heading, code }
+export enum BlockKind { text, heading, code, tool }
+
+export enum ToolState { running, done, failed, refused }
 
 export struct BlockView {
     kind: BlockKind,
     styled: styled-text,    // text
-    plain: string,          // heading, code
-    language: string,       // code
+    plain: string,          // heading, code, the tool's title
+    language: string,       // code; the tool's server
+    state: ToolState,       // tool
+}
+
+// Something the model wants to do, and only the person can allow.
+export struct PermissionView {
+    title: string,
+    server: string,
+    arguments: string,
+    danger: string,         // why it is asked although it was allowed
+    always: string,         // the button that allows it from now on; none when it cannot be
 }
 
 // What the button beside a problem does.
@@ -78,6 +90,163 @@ component Code inherits Rectangle {
         running: root.copied;
         triggered => {
             root.copied = false;
+        }
+    }
+}
+
+// One use of a tool, in a line.
+component ToolLine inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> server;
+    in property <ToolState> state;
+    private property <bool> dim-dot;
+    spacing: 10px;
+    height: 24px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.title + (root.state == ToolState.running ? ", em andamento" : root.state == ToolState.done ? ", feito"
+        : root.state == ToolState.refused ? ", não permitido" : ", falhou");
+
+    Rectangle {
+        width: 18px;
+        if root.state == ToolState.running: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.accent;
+            opacity: root.dim-dot ? 0.25 : 1;
+            animate opacity { duration: Theme.calm; }
+        }
+
+        if root.state != ToolState.running: Icon {
+            size: 16px;
+            source: root.state == ToolState.done ? Icons.check : root.state == ToolState.refused ? Icons.lock : Icons.close;
+            color: root.state == ToolState.done ? Theme.accent : root.state == ToolState.refused ? Theme.dim : Theme.alert;
+        }
+    }
+
+    Text {
+        text: root.title;
+        color: Theme.ink;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: AccessibleRole.none;
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.server;
+        color: Theme.dim;
+        font-size: Metrics.small-text;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: AccessibleRole.none;
+    }
+
+    Timer {
+        interval: 420ms;
+        running: Theme.motion && root.state == ToolState.running;
+        triggered => {
+            root.dim-dot = !root.dim-dot;
+        }
+    }
+}
+
+export component PermissionCard inherits Rectangle {
+    in property <PermissionView> view;
+    callback allow;
+    callback allow-always;
+    callback refuse;
+    background: Theme.panel;
+    height: inside.preferred-height;
+
+    // Its edge says how serious it is.
+    Rectangle {
+        x: 0;
+        width: 4px;
+        background: root.view.danger != "" ? Theme.alert : Theme.accent;
+    }
+
+    inside := VerticalLayout {
+        padding: 18px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            Icon {
+                y: 3px;
+                size: 20px;
+                source: Icons.shield;
+                color: root.view.danger != "" ? Theme.alert : Theme.accent;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: root.view.danger != "" ? root.view.danger : root.view.title;
+                    color: Theme.ink;
+                    font-size: 16px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: root.view.danger != "" ? root.view.title + " · " + root.view.server : root.view.server;
+                    color: Theme.dim;
+                    font-size: Metrics.small-text;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if root.view.arguments != "": Rectangle {
+            height: min(110px, arguments.preferred-height + 20px);
+            border-radius: Metrics.radius;
+            background: Theme.bg;
+            clip: true;
+            ScrollView {
+                min-height: 0px;
+                arguments := Text {
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
+                    text: root.view.arguments;
+                    color: Theme.ink;
+                    font-family: Theme.mono-font;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button {
+                text: "Não";
+                clicked => {
+                    root.refuse();
+                }
+            }
+
+            if root.view.always != "": Button {
+                text: root.view.always;
+                clicked => {
+                    root.allow-always();
+                }
+            }
+
+            Button {
+                text: "Permitir";
+                primary: true;
+                clicked => {
+                    root.allow();
+                }
+            }
         }
     }
 }
@@ -159,6 +328,12 @@ export component ExchangeView inherits VerticalLayout {
             font-size: 19px;
             font-weight: 700;
             wrap: word-wrap;
+        }
+
+        if block.kind == BlockKind.tool: ToolLine {
+            title: block.plain;
+            server: block.language;
+            state: block.state;
         }
 
         if block.kind == BlockKind.code: Code {

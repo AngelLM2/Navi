@@ -38,6 +38,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --release -- -D warnings
       - name: Test
         run: cargo test --workspace --release
+      - name: Write in Notepad and read it back
+        run: cargo test -p navi-computer --release --test windows -- --ignored --nocapture
       - name: Build
         run: cargo build --release
       - name: Open it

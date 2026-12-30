@@ -1,0 +1,262 @@
+//! The MCP servers, this computer, and what the person allows.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use navi_core::agent::{Decision, Question};
+use navi_core::conversation::{Part, UseState};
+use navi_core::mcp::{self, ConnectError, Connected};
+use navi_core::tools::{Permission, ToolSource, Toolbox};
+use navi_core::{login, secrets};
+use slint::{ModelRc, SharedString, VecModel};
+use tokio::task::AbortHandle;
+
+use super::App;
+use crate::ui::{PermissionView, ServerState, ServerView, ToolsView};
+
+pub(super) enum ServerStatus {
+    Connecting(AbortHandle),
+    On(Arc<Connected>),
+    NeedsLogin,
+    Failed(String),
+}
+
+impl App {
+    pub(super) fn listen_to_tools(self: &Rc<Self>) {
+        let window = &self.window;
+        window.on_set_computer(self.with(|app, on: bool| {
+            app.settings.borrow_mut().computer = on;
+            app.settings_changed();
+            app.show_tools();
+        }));
+        window.on_add_server(self.with(|app, text: SharedString| app.add_servers(&text)));
+        let set = self.with(|app, (name, on): (SharedString, bool)| app.set_server(&name, on));
+        window.on_set_server(move |name, on| set((name, on)));
+        window.on_sign_in(self.with(|app, name: SharedString| app.sign_in(&name)));
+        window.on_remove_server(self.with(|app, name: SharedString| app.remove_server(&name)));
+        window.on_forget_allowed(self.then(|app| {
+            app.settings.borrow_mut().allowed.clear();
+            app.settings_changed();
+            app.show_tools();
+        }));
+    }
+
+    // ---- the servers ----
+
+    pub(super) fn connect_servers(self: &Rc<Self>) {
+        let names: Vec<String> = self
+            .settings
+            .borrow()
+            .servers
+            .iter()
+            .filter(|(_, server)| !server.off)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in names {
+            self.connect(&name);
+        }
+        self.show_tools();
+    }
+
+    fn connect(self: &Rc<Self>, name: &str) {
+        self.disconnect(name);
+        let Some(server) = self.settings.borrow().servers.get(name).cloned() else { return };
+        let values = match secrets::server_values(name) {
+            Ok(values) => values,
+            Err(error) => {
+                let failed = ServerStatus::Failed(format!("não consegui ler os segredos: {error}"));
+                self.servers.borrow_mut().insert(name.to_owned(), failed);
+                return self.show_tools();
+            }
+        };
+        let to = name.to_owned();
+        let connecting = async move { mcp::connect(&to, &server, values).await };
+        let of = name.to_owned();
+        let task = self.later(connecting, move |app, answer| {
+            let status = match answer {
+                Ok(connected) => ServerStatus::On(Arc::new(connected)),
+                Err(ConnectError::NeedsLogin) => ServerStatus::NeedsLogin,
+                Err(ConnectError::Failed(why)) => ServerStatus::Failed(why),
+            };
+            app.servers.borrow_mut().insert(of, status);
+            app.show_tools();
+        });
+        self.servers.borrow_mut().insert(name.to_owned(), ServerStatus::Connecting(task));
+        self.show_tools();
+    }
+
+    /// Its program ends when nobody holds it any more.
+    fn disconnect(&self, name: &str) {
+        if let Some(ServerStatus::Connecting(task)) = self.servers.borrow_mut().remove(name) {
+            task.abort();
+        }
+    }
+
+    fn add_servers(self: &Rc<Self>, text: &str) {
+        let pasted = match mcp::read_pasted(text) {
+            Ok(pasted) => pasted,
+            Err(problem) => return self.tell_problem(problem),
+        };
+        for mut server in pasted {
+            let name = mcp::free_name(&server.name, |name| self.settings.borrow().servers.contains_key(name));
+            server.server.secrets = server.values.keys().cloned().collect();
+            if let Err(error) = secrets::save_server_values(&name, &server.values) {
+                return self.tell_problem(format!("Não consegui guardar os segredos de {name}: {error}"));
+            }
+            self.settings.borrow_mut().servers.insert(name.clone(), server.server);
+            self.connect(&name);
+        }
+        self.window.set_pasted(SharedString::new());
+        self.tools_problem.borrow_mut().clear();
+        self.settings_changed();
+        self.show_tools();
+    }
+
+    fn set_server(self: &Rc<Self>, name: &str, on: bool) {
+        if let Some(server) = self.settings.borrow_mut().servers.get_mut(name) {
+            server.off = !on;
+        }
+        self.settings_changed();
+        if on {
+            self.connect(name);
+        } else {
+            self.disconnect(name);
+        }
+        self.show_tools();
+    }
+
+    fn remove_server(self: &Rc<Self>, name: &str) {
+        self.disconnect(name);
+        self.settings.borrow_mut().remove_server(name);
+        self.settings_changed();
+        match secrets::forget_server(name) {
+            Ok(()) => self.show_tools(),
+            Err(error) => self.tell_problem(format!("Removi {name}, mas os segredos dele ficaram: {error}")),
+        }
+    }
+
+    fn sign_in(self: &Rc<Self>, name: &str) {
+        let Some(url) = self.settings.borrow().servers.get(name).and_then(|server| server.url.clone()) else { return };
+        let (to, of) = (name.to_owned(), name.to_owned());
+        let task = self.later(async move { login::sign_in(&to, &url).await }, move |app, answer| match answer {
+            Ok(()) => app.connect(&of),
+            Err(why) => {
+                app.servers.borrow_mut().insert(of, ServerStatus::NeedsLogin);
+                app.tell_problem(why);
+            }
+        });
+        self.servers.borrow_mut().insert(name.to_owned(), ServerStatus::Connecting(task));
+        self.show_tools();
+    }
+
+    fn tell_problem(&self, problem: String) {
+        self.tools_problem.replace(problem);
+        self.show_tools();
+    }
+
+    pub(super) fn show_tools(&self) {
+        let settings = self.settings.borrow();
+        let statuses = self.servers.borrow();
+        let servers = settings.servers.iter().map(|(name, server)| {
+            let (state, note) = match statuses.get(name) {
+                None => (ServerState::Off, String::new()),
+                Some(ServerStatus::Connecting(_)) => (ServerState::Connecting, "conectando…".to_owned()),
+                Some(ServerStatus::On(connected)) if connected.is_closed() => {
+                    (ServerState::Failed, "o servidor fechou".to_owned())
+                }
+                Some(ServerStatus::On(connected)) => (
+                    ServerState::On,
+                    match connected.count() {
+                        1 => "1 ferramenta".to_owned(),
+                        count => format!("{count} ferramentas"),
+                    },
+                ),
+                Some(ServerStatus::NeedsLogin) => (ServerState::NeedsLogin, "precisa da sua conta".to_owned()),
+                Some(ServerStatus::Failed(why)) => (ServerState::Failed, why.clone()),
+            };
+            ServerView { name: name.into(), summary: server.summary().into(), state, note: note.into() }
+        });
+        self.window.set_tools(ToolsView {
+            can_use_computer: self.computer.is_some(),
+            computer: settings.computer,
+            servers: ModelRc::new(VecModel::from_iter(servers)),
+            allowed: settings.allowed.len() as i32,
+            problem: self.tools_problem.borrow().as_str().into(),
+        });
+    }
+
+    /// Every tool that is on now.
+    pub(super) fn toolbox(&self) -> Toolbox {
+        let own: Vec<Arc<dyn ToolSource>> = match &self.computer {
+            Some(computer) if self.settings.borrow().computer => vec![computer.clone()],
+            _ => Vec::new(),
+        };
+        let others: Vec<Arc<dyn ToolSource>> = self
+            .servers
+            .borrow()
+            .values()
+            .filter_map(|status| match status {
+                ServerStatus::On(connected) if !connected.is_closed() => Some(connected.clone() as Arc<dyn ToolSource>),
+                _ => None,
+            })
+            .collect();
+        Toolbox::new(&own, &others, self.conversation.borrow().found.clone())
+    }
+
+    pub(super) fn is_using_tools(&self) -> bool {
+        let running = |part: &Part| matches!(part, Part::Tool(tool) if tool.state == UseState::Running);
+        self.running.borrow().is_some()
+            && self.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(running))
+    }
+
+    // ---- what the person allows ----
+
+    pub(super) fn show_question(self: &Rc<Self>, question: Question) {
+        let always = match question.permission {
+            // Allowed for good, it would still be asked about this: the button would promise what is not so.
+            _ if question.danger.is_some() => "",
+            Permission::Ask => "Sempre permitir",
+            Permission::AskEachConversation => "Permitir nesta conversa",
+            Permission::Free => "",
+        };
+        self.window.set_permission(PermissionView {
+            title: question.title.as_str().into(),
+            server: question.server.as_str().into(),
+            arguments: question.arguments.as_str().into(),
+            danger: question.danger.as_deref().unwrap_or_default().into(),
+            always: always.into(),
+        });
+        self.question.replace(Some(question));
+        self.window.set_asking_permission(true);
+        // Navi may be hidden, or behind the window it is using.
+        if !self.is_in_front() {
+            self.come_to_front();
+        }
+    }
+
+    pub(super) fn decide(self: &Rc<Self>, decision: Decision) {
+        let Some(question) = self.question.take() else { return };
+        self.window.set_asking_permission(false);
+        if decision == Decision::Always {
+            match question.permission {
+                Permission::Ask => {
+                    self.settings.borrow_mut().allowed.insert(question.grant);
+                    self.settings_changed();
+                    self.show_tools();
+                }
+                Permission::AskEachConversation => {
+                    self.conversation.borrow_mut().granted.insert(question.grant);
+                }
+                Permission::Free => {}
+            }
+        }
+        // Nobody waits for it any more if it was stopped.
+        let _ = question.answer.send(decision);
+    }
+
+    /// Without an answer, it is a no.
+    pub(super) fn close_question(&self) {
+        self.question.take();
+        self.window.set_asking_permission(false);
+    }
+}
