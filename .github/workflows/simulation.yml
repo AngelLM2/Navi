@@ -10,7 +10,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: [navi-3]
+    branches: [main, testes]
     paths: ["scripts/simulation/**", ".github/workflows/simulation.yml"]
 
 permissions:

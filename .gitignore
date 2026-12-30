@@ -1,12 +1,11 @@
-.env
-/legacy/tests
-__pycache__
-.pytest_cache
-vosk-model-small-en-us-0.15
-vosk-model-en-us-0.22
-
 # Rust
 /target
 
 # Tools and models only for testing here (delete the folder to be rid of them)
 /.ferramentas
+
+# The simulated person, in Python
+__pycache__
+
+# Keys are never kept in files here; just in case
+.env

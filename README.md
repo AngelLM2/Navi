@@ -3,7 +3,8 @@
 Um assistente que mora no canto da sua tela. Chame pelo atalho ou pela voz, peça, e volte ao que estava fazendo: ele faz.
 Feito em Rust, com a IA que você escolher, ou com várias.
 
-**Estado: 3.0.0-alpha.1.** Refeito do zero. O Navi 2, em Python, está em [`legacy/`](legacy/).
+**Estado: 3.0.0-alpha.1.** Refeito do zero em Rust. O Navi 2, em Python, continua no
+[histórico](https://github.com/AngelLM2/Navi/tree/a1a0d58).
 
 ## O que faz
 

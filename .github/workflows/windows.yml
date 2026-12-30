@@ -2,7 +2,7 @@ name: Windows
 
 on:
   push:
-    branches: [main, navi-3]
+    branches: [main, testes]
     # They try the program that is already built.
     paths-ignore: ["scripts/simulation/**", ".github/workflows/simulation.yml"]
   pull_request:

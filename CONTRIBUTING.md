@@ -10,6 +10,8 @@
    cargo test --workspace
    ```
 
+As mudanças entram pela branch `testes`. Quando a rodada do Windows passa nela, vão para a `main`.
+
 O que se espera do código:
 
 - Nome de arquivo, função e comentário em inglês; o que a pessoa lê na tela, em português simples.
