@@ -56,6 +56,7 @@ export component PetWindow inherits Window {
     in property <bool> serious;             // it needs the person
     in property <bool> at-left;             // of the screen: the balloon goes to the other side
     in property <bool> alone;               // it asks nothing before doing things
+    in property <bool> seen: true;          // hidden, nothing in it moves
 
     callback open;
     callback open-settings;
@@ -134,7 +135,7 @@ export component PetWindow inherits Window {
         }
     }
 
-    if root.asleep: Dream {
+    if root.asleep && root.seen: Dream {
         x: root.at-left ? face.x + face.width * 0.62 : face.x - 2px;
         y: face.y - self.height + 12px * root.unit;
         width: face.width * 0.42;
@@ -148,6 +149,7 @@ export component PetWindow inherits Window {
         y: root.height - self.height - root.margin;
         width: root.size;
         playful: false;
+        alive: root.seen;
         breathes: root.asleep;
         // It is black, and so may be what is behind it.
         edge: root.serious ? Theme.alert : area.has-hover ? Theme.accent : Theme.line;

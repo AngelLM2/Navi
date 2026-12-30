@@ -490,7 +490,7 @@ def plano():
     espera("Salvar a planilha gastos da Bia")
     respondeu("A planilha está em Documentos")
     achadas = list((pathlib.Path.home() / "Documents" / "Navi").glob("gastos da Bia*.csv"))
-    assert achadas and "Dezembro;900;733.9" in achadas[0].read_text(encoding="utf-8-sig"), achadas
+    assert achadas and "Dezembro;900;733,9" in achadas[0].read_text(encoding="utf-8-sig"), achadas
     time.sleep(1.5)
 
 

@@ -52,6 +52,10 @@ mod system {
 
     pub fn in_taskbar(_window: &Window, _shown: bool) {}
 
+    pub fn show_quietly(window: &Window, shown: bool) {
+        window.set_visible(shown);
+    }
+
     pub type Front = ();
 
     pub fn front() -> Front {}
@@ -86,8 +90,8 @@ mod system {
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetForegroundWindow, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-        SetForegroundWindow, SystemParametersInfoW,
+        GetCursorPos, GetForegroundWindow, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
@@ -150,6 +154,14 @@ mod system {
         window.set_skip_taskbar(!shown);
     }
 
+    /// Without giving it the keyboard, which the usual way of showing a window does.
+    pub fn show_quietly(window: &Window, shown: bool) {
+        if let Some(window) = handle(window) {
+            // SAFETY: it is a window of this program, in its own thread.
+            let _ = unsafe { ShowWindow(window, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+        }
+    }
+
     pub type Front = Option<HWND>;
 
     /// The window that has the keyboard.
@@ -159,7 +171,7 @@ mod system {
         (!window.is_invalid()).then_some(window)
     }
 
-    /// Showing a window gives it the keyboard; the character does not want it.
+    /// The first time, a window can only be shown in the way that gives it the keyboard.
     pub fn give_front(front: Front) {
         if let Some(window) = front {
             // SAFETY: a window that is gone by now is refused by the system. Then nothing changes.
@@ -217,5 +229,6 @@ mod system {
 }
 
 pub use system::{
-    front, give_front, in_taskbar, motion, place, place_at, start_with_system, starts_with_system, undress,
+    front, give_front, in_taskbar, motion, place, place_at, show_quietly, start_with_system, starts_with_system,
+    undress,
 };

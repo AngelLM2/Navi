@@ -26,6 +26,10 @@ const LONGEST_BALLOON: usize = 190;
 
 pub(super) struct Corner {
     pub window: PetWindow,
+    /// The system has the window already. From then on it is shown and hidden without the keyboard ever
+    /// going to it: Navi may be typing somewhere at that very moment.
+    made: Cell<bool>,
+    shown: Cell<bool>,
     /// The last time the person did something here.
     used: Cell<Instant>,
     looking: Timer,
@@ -44,6 +48,8 @@ impl Corner {
     pub fn new() -> Result<Self, slint::PlatformError> {
         Ok(Self {
             window: PetWindow::new()?,
+            made: Cell::default(),
+            shown: Cell::default(),
             used: Cell::new(Instant::now()),
             looking: Timer::default(),
             balloon: Timer::default(),
@@ -158,6 +164,15 @@ impl App {
         if !chosen.talks {
             pet.set_balloon(SharedString::new());
         }
+        // The system shows a window again when it changes what it is.
+        if self.corner.made.get() && !self.corner.shown.get() {
+            let again = self.corner.window.as_weak();
+            Timer::single_shot(Duration::from_millis(60), move || {
+                if let Some(pet) = again.upgrade().filter(|pet| !pet.get_seen()) {
+                    pet.window().with_winit_window(|window| desktop::show_quietly(window, false));
+                }
+            });
+        }
     }
 
     /// The person is here: it wakes, and stays awake for a while.
@@ -167,35 +182,56 @@ impl App {
     }
 
     pub(super) fn is_a_pet_now(&self) -> bool {
-        self.corner.window.window().is_visible()
+        self.corner.shown.get()
     }
 
     // ---- its place ----
 
     /// Comes out in its corner, without taking the keyboard from anyone.
     pub(super) fn show_pet(self: &Rc<Self>) {
+        self.corner.shown.set(true);
+        self.corner.window.set_look(self.window.get_look());
+        self.make_pet();
+        self.show_or_hide_pet();
+    }
+
+    pub(super) fn hide_pet(&self) {
+        self.corner.shown.set(false);
+        self.show_or_hide_pet();
+        self.say_nothing();
+    }
+
+    fn show_or_hide_pet(&self) {
+        let shown = self.corner.shown.get();
+        if shown {
+            self.place_pet();
+        }
+        self.corner.window.set_seen(shown);
+        self.corner.window.window().with_winit_window(|window| desktop::show_quietly(window, shown));
+    }
+
+    /// Once. When Navi opens, if it is to be used: then nobody is typing yet.
+    pub(super) fn make_pet(self: &Rc<Self>) {
+        if self.corner.made.get() {
+            return;
+        }
         let front = desktop::front();
         let pet = &self.corner.window;
         pet.set_look(self.window.get_look());
         if pet.show().is_err() {
             return;
         }
+        self.corner.made.set(true);
         let app = self.clone();
         let settled = slint::spawn_local(async move {
             if let Ok(window) = app.corner.window.window().winit_window().await {
                 desktop::undress(&window);
                 desktop::in_taskbar(&window, false);
-                app.place_pet();
+                app.show_or_hide_pet();
                 desktop::give_front(front);
             }
         });
         debug_assert!(settled.is_ok(), "there is an event loop");
-    }
-
-    pub(super) fn hide_pet(&self) {
-        // It stays if it cannot hide.
-        let _ = self.corner.window.hide();
-        self.say_nothing();
     }
 
     /// Where the face is, and the screen it is on. Everything in the screen's pixels.

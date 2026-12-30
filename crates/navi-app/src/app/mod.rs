@@ -180,6 +180,9 @@ pub fn run() -> Result<(), Failure> {
     app.meet_the_provider();
     app.look_at_plans(false);
     app.watch();
+    if app.rests() == Rest::Pet {
+        app.make_pet();
+    }
     let quietly = std::env::args().any(|word| word == crate::QUIETLY) && app.window.get_ready();
     match app.rests() {
         Rest::Pet if quietly => app.show_pet(),
