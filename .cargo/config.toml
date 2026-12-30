@@ -1,3 +1,7 @@
 # navi.exe runs on a Windows without the Visual C++ runtime installed.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The speech engine is C++: it has to use the same runtime, or the two do not link. Other systems ignore it.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
