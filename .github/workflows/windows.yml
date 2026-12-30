@@ -44,11 +44,15 @@ jobs:
         run: cargo clippy --workspace --all-targets --release -- -D warnings
       - name: Test
         run: cargo test --workspace --release
+      # From here on each step runs even after another failed: one run tells all there is to fix.
       - name: Write in Notepad and read it back
+        if: ${{ !cancelled() }}
         run: cargo test -p navi-computer --release --test windows -- --ignored --nocapture
       - name: Build
+        if: ${{ !cancelled() }}
         run: cargo build --release
       - name: Open it
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./.github/open-navi.ps1
       - uses: actions/upload-artifact@v7

@@ -10,7 +10,7 @@ use uiautomation::patterns::{
 };
 use uiautomation::types::{Handle, Point, TreeScope, UIProperty};
 use uiautomation::{UIAutomation, UIElement};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree};
@@ -34,8 +34,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, SetCursorPos, SetForegroundWindow, SetWindowDisplayAffinity,
-    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY, WS_EX_TOOLWINDOW, WindowFromPoint,
+    SMTO_ABORTIFHUNG, SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, SendMessageTimeoutW, SetCursorPos,
+    SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    WINDOW_DISPLAY_AFFINITY, WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 use windows::core::{BOOL, HSTRING, PWSTR, w};
 
@@ -400,9 +401,12 @@ impl Hands for WindowsHands {
         if element.is_password().unwrap_or(true) || element.get_process_id().ok()? == own_process() {
             return None;
         }
-        let ranges = element.get_pattern::<UITextPattern>().ok()?.get_selection().ok()?;
-        let texts: Vec<String> = ranges.iter().filter_map(|range| range.get_text(-1).ok()).collect();
-        Some(texts.join("\n"))
+        let by_pattern = || -> uiautomation::Result<String> {
+            let ranges = element.get_pattern::<UITextPattern>()?.get_selection()?;
+            let texts = ranges.iter().map(|range| range.get_text(-1)).collect::<uiautomation::Result<Vec<String>>>()?;
+            Ok(texts.join("\n"))
+        };
+        by_pattern().ok().filter(|text| !text.is_empty()).or_else(|| selection_of_edit(&element))
     }
 
     fn stopped(&mut self) -> bool {
@@ -414,6 +418,30 @@ impl Hands for WindowsHands {
     fn wait(&mut self, milliseconds: u64) {
         std::thread::sleep(Duration::from_millis(milliseconds));
     }
+}
+
+/// The old text boxes of Windows do not tell their selection as the others do, but answer when asked where
+/// it begins and ends.
+fn selection_of_edit(element: &UIElement) -> Option<String> {
+    const EM_GETSEL: u32 = 0x00B0;
+    let window: HWND = element.get_native_window_handle().ok()?.into();
+    let class = class_of(window).to_lowercase();
+    if !class.contains("edit") {
+        return None;
+    }
+    let mut packed = 0;
+    // SAFETY: with no pointers given, it answers by its result alone. A window that hangs is not waited for.
+    let answered = unsafe {
+        SendMessageTimeoutW(window, EM_GETSEL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&raw mut packed))
+    };
+    let (start, end) = (packed & 0xFFFF, (packed >> 16) & 0xFFFF);
+    // Past 65535 letters the two do not fit in the answer.
+    if answered.0 == 0 || start >= end || end == 0xFFFF {
+        return None;
+    }
+    let text = element.get_pattern::<UIValuePattern>().ok()?.get_value().ok()?;
+    let letters: Vec<u16> = text.encode_utf16().collect();
+    Some(String::from_utf16_lossy(letters.get(start..end.min(letters.len()))?))
 }
 
 /// What the model is told of an element; nothing for what is only a frame around others.
@@ -459,12 +487,16 @@ fn is_for_people(window: HWND) -> bool {
     }
 }
 
-/// The desktop and the taskbar: the person passes through them, and is not in them.
-fn is_shell(window: HWND) -> bool {
+fn class_of(window: HWND) -> String {
     let mut letters = [0; 64];
     // SAFETY: the buffer is written up to its size.
     let count = unsafe { GetClassNameW(window, &mut letters) };
-    let class = String::from_utf16_lossy(&letters[..usize::try_from(count).unwrap_or(0)]);
+    String::from_utf16_lossy(&letters[..usize::try_from(count).unwrap_or(0)])
+}
+
+/// The desktop and the taskbar: the person passes through them, and is not in them.
+fn is_shell(window: HWND) -> bool {
+    let class = class_of(window);
     matches!(
         class.as_str(),
         "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "Progman" | "WorkerW"

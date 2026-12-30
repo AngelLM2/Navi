@@ -20,6 +20,19 @@ async fn call(computer: &Computer, name: &str, arguments: Value) -> ToolOutput {
     output
 }
 
+/// Each step of reading a selection, for when it fails somewhere no one can look.
+fn why_no_selection() {
+    use uiautomation::UIAutomation;
+    use uiautomation::patterns::{UITextPattern, UIValuePattern};
+    let element = UIAutomation::new().and_then(|automation| automation.get_focused_element()).expect("a focus");
+    println!("focus: {element:?}, window {:?}", element.get_native_window_handle());
+    println!("value: {:?}", element.get_pattern::<UIValuePattern>().and_then(|pattern| pattern.get_value()));
+    match element.get_pattern::<UITextPattern>().and_then(|pattern| pattern.get_selection()) {
+        Ok(ranges) => println!("ranges: {:?}", ranges.iter().map(|range| range.get_text(-1)).collect::<Vec<_>>()),
+        Err(error) => println!("no ranges: {error}"),
+    }
+}
+
 #[tokio::test]
 #[ignore = "opens Notepad and uses the keyboard"]
 async fn writes_in_notepad_and_reads_it_back() {
@@ -45,6 +58,9 @@ async fn writes_in_notepad_and_reads_it_back() {
     assert!(!call(&computer, "press_keys", json!({"keys": "ctrl+a"})).await.failed);
     let context = computer.context().await.expect("a context");
     println!("{context:?}");
+    if context.selection.is_none() {
+        why_no_selection();
+    }
     assert_eq!(context.window.app.to_lowercase(), "notepad");
     assert!(context.selection.expect("a selection").contains("Segunda linha."));
 
