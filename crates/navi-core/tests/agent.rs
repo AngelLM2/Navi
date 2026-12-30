@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
-use navi_core::agent::{Decision, Event, Report, Work, answer};
-use navi_core::chat::{ChatError, Ending, Target};
-use navi_core::conversation::{Conversation, UseState};
-use navi_core::memory::Memory;
-use navi_core::own::Own;
-use navi_core::provider::Provider;
+use navi_core::ai::agent::{Decision, Event, Report, Work, answer};
+use navi_core::ai::chat::{ChatError, Ending, Target};
+use navi_core::ai::conversation::{Conversation, UseState};
+use navi_core::ai::provider::Provider;
+use navi_core::data::memory::Memory;
+use navi_core::tools::own::Own;
 use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, Toolbox};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

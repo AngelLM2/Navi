@@ -1,5 +1,11 @@
 //! The tools a model may use, wherever they come from, and finding the right few among thousands.
 
+pub mod internet;
+pub mod login;
+pub mod mcp;
+pub mod own;
+pub mod risk;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 

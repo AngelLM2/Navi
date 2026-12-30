@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use navi_browser::{Pages, find};
-use navi_core::internet::Internet;
+use navi_core::tools::internet::Internet;
 use navi_core::tools::{ToolOutput, ToolSource};
 use serde_json::{Value, json};
 

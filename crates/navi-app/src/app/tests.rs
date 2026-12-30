@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc as threads;
 use std::time::Instant;
 
-use navi_core::provider::Provider;
+use navi_core::ai::provider::Provider;
 
 use super::*;
 
@@ -477,7 +477,7 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     window.invoke_ask("quem sou eu?".into());
     assert!(!answers("Não sei.").contains("- [1] Quer ser chamada de Bia"));
     until("the end", || window.get_phase() == Phase::Done).await;
-    navi_core::memory::Memory::add(&mut keeps::lock(&app.memory), "Quer ser chamada de Bia").expect("kept");
+    navi_core::data::memory::Memory::add(&mut keeps::lock(&app.memory), "Quer ser chamada de Bia").expect("kept");
 
     // The day turned while the conversation was open.
     app.day.replace("Monday, January 5, 2026".into());
@@ -518,7 +518,7 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     assert_eq!(window.get_routines().routines.row_count(), 2);
 
     // A model that sees nothing and uses nothing is not offered what it cannot take.
-    app.abilities.set(navi_core::chat::Abilities { pictures: false, tools: false });
+    app.abilities.set(navi_core::ai::chat::Abilities { pictures: false, tools: false });
     app.show_settings();
     assert!(
         window.get_settings().about.contains("não vê imagens") && window.get_settings().about.contains("só conversa")

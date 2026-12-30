@@ -1,6 +1,6 @@
 """A Bia abre o Navi pela primeira vez e usa num dia comum. Teclado e mouse de verdade, num Windows de verdade.
 
-Cada passo confere o que apareceu na janela; o video e os prints ficam em `simulacao/`.
+Cada passo confere o que apareceu na janela; o video e os prints ficam em `simulation/`.
 """
 
 import ctypes
@@ -19,9 +19,9 @@ import imageio_ffmpeg
 import uiautomation as auto
 from PIL import Image, ImageDraw, ImageFont, ImageGrab
 
-import cerebro
+import brain
 
-EXE, SAIDA = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path("simulacao")
+EXE, SAIDA = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path("simulation")
 SAIDA.mkdir(exist_ok=True)
 PASTA = pathlib.Path(os.environ["RUNNER_TEMP"]) / "bia"
 AJUSTES = PASTA / "settings.toml"
@@ -220,7 +220,7 @@ def abre_o_navi():
 
 
 PASTA.mkdir(parents=True, exist_ok=True)
-endereco = cerebro.abre()
+endereco = brain.abre()
 # O terminal da maquina de teste nao e do Navi: fora do video.
 for janela in auto.GetRootControl().GetChildren():
     if janela.ControlTypeName == "WindowControl" and "hosted-compute-agent" in janela.Name:
@@ -241,7 +241,7 @@ def comeco():
     time.sleep(2.5)
 
 
-# A chave dela seria do Google. Aqui a IA e o cerebro.py, entao o endereco muda antes de ela colar a chave.
+# A chave dela seria do Google. Aqui a IA e o brain.py, entao o endereco muda antes de ela colar a chave.
 processo.kill()
 processo.wait()
 texto = AJUSTES.read_text(encoding="utf-8") if AJUSTES.exists() else ""
@@ -299,11 +299,11 @@ def cria():
 
 @cena("7. Diz “modo foco” e abre tudo na hora, sem gastar IA")
 def foco():
-    antes = len(cerebro.visto)
+    antes = len(brain.visto)
     pede("modo foco")
     espera("Abrir Notepad")
     assert auto.WindowControl(searchDepth=1, SubName="Notepad").Exists(12, 0.3), "o Notepad nao abriu"
-    assert len(cerebro.visto) == antes, "perguntou para a IA"
+    assert len(brain.visto) == antes, "perguntou para a IA"
     time.sleep(4)
 
 
@@ -361,7 +361,7 @@ def escreve():
 
 @cena("11. O grátis de um modelo acaba: ele troca sozinho e avisa")
 def limite():
-    cerebro.acabou.add(cerebro.LEVE)
+    brain.acabou.add(brain.LEVE)
     aperta("ctrl", "n")
     pede("traduz: good morning, the meeting moved to 3pm")
     espera("Troquei de modelo")
@@ -371,7 +371,7 @@ def limite():
 
 @cena("12. Acabou nos dois: ele diz isso com todas as letras")
 def acabou_tudo():
-    cerebro.acabou.add(cerebro.FORTE)
+    brain.acabou.add(brain.FORTE)
     aperta("ctrl", "n")
     pede("traduz: see you tomorrow")
     espera("acabou por hoje")
@@ -400,7 +400,7 @@ notas.append(f"memoria do Navi no fim: {memoria} MB")
 processo.kill()
 gravando = False
 camera.join()
-relatorio = "\n".join(notas) + "\n\nO que chegou na IA:\n" + "\n".join(cerebro.visto)
+relatorio = "\n".join(notas) + "\n\nO que chegou na IA:\n" + "\n".join(brain.visto)
 for arquivo in ("memoria.json", "rotinas.json"):
     if (PASTA / arquivo).exists():
         relatorio += f"\n\n{arquivo}:\n" + (PASTA / arquivo).read_text(encoding="utf-8")

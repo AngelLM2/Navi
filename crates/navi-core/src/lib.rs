@@ -1,23 +1,13 @@
-//! What Navi does, without a window: the conversation, the providers, the tools, the settings, the
-//! colors. Nothing here knows Slint or Windows, so all of it can be tested anywhere.
+//! What Navi does, without a window. Nothing here knows Slint or Windows, so all of it can be tested
+//! anywhere.
+//!
+//! - [`ai`]: who answers, what they are told, and the loop of asking, using tools and going on.
+//! - [`tools`]: what an answer can do, where it comes from (Navi, MCP servers, the internet) and what is
+//!   too serious to do without asking.
+//! - [`data`]: what stays on this computer: settings, secrets, memory, routines, conversations.
+//! - [`theme`]: the colors.
 
-pub mod agent;
-pub mod blocks;
-pub mod chat;
-pub mod conversation;
-pub mod history;
-pub mod internet;
-pub mod login;
-pub mod mcp;
-pub mod memory;
-pub mod own;
-pub mod prompt;
-pub mod provider;
-pub mod risk;
-pub mod routines;
-pub mod secrets;
-pub mod settings;
-pub mod skills;
-mod store;
+pub mod ai;
+pub mod data;
 pub mod theme;
 pub mod tools;

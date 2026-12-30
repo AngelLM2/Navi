@@ -1,7 +1,7 @@
 //! What the keyboard may do that cannot be taken back; the names of buttons and files are judged by
-//! [`navi_core::risk`].
+//! [`navi_core::tools::risk`].
 
-use navi_core::risk::{of_press, searches, short, words};
+use navi_core::tools::risk::{of_press, searches, short, words};
 
 use crate::Focus;
 use crate::keys::Key;

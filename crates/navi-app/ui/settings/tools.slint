@@ -1,0 +1,235 @@
+// What Navi may use: the internet, sites, this computer, MCP servers.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons, Icon } from "../icons.slint";
+import { Button, IconButton, LineEdit, Switch } from "../controls.slint";
+import { Middle, Row, Problem, Quiet } from "parts.slint";
+
+export enum ServerState { off, connecting, on, needs-login, failed }
+
+export struct ServerView {
+    name: string,
+    summary: string,        // what runs, or where it is
+    state: ServerState,
+    note: string,           // how many tools, or what went wrong
+}
+
+export struct ToolsView {
+    can-use-computer: bool,
+    internet: bool,
+    browser: bool,
+    browser-name: string,   // empty: there is none that can be used
+    skills: string,         // their names // this system lets it
+    computer: bool,
+    servers: [ServerView],
+    allowed: int,           // tools that run without asking
+    problem: string,
+}
+
+export component ToolsPage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <ToolsView> view;
+    callback set-computer(bool);
+    callback set-internet(bool);
+    callback set-browser(bool);
+    callback open-skills;
+    callback add(string);
+    callback set-on(string, bool);
+    callback sign-in(string);
+    callback remove(string);
+    callback forget-allowed;
+    // Emptied by the app once what was pasted is in.
+    in-out property <string> pasted <=> paste.text;
+    spacing: 16px;
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Pesquisar na internet";
+            checked: root.view.internet;
+            toggled => {
+                root.set-internet(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Grátis e sem conta, pela Exa e pela Parallel. O que é pesquisado vai para elas.";
+        }
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Fazer coisas em sites";
+            checked: root.view.browser && root.view.browser-name != "";
+            enabled: root.view.browser-name != "";
+            toggled => {
+                root.set-browser(self.checked);
+            }
+        }
+
+        Quiet {
+            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. Ele pede antes de usar, e de novo quando reconhece que vai enviar, comprar ou baixar. O atalho do Navi para na hora."
+                : "Precisa do Chrome, Edge, Brave, Vivaldi ou Opera neste computador.";
+        }
+    }
+
+    if root.view.can-use-computer: VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Deixar a IA ver e usar este computador";
+            checked: root.view.computer;
+            toggled => {
+                root.set-computer(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Ela pede antes de ver e antes de agir em cada conversa, e sempre que for enviar, apagar ou pagar. Esc para na hora.";
+        }
+    }
+
+    Row {
+        label: "Novo MCP";
+        HorizontalLayout {
+            spacing: 8px;
+            paste := LineEdit {
+                mono: true;
+                placeholder-text: "Endereço, comando ou JSON";
+                accessible-label: "Endereço, comando ou JSON do servidor MCP";
+                accepted(text) => {
+                    root.add(text);
+                }
+            }
+
+            Button {
+                text: "Adicionar";
+                primary: true;
+                enabled: paste.text != "";
+                clicked => {
+                    root.add(paste.text);
+                }
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+
+    for server in root.view.servers: Rectangle {
+        border-radius: Metrics.card-radius;
+        background: Theme.panel;
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 20px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: server.name;
+                        color: Theme.ink;
+                        font-size: 15px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: server.note;
+                        color: server.state == ServerState.failed ? Theme.alert : server.state == ServerState.on ? Theme.accent : Theme.dim;
+                        font-size: Metrics.small-text;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        max-width: 330px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Quiet {
+                    text: server.summary;
+                    font-family: Theme.mono-font;
+                    font-size: 12px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+
+            if server.state == ServerState.needs-login: Middle {
+                Button {
+                    text: "Entrar";
+                    primary: true;
+                    clicked => {
+                        root.sign-in(server.name);
+                    }
+                }
+            }
+
+            if server.state == ServerState.failed: Middle {
+                Button {
+                    text: "Tentar";
+                    clicked => {
+                        root.set-on(server.name, true);
+                    }
+                }
+            }
+
+            Middle {
+                Switch {
+                    checked: server.state != ServerState.off;
+                    accessible-label: server.name;
+                    toggled => {
+                        root.set-on(server.name, self.checked);
+                    }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Remover";
+                    clicked => {
+                        root.remove(server.name);
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+        Quiet {
+            horizontal-stretch: 1;
+            text: "Habilidades: " + root.view.skills + ". Para dar outras a ele, ponha uma pasta com um SKILL.md junto delas.";
+            vertical-alignment: center;
+        }
+
+        Middle {
+            Button {
+                text: "Abrir a pasta";
+                clicked => {
+                    root.open-skills();
+                }
+            }
+        }
+    }
+
+    if root.view.allowed > 0: HorizontalLayout {
+        spacing: 12px;
+        Quiet {
+            horizontal-stretch: 1;
+            text: root.view.allowed == 1 ? "1 ferramenta roda sem perguntar." : root.view.allowed + " ferramentas rodam sem perguntar.";
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Perguntar de novo";
+            clicked => {
+                root.forget-allowed();
+            }
+        }
+    }
+}

@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use navi_core::mcp;
 use navi_core::tools::ToolSource;
+use navi_core::tools::mcp;
 use serde_json::Value;
 
 #[tokio::main]

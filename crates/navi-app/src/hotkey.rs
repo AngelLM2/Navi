@@ -81,7 +81,7 @@ mod tests {
         for keys in ["A", "Shift+A", "Space", "", "Ctrl+", "banana"] {
             assert!(parse(keys).is_err(), "{keys}");
         }
-        for keys in [navi_core::settings::DEFAULT_HOTKEY, "Alt+N", "F9", " ctrl+alt+k ", "Super+J"] {
+        for keys in [navi_core::data::settings::DEFAULT_HOTKEY, "Alt+N", "F9", " ctrl+alt+k ", "Super+J"] {
             assert!(parse(keys).is_ok(), "{keys}");
         }
     }

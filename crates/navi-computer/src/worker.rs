@@ -160,12 +160,12 @@ impl<H: Hands> Desk<H> {
     fn judge(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         match name {
             "click" => match self.target(arguments).ok()?? {
-                Target::Element(index) => navi_core::risk::of_press(self.hands.name_of(index).as_deref()),
-                Target::Place(x, y) => navi_core::risk::of_press(self.hands.name_at(x, y).as_deref()),
+                Target::Element(index) => navi_core::tools::risk::of_press(self.hands.name_of(index).as_deref()),
+                Target::Place(x, y) => navi_core::tools::risk::of_press(self.hands.name_at(x, y).as_deref()),
             },
             "press_keys" => risk::of_keys(&keys::parse(text(arguments, "keys").ok()?).ok()?, &self.hands.focus()),
             "type_text" => risk::of_text(text(arguments, "text").ok()?, &self.hands.focus()),
-            "open" => navi_core::risk::of_open(text(arguments, "what").ok()?),
+            "open" => navi_core::tools::risk::of_open(text(arguments, "what").ok()?),
             _ => None,
         }
     }

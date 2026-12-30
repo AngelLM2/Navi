@@ -3,9 +3,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use navi_core::chat::{Abilities, ChatError, Target};
-use navi_core::provider::Provider;
-use navi_core::secrets;
+use navi_core::ai::chat::{Abilities, ChatError, Target};
+use navi_core::ai::provider::Provider;
+use navi_core::data::secrets;
 use slint::{ModelRc, SharedString, TimerMode, VecModel};
 
 use super::App;

@@ -5,11 +5,11 @@ use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use navi_core::conversation::{Conversation, ToolUse, UseState};
-use navi_core::history;
-use navi_core::prompt::{self, Told};
-use navi_core::routines::{Routine, Routines};
-use navi_core::skills;
+use navi_core::ai::conversation::{Conversation, ToolUse, UseState};
+use navi_core::ai::prompt::{self, Told};
+use navi_core::data::history;
+use navi_core::data::routines::{Routine, Routines};
+use navi_core::data::skills;
 use navi_core::tools::ToolOutput;
 use slint::{ModelRc, SharedString, VecModel};
 

@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use navi_core::internet::{self, Internet};
-use navi_core::risk;
+use navi_core::tools::internet::{self, Internet};
+use navi_core::tools::risk;
 use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource};
 use serde_json::{Map, Value, json};
 
@@ -325,7 +325,7 @@ impl ToolSource for Pages {
 
     fn label(&self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         match name {
-            "open_page" => Some(format!("Abrir {}", navi_core::internet::host(text(arguments, "address")))),
+            "open_page" => Some(format!("Abrir {}", navi_core::tools::internet::host(text(arguments, "address")))),
             "write_on_page" => Some(format!("Escrever na página: {}", text(arguments, "text"))),
             "choose_on_page" => Some(format!("Escolher na página: {}", text(arguments, "option"))),
             _ => None,

@@ -1,0 +1,116 @@
+// Things done together, by one name.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons, Icon } from "../icons.slint";
+import { Button, IconButton, LineEdit } from "../controls.slint";
+import { Middle, Row, Problem, Quiet, Card } from "parts.slint";
+
+export struct RoutineView {
+    name: string,
+    does: string,
+}
+
+export struct RoutinesView {
+    routines: [RoutineView],
+    problem: string,
+}
+
+export component RoutinesPage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <RoutinesView> view;
+    callback run(string);
+    callback remove(string);
+    callback save(string, string, string);
+    // Emptied by the app once the routine is in.
+    in-out property <string> name <=> name-box.text;
+    in-out property <string> opens <=> opens-box.text;
+    in-out property <string> asks <=> asks-box.text;
+    spacing: 14px;
+
+    Quiet {
+        text: "Uma rotina abre várias coisas de uma vez, só dizendo o nome dela. Crie aqui, ou peça: “crie a rotina começar o dia, que abre o Gmail e o Spotify”.";
+        font-size: Metrics.body-text;
+    }
+
+    for routine in root.view.routines: Card {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 20px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                Text {
+                    text: routine.name;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                Quiet {
+                    text: routine.does;
+                }
+            }
+
+            Middle {
+                Button {
+                    text: "Rodar";
+                    clicked => {
+                        root.run(routine.name);
+                    }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Apagar a rotina";
+                    clicked => {
+                        root.remove(routine.name);
+                    }
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Nome";
+        name-box := LineEdit {
+            placeholder-text: "começar o dia";
+            accessible-label: "Nome da rotina";
+        }
+    }
+
+    Row {
+        label: "Abre";
+        opens-box := LineEdit {
+            placeholder-text: "Spotify, https://mail.google.com";
+            accessible-label: "O que a rotina abre, separado por vírgulas";
+        }
+    }
+
+    Row {
+        label: "Pergunta";
+        HorizontalLayout {
+            spacing: 8px;
+            asks-box := LineEdit {
+                placeholder-text: "Opcional: quais as notícias de hoje?";
+                accessible-label: "O que perguntar depois de abrir";
+            }
+
+            Button {
+                text: "Criar";
+                primary: true;
+                enabled: name-box.text != "" && (opens-box.text != "" || asks-box.text != "");
+                clicked => {
+                    root.save(name-box.text, opens-box.text, asks-box.text);
+                }
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+}

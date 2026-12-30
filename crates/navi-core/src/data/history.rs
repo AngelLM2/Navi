@@ -6,8 +6,8 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::conversation::Part;
-use crate::store::{self, plain};
+use crate::ai::conversation::Part;
+use crate::data::store::{self, plain};
 
 /// Past this, the ones not used for longer go away.
 pub const MOST: usize = 300;

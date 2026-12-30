@@ -1,9 +1,9 @@
 //! From navi-core's types to the window's.
 
-use navi_core::blocks::{Block, blocks};
-use navi_core::chat::{ChatError, Ending};
-use navi_core::conversation::{Part, ToolUse, UseState};
-use navi_core::provider::Provider;
+use navi_core::ai::blocks::{Block, blocks};
+use navi_core::ai::chat::{ChatError, Ending};
+use navi_core::ai::conversation::{Part, ToolUse, UseState};
+use navi_core::ai::provider::Provider;
 use navi_core::theme::{Color, RICES, Rice};
 use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
 

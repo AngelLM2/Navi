@@ -1,9 +1,9 @@
 //! The whole way to a provider and back, against a small server on this computer.
 
-use navi_core::agent::{self, Event, Work};
-use navi_core::chat::{ChatError, Ending, Target};
-use navi_core::conversation::Conversation;
-use navi_core::provider::Provider;
+use navi_core::ai::agent::{self, Event, Work};
+use navi_core::ai::chat::{ChatError, Ending, Target};
+use navi_core::ai::conversation::Conversation;
+use navi_core::ai::provider::Provider;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;

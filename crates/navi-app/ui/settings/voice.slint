@@ -1,0 +1,151 @@
+// Speaking to Navi.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons, Icon } from "../icons.slint";
+import { Button, IconButton, Segmented, Switch } from "../controls.slint";
+import { Middle, Row, Problem, Quiet } from "parts.slint";
+
+export struct VoiceModelView {
+    id: string,
+    name: string,
+    about: string,
+    here: bool,
+    chosen: bool,
+    coming: bool,
+    progress: float,        // 0..1
+}
+
+export struct VoiceView {
+    models: [VoiceModelView],
+    languages: [string],
+    language: int,
+    ask-at-once: bool,
+    problem: string,
+}
+
+export component VoicePage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <VoiceView> view;
+    in property <string> hotkey;
+    callback download(string);
+    callback cancel-download;
+    callback choose(string);
+    callback remove(string);
+    callback pick-language(int);
+    callback set-ask-at-once(bool);
+    spacing: 16px;
+
+    Quiet {
+        text: "Segure " + root.hotkey + " e fale; solte para o Navi responder. Sua voz não sai deste computador.";
+        font-size: Metrics.body-text;
+    }
+
+    for model in root.view.models: Rectangle {
+        border-radius: Metrics.card-radius;
+        background: Theme.panel;
+        HorizontalLayout {
+            padding: 14px;
+            padding-left: 20px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                Text {
+                    text: model.name;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
+
+                Quiet {
+                    text: model.about;
+                }
+
+                if model.coming: Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.line;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(model.progress, 0, 1);
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+
+            if model.coming: Middle {
+                Button {
+                    text: Math.round(model.progress * 100) + "%  Parar";
+                    clicked => {
+                        root.cancel-download();
+                    }
+                }
+            }
+
+            if !model.here && !model.coming: Middle {
+                Button {
+                    text: "Baixar";
+                    clicked => {
+                        root.download(model.id);
+                    }
+                }
+            }
+
+            if model.here && !model.chosen: Middle {
+                Button {
+                    text: "Usar";
+                    clicked => {
+                        root.choose(model.id);
+                    }
+                }
+            }
+
+            if model.here && model.chosen: Middle {
+                Icon {
+                    size: 20px;
+                    source: Icons.check;
+                    color: Theme.accent;
+                }
+            }
+
+            if model.here: Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Apagar deste computador";
+                    clicked => {
+                        root.remove(model.id);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.view.models.length == 0: Quiet {
+        text: "Este Navi foi compilado sem voz.";
+    }
+
+    Row {
+        label: "Idioma";
+        Segmented {
+            horizontal-stretch: 1;
+            model: root.view.languages;
+            current-index: root.view.language;
+            selected => {
+                root.pick-language(self.current-index);
+            }
+        }
+    }
+
+    Switch {
+        text: "Perguntar assim que eu soltar a tecla";
+        checked: root.view.ask-at-once;
+        toggled => {
+            root.set-ask-at-once(self.checked);
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+}

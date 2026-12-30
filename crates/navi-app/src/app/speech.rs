@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use navi_core::agent::Decision;
+use navi_core::ai::agent::Decision;
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;

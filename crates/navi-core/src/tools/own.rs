@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-use crate::memory::Memory;
-use crate::routines::{Routine, Routines};
-use crate::skills::Skill;
-use crate::store::lock;
+use crate::data::memory::Memory;
+use crate::data::routines::{Routine, Routines};
+use crate::data::skills::Skill;
+use crate::data::store::lock;
 use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 
 const SERVER: &str = "Navi";

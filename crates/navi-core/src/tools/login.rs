@@ -11,7 +11,7 @@ use rmcp::transport::auth::{
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
-use crate::secrets;
+use crate::data::secrets;
 
 const PATIENCE: Duration = Duration::from_secs(300);
 

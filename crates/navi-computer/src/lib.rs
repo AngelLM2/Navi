@@ -13,7 +13,7 @@ use std::sync::{Arc, mpsc};
 
 use futures::future::BoxFuture;
 use image::RgbaImage;
-use navi_core::internet::Internet;
+use navi_core::tools::internet::Internet;
 use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;

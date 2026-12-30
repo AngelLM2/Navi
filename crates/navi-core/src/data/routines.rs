@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::store::{self, plain};
+use crate::data::store::{self, plain};
 
 const MOST: usize = 60;
 

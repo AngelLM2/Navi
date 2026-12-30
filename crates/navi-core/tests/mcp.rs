@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use navi_core::mcp::{ConnectError, Server, connect};
+use navi_core::tools::mcp::{ConnectError, Server, connect};
 use navi_core::tools::{Permission, ToolSource};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -93,8 +93,8 @@ async fn asks_to_sign_in() {
 
 /// The real search, and the other one when the first does not answer.
 async fn searches() {
-    use navi_core::internet::{Internet, Places};
     use navi_core::tools::ToolSource;
+    use navi_core::tools::internet::{Internet, Places};
     let nowhere = Places { exa: "http://127.0.0.1:9/mcp".to_owned(), ..Places::default() };
     for (which, internet) in [("exa", Internet::default()), ("parallel", Internet::at(nowhere))] {
         let ask = |name: &'static str, arguments: serde_json::Value| {

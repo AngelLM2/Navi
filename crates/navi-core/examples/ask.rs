@@ -6,14 +6,14 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::sync::Arc;
 
-use navi_core::agent::{Decision, Event, Work, answer};
-use navi_core::chat::Target;
-use navi_core::conversation::Conversation;
-use navi_core::internet::Internet;
-use navi_core::own::Own;
-use navi_core::prompt::{self, Told};
-use navi_core::provider::Provider;
-use navi_core::skills;
+use navi_core::ai::agent::{Decision, Event, Work, answer};
+use navi_core::ai::chat::Target;
+use navi_core::ai::conversation::Conversation;
+use navi_core::ai::prompt::{self, Told};
+use navi_core::ai::provider::Provider;
+use navi_core::data::skills;
+use navi_core::tools::internet::Internet;
+use navi_core::tools::own::Own;
 use navi_core::tools::{ToolSource, Toolbox};
 use tokio::sync::mpsc;
 

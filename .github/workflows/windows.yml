@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, navi-3]
     # They try the program that is already built.
-    paths-ignore: [".github/simulacao/**", ".github/workflows/simulacao.yml"]
+    paths-ignore: ["scripts/simulation/**", ".github/workflows/simulation.yml"]
   pull_request:
 
 permissions:
@@ -120,7 +120,7 @@ jobs:
       - name: Open it
         if: ${{ !cancelled() }}
         shell: pwsh
-        run: ./.github/open-navi.ps1
+        run: ./scripts/open-navi.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: navi-windows

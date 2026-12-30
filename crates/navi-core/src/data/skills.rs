@@ -5,11 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const OWN: &[&str] = &[
-    include_str!("../skills/pesquisar.md"),
-    include_str!("../skills/comparar-opcoes.md"),
-    include_str!("../skills/escrever.md"),
-    include_str!("../skills/resolver-problema.md"),
-    include_str!("../skills/estudar.md"),
+    include_str!("../../skills/pesquisar.md"),
+    include_str!("../../skills/comparar-opcoes.md"),
+    include_str!("../../skills/escrever.md"),
+    include_str!("../../skills/resolver-problema.md"),
+    include_str!("../../skills/estudar.md"),
 ];
 /// A skill longer than this would push out the conversation.
 const LONGEST: usize = 24_000;

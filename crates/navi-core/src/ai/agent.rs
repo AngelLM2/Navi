@@ -9,9 +9,9 @@ use genai::chat::{ChatMessage, ContentPart, MessageContent, ToolCall, ToolRespon
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::chat::{ChatError, Ending, Target, without_thoughts};
-use crate::conversation::{ToolUse, UseState};
-use crate::prompt::NO_TOOLS;
+use crate::ai::chat::{ChatError, Ending, Target, without_thoughts};
+use crate::ai::conversation::{ToolUse, UseState};
+use crate::ai::prompt::NO_TOOLS;
 use crate::tools::{Entry, FIND_TOOLS, Permission, THINK_HARDER, ToolOutput, Toolbox};
 
 /// A task that needs more rounds than this is going in circles.
@@ -42,7 +42,7 @@ impl Decision {
         ];
         /// What people say around them, that changes nothing.
         const AROUND: &[&str] = &["por", "favor", "navi", "ser", "com", "certeza", "isso", "ta", "bom", "e", "a", "o"];
-        let said = crate::store::plain(said);
+        let said = crate::data::store::plain(said);
         let words: Vec<&str> = said.split(' ').collect();
         if words.iter().any(|word| NO.contains(word)) {
             return Some(Self::No);

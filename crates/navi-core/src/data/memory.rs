@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::store::{self, plain};
+use crate::data::store::{self, plain};
 
 /// All of it goes with each conversation: past this it would cost more than it helps.
 const MOST: usize = 120;

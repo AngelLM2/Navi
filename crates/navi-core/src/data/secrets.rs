@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::provider::Provider;
+use crate::ai::provider::Provider;
 
 const SERVICE: &str = "Navi";
 /// Windows keeps at most 2560 bytes in one entry, two for each letter; a sign-in may be longer.

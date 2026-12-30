@@ -3,12 +3,13 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use navi_core::agent::{Decision, Question};
-use navi_core::conversation::{Part, UseState};
-use navi_core::mcp::{self, ConnectError, Connected};
-use navi_core::own::Own;
+use navi_core::ai::agent::{Decision, Question};
+use navi_core::ai::conversation::{Part, UseState};
+use navi_core::data::{secrets, skills};
+use navi_core::tools::login;
+use navi_core::tools::mcp::{self, ConnectError, Connected};
+use navi_core::tools::own::Own;
 use navi_core::tools::{Permission, ToolSource, Toolbox};
-use navi_core::{login, secrets, skills};
 use slint::{ModelRc, SharedString, VecModel};
 use tokio::task::AbortHandle;
 

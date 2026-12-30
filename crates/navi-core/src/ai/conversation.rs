@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use genai::chat::{ChatMessage, ContentPart, MessageContent};
 use serde::{Deserialize, Serialize};
 
-use crate::chat::without_thoughts;
-use crate::history::{Said, Saved};
+use crate::ai::chat::without_thoughts;
+use crate::data::history::{Said, Saved};
 use crate::tools::Picture;
 
 /// The title of a note of Navi's own, when the day changed in the middle of a conversation.
@@ -198,8 +198,8 @@ impl Conversation {
         if exchanges.is_empty() {
             return None;
         }
-        let id = self.id.get_or_insert_with(crate::history::new_id).clone();
-        Some(Saved { id, when: crate::history::now(), exchanges })
+        let id = self.id.get_or_insert_with(crate::data::history::new_id).clone();
+        Some(Saved { id, when: crate::data::history::now(), exchanges })
     }
 
     /// One from before, to go on with. The provider gets the words of it, without what the tools said.

@@ -1,0 +1,74 @@
+// What the pages of the settings are made of.
+import { Theme, Metrics } from "../theme.slint";
+import { ComboBox, LineEdit } from "../controls.slint";
+
+export component Middle inherits VerticalLayout {
+    alignment: center;
+}
+
+export component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 18px;
+
+    Text {
+        width: 92px;
+        height: Metrics.control;
+        text: root.label;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 8px;
+        @children
+    }
+}
+
+// A control the person used stops following a plain binding: these take their value again whenever it
+// changes, or another provider is picked.
+export component ModelBox inherits ComboBox {
+    in property <int> shown;
+    in property <int> provider;
+    current-index: root.shown;
+    changed shown => {
+        root.current-index = root.shown;
+    }
+    changed provider => {
+        root.current-index = root.shown;
+    }
+}
+
+export component ShownEdit inherits LineEdit {
+    in property <string> shown;
+    in property <int> provider;
+    text: root.shown;
+    changed shown => {
+        if (!root.has-focus) {
+            root.text = root.shown;
+        }
+    }
+    changed provider => {
+        root.text = root.shown;
+    }
+}
+
+export component Problem inherits Text {
+    color: Theme.alert;
+    font-size: Metrics.body-text;
+    font-weight: 600;
+    wrap: word-wrap;
+}
+
+export component Quiet inherits Text {
+    color: Theme.dim;
+    font-size: Metrics.small-text;
+    wrap: word-wrap;
+}
+
+export component Card inherits Rectangle {
+    border-radius: Metrics.card-radius;
+    background: Theme.panel;
+}

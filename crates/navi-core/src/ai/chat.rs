@@ -12,7 +12,7 @@ use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver}
 use genai::{Client, Headers, ServiceTarget};
 use serde_json::json;
 
-use crate::provider::Provider;
+use crate::ai::provider::Provider;
 
 /// No sign of life for this long is a lost connection (a model may think for a while, but not in silence
 /// for longer than this).

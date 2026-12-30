@@ -1,0 +1,131 @@
+// What stays from one conversation to the next.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons, Icon } from "../icons.slint";
+import { Button, IconButton, Switch } from "../controls.slint";
+import { Middle, Problem, Quiet, Card } from "parts.slint";
+
+export struct FactView {
+    id: int,
+    text: string,
+}
+
+export struct MemoryView {
+    on: bool,
+    facts: [FactView],
+    keeps: bool,            // the conversations
+    past: int,              // how many are kept
+    most: int,              // past this, the ones not used for longer go away
+    problem: string,
+}
+
+export component MemoryPage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <MemoryView> view;
+    callback set-memory(bool);
+    callback forget(int);
+    callback forget-all;
+    callback set-history(bool);
+    callback clear-history;
+    private property <bool> sure-facts;
+    private property <bool> sure-past;
+    spacing: 14px;
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Lembrar de mim entre as conversas";
+            checked: root.view.on;
+            toggled => {
+                root.set-memory(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Conte algo sobre você e ele guarda aqui, neste computador. O que está na lista vai junto das perguntas, para a IA que você escolheu.";
+        }
+    }
+
+    if root.view.facts.length > 0: Card {
+        VerticalLayout {
+            padding: 8px;
+            padding-left: 20px;
+            for fact in root.view.facts: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: fact.text;
+                    color: Theme.ink;
+                    font-size: Metrics.body-text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                Middle {
+                    IconButton {
+                        icon: Icons.trash;
+                        label: "Esquecer isto";
+                        clicked => {
+                            root.forget(fact.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.view.facts.length > 0: HorizontalLayout {
+        alignment: end;
+        Button {
+            text: root.sure-facts ? "Esquecer tudo mesmo?" : "Esquecer tudo";
+            clicked => {
+                if (root.sure-facts) {
+                    root.forget-all();
+                }
+                root.sure-facts = !root.sure-facts;
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Guardar as conversas neste computador";
+            checked: root.view.keeps;
+            toggled => {
+                root.set-history(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Só o texto, nunca as imagens, das " + root.view.most + " mais recentes. Para ver, clique no relógio ao lado dos ajustes.";
+        }
+    }
+
+    if root.view.past > 0: HorizontalLayout {
+        spacing: 12px;
+        Quiet {
+            horizontal-stretch: 1;
+            text: root.view.past == 1 ? "1 conversa guardada." : root.view.past + " conversas guardadas.";
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: root.sure-past ? "Apagar todas mesmo?" : "Apagar todas";
+            clicked => {
+                if (root.sure-past) {
+                    root.clear-history();
+                }
+                root.sure-past = !root.sure-past;
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+}

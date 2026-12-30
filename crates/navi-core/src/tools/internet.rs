@@ -9,8 +9,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-use crate::mcp::{self, ConnectError, Connected, Server};
-use crate::store::lock;
+use crate::data::store::lock;
+use crate::tools::mcp::{self, ConnectError, Connected, Server};
 use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 
 const SERVER: &str = "Internet";
@@ -102,7 +102,7 @@ impl Internet {
             parallel: Line::new("parallel", places.parallel),
             seen: Mutex::default(),
             said: Mutex::default(),
-            session: format!("navi-{}", crate::history::new_id()),
+            session: format!("navi-{}", crate::data::history::new_id()),
         }
     }
 

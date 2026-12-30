@@ -7,10 +7,10 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::mcp::Server;
-use crate::provider::Provider;
-use crate::store;
+use crate::ai::provider::Provider;
+use crate::data::store;
 use crate::theme::RICES;
+use crate::tools::mcp::Server;
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Space";
 

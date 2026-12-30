@@ -1,17 +1,17 @@
-# A person using navi.exe on a real Windows, on video: .github/simulacao.
-name: Simulacao
+# A person using navi.exe on a real Windows, on video: scripts/simulation.
+name: Simulation
 
 on:
   push:
     branches: [navi-3]
-    paths: [".github/simulacao/**", ".github/workflows/simulacao.yml"]
+    paths: ["scripts/simulation/**", ".github/workflows/simulation.yml"]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: simulacao-${{ github.ref }}
+  group: simulation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -35,9 +35,9 @@ jobs:
         continue-on-error: true
         run: Set-DisplayResolution -Width 1440 -Height 900 -Force
       - name: Bia
-        run: python .github/simulacao/bia.py exe/navi.exe
+        run: python scripts/simulation/person.py exe/navi.exe
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: simulacao
-          path: simulacao
+          name: simulation
+          path: simulation

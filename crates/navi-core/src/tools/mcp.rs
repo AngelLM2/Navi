@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::login;
-use crate::provider::Provider;
+use crate::ai::provider::Provider;
+use crate::tools::login;
 use crate::tools::{Picture, ToolInfo, ToolOutput, ToolSource};
 
 /// The first time, `npx` and `uvx` download the server before it answers.

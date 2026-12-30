@@ -12,7 +12,7 @@ use navi_app::ui::{
     RoutinesView, ServerState, ServerView, SettingsView, Speech, ToolsView, VoiceModelView, VoiceView,
 };
 use navi_app::view;
-use navi_core::conversation::{Part, ToolUse, UseState};
+use navi_core::ai::conversation::{Part, ToolUse, UseState};
 use navi_core::theme::Rice;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter, WindowEvent};
