@@ -690,6 +690,16 @@ async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeP
     drop(socket);
     window.invoke_stop();
 
+    // One that was over is left aside, until it answers again.
+    let who = || app.other().map(|other| other.id);
+    window.invoke_pick_provider(1);
+    app.settings.borrow_mut().relay = false;
+    assert!(!app.is_over());
+    window.invoke_pick_provider(3);
+    assert_eq!(who(), None, "it said so a moment ago");
+    keeps::lock(&app.teams.usage).add("openai", [1, 1]);
+    assert_eq!(who().as_deref(), Some("openai"));
+
     // By a plan whose program is not here: it says so, and how to have it.
     window.invoke_pick_provider(0);
     window.invoke_pick_way(1);

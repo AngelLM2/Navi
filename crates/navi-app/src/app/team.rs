@@ -43,8 +43,8 @@ pub(super) struct Teams {
     keys: RefCell<BTreeMap<Provider, Option<String>>>,
     pub talks: Arc<Mutex<Talks>>,
     pub usage: Arc<Mutex<Usage>>,
-    /// Those that said they were over, for now.
-    over: RefCell<BTreeMap<String, Instant>>,
+    /// Those that said they were over: when, and how many times they had answered that day.
+    over: RefCell<BTreeMap<String, (Instant, u64)>>,
     problem: RefCell<String>,
     looking: Cell<u32>,
 }
@@ -364,18 +364,23 @@ impl App {
     }
 
     /// Who could go on in the place of the one that answers.
-    fn other(&self) -> Option<Member> {
+    pub(super) fn other(&self) -> Option<Member> {
         let answers = self.answering();
         let ids = self.settings.borrow().team.clone();
+        // One that has answered since then is back.
+        let answered = |id: &String| lock(&self.teams.usage).today(id).asks;
         let over = |id: &String| {
-            self.teams.over.borrow().get(id).is_some_and(|when| when.elapsed() < Duration::from_secs(3600))
+            let over = self.teams.over.borrow().get(id).copied();
+            over.is_some_and(|(when, asks)| when.elapsed() < Duration::from_secs(3600) && answered(id) <= asks)
         };
         ids.iter().filter(|id| *id != answers && !over(id)).find_map(|id| self.member(id))
     }
 
     /// The one that answers is over its limit. Says if another took its place already.
     pub(super) fn is_over(self: &Rc<Self>) -> bool {
-        self.teams.over.borrow_mut().insert(self.answering().to_owned(), Instant::now());
+        let answers = self.answering();
+        let asks = lock(&self.teams.usage).today(answers).asks;
+        self.teams.over.borrow_mut().insert(answers.to_owned(), (Instant::now(), asks));
         let other = self.other();
         self.window.set_other(other.as_ref().map(|other| other.name.as_str()).unwrap_or_default().into());
         if let Some(other) = other.filter(|_| self.settings.borrow().relay) {
