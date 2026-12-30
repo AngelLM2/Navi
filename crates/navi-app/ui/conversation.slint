@@ -221,6 +221,7 @@ export component PermissionCard inherits Rectangle {
             clip: true;
             ScrollView {
                 min-height: 0px;
+                page-height: arguments.preferred-height + 20px;
                 bar-end: 12px;
                 arguments := Text {
                     x: 16px;

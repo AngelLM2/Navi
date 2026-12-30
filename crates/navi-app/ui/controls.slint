@@ -772,6 +772,8 @@ export component Segmented inherits Rectangle {
 // A page that scrolls, with a thin bar at the side while there is more to see.
 export component ScrollView inherits Rectangle {
     in property <length> bar-end: 4px;      // where the bar ends, for a round corner under it
+    // How tall what is in it wants to be. It is not found out by itself: without this nothing scrolls.
+    in property <length> page-height;
     in-out property <length> content-y <=> area.content-y;
     out property <length> visible-width: area.width;
     out property <length> visible-height: area.height;
@@ -784,6 +786,7 @@ export component ScrollView inherits Rectangle {
         width: root.width;
         height: root.height;
         content-width: self.width;
+        content-height: max(self.height, root.page-height);
         interactive: false;     // the wheel and the bar scroll; a drag stays the controls'
         @children
     }

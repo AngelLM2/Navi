@@ -412,6 +412,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..TeamView::default()
     });
     studio.picture(&folder.join("22-ajustes-equipe.png"))?;
+    // The wheel, over a box to write in and over a card.
+    for y in [430.0, 230.0] {
+        let position = LogicalPosition::new(300.0, y);
+        studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -120.0 });
+        studio.wait(300);
+    }
+    studio.picture(&folder.join("22-ajustes-equipe-rolada.png"))?;
 
     ui.set_settings_tab(2);
     ui.set_pet(PetView { on_top: true, size: 1, sleeps: 1, talks: true, can_start: true, ..PetView::default() });

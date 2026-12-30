@@ -612,6 +612,7 @@ export component AppWindow inherits Window {
             }
 
             talk-view := ScrollView {
+                page-height: talk.preferred-height;
                 property <bool> at-end: true;
                 property <length> tall: self.content-height;
                 // How it was when it was last put in its place: only a scroll of the person's, which changes
@@ -677,11 +678,17 @@ export component AppWindow inherits Window {
                 }
             }
 
-            ScrollView {
+            settings-view := ScrollView {
                 y: 1px;
                 width: parent.width;
                 height: parent.height - 1px;
                 visible: root.in-settings;
+                page-height: settings-page.preferred-height;
+                property <int> shown-tab: settings-page.tab;
+                // Another page begins at its beginning.
+                changed shown-tab => {
+                    self.content-y = 0px;
+                }
                 bar-end: 26px;
                 settings-page := SettingsPage {
                     width: parent.width;
@@ -708,6 +715,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 1px;
                 visible: root.in-history;
+                page-height: history-page.preferred-height;
                 bar-end: 26px;
                 history-page := HistoryPage {
                     width: parent.width;
@@ -721,6 +729,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 1px;
                 visible: root.welcoming;
+                page-height: welcome.preferred-height;
                 bar-end: 26px;
                 welcome := Welcome {
                     width: parent.width;

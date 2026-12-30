@@ -81,7 +81,29 @@ impl Transcriber {
     }
 }
 
+/// The engine is made with these (`.cargo/config.toml`), and without one of them the system would close all
+/// of Navi at the first word.
+fn processor_can() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2")
+        && is_x86_feature_detected!("fma")
+        && is_x86_feature_detected!("f16c")
+        && is_x86_feature_detected!("bmi2");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
+
 fn work(inbox: &mpsc::Receiver<Job>, rest: Duration) {
+    if !processor_can() {
+        for job in inbox {
+            if let Job::Transcribe { answer, .. } = job {
+                let why = "o processador deste computador é antigo demais para a voz (falta AVX2)";
+                // The person may have given up waiting.
+                let _ = answer.send(Err(why.to_owned()));
+            }
+        }
+        return;
+    }
     transcribe_cpp::disable_logging();
     let mut loaded: Option<(PathBuf, Session)> = None;
     loop {

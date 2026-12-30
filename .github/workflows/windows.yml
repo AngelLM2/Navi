@@ -72,10 +72,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          key: windows-v2-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}-${{ github.run_id }}
           restore-keys: |
-            windows-${{ hashFiles('Cargo.lock') }}-
-            windows-
+            windows-v2-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}-
+            windows-v2-
       - name: Test
         run: cargo test --workspace --release
       # From here on each step runs even after another failed: one run tells all there is to fix.
@@ -118,6 +118,17 @@ jobs:
       - name: Build
         if: ${{ !cancelled() }}
         run: cargo build --release
+      # Made for this machine's processor, it would fall on another person's.
+      - name: The voice is for any processor
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          found=$(find target "$LOCALAPPDATA" -name CMakeCache.txt -path '*transcribe*' 2>/dev/null; find target -name CMakeCache.txt)
+          [ -n "$found" ] || { echo 'nothing to look at'; exit 1; }
+          echo "$found" | sort -u | while read -r file; do
+            grep -E '^GGML_(NATIVE|AVX512|AVX2):' "$file"
+            grep -q '^GGML_NATIVE:BOOL=OFF' "$file" || exit 1
+          done
       # Before the rest looks at it: what they find wrong is easier to see with the program in hand.
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
