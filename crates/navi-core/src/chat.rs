@@ -5,8 +5,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use genai::adapter::AdapterKind;
 use genai::chat::{
-    CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatRole, ChatStreamEvent, MessageContent, StopReason, Tool,
-    ToolCall,
+    CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatRole, ChatStreamEvent, ContentPart, MessageContent,
+    StopReason, Tool, ToolCall,
 };
 use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver};
 use genai::{Client, Headers, ServiceTarget};
@@ -131,8 +131,14 @@ impl Target {
         Some(Endpoint::from_owned(format!("{address}/")))
     }
 
+    /// OpenAI's newer models take tools only in its newer API; the servers that imitate it (LM Studio,
+    /// OpenRouter) all know the older one.
     fn adapter(&self) -> AdapterKind {
-        self.provider.adapter()
+        if self.provider == Provider::OpenAi && self.endpoint.is_none() {
+            AdapterKind::OpenAIResp
+        } else {
+            self.provider.adapter()
+        }
     }
 
     /// The models this key can use, from the provider itself.
@@ -196,6 +202,9 @@ impl Target {
             .with_capture_content(true)
             .with_capture_tool_calls(true)
             .with_capture_reasoning_content(true);
+        if self.adapter() == AdapterKind::OpenAIResp {
+            options = for_openai(options);
+        }
         if forgetful {
             options =
                 options.with_extra_headers(Headers::from(("anthropic-beta", FORGET_THEM))).with_extra_body(json!({
@@ -325,6 +334,27 @@ fn says_blind(body: &str) -> bool {
         && ["not support", "unsupported", "does not accept", "missing"].iter().any(|word| body.contains(word))
 }
 
+/// Without a name for the cache, the library turns OpenAI's own off. And a summary of what it thought,
+/// which nobody reads here, is refused to accounts that were not verified.
+fn for_openai(options: ChatOptions) -> ChatOptions {
+    options.with_prompt_cache_key("navi").with_extra_body(json!({"reasoning": {"summary": null}}))
+}
+
+/// Takes out what a model thought, which is only for that model: another provider refuses it.
+pub(crate) fn without_thoughts(message: &ChatMessage) -> ChatMessage {
+    let mut message = message.clone();
+    let parts = std::mem::take(&mut message.content).into_parts().into_iter().filter_map(|part| match part {
+        ContentPart::ThoughtSignature(_) | ContentPart::ReasoningContent(_) | ContentPart::Custom(_) => None,
+        ContentPart::ToolCall(mut call) => {
+            call.thought_signatures = None;
+            Some(ContentPart::ToolCall(call))
+        }
+        part => Some(part),
+    });
+    message.content = parts.collect();
+    message
+}
+
 /// Why an attempt did not work.
 enum Failed {
     /// Another one, without the old thoughts, will.
@@ -372,4 +402,112 @@ fn message_in(body: &str) -> String {
 fn short(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= 200 { line } else { line.chars().take(200).chain(['…']).collect() }
+}
+
+#[cfg(test)]
+mod tests {
+    use genai::chat::ToolResponse;
+    use serde_json::Value;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// OpenAI's newer API, on this computer: one answer for each request.
+    async fn openai(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<(String, Value)>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let address = format!("http://{}/v1/", listener.local_addr().expect("its address"));
+        let asked = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for answer in answers {
+                let (mut socket, _) = listener.accept().await.expect("a request");
+                let mut request = Vec::new();
+                let mut buffer = [0; 65_536];
+                let whole = loop {
+                    let read = socket.read(&mut buffer).await.expect("read");
+                    request.extend_from_slice(&buffer[..read]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n")
+                        && let Ok(body) = serde_json::from_str::<Value>(body)
+                    {
+                        break (head.to_owned(), body);
+                    }
+                    assert!(read > 0, "the request was cut");
+                };
+                asked.push(whole);
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                socket.write_all(format!("{head}{answer}").as_bytes()).await.expect("answered");
+                socket.shutdown().await.expect("closed");
+            }
+            asked
+        });
+        (address, asked)
+    }
+
+    fn events(events: &[Value]) -> String {
+        events
+            .iter()
+            .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap_or("")))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn openai_uses_tools_in_its_newer_api() {
+        let done = |output: Value| json!({"type": "response.completed", "response": {"id": "r", "model": "m", "status": "completed", "output": output}});
+        let thought = json!({"type": "reasoning", "id": "rs", "encrypted_content": "cifrado", "summary": []});
+        let call =
+            json!({"type": "function_call", "id": "fc", "call_id": "c1", "name": "casa__olhar", "arguments": "{}"});
+        let first = events(&[
+            json!({"type": "response.output_item.done", "output_index": 0, "item": thought}),
+            json!({"type": "response.output_item.added", "output_index": 1, "item": call}),
+            json!({"type": "response.output_item.done", "output_index": 1, "item": call}),
+            done(json!([thought, call])),
+        ]);
+        let second = events(&[
+            json!({"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "delta": "Vi."}),
+            done(json!([])),
+        ]);
+        let (address, asked) = openai(vec![first, second]).await;
+        let target = Target {
+            provider: Provider::OpenAi,
+            model: "gpt-6-luna".into(),
+            key: Some("k".into()),
+            ..Target::default()
+        };
+        assert_eq!(target.adapter(), AdapterKind::OpenAIResp);
+        let imitation = Target { endpoint: Some("http://localhost:1234/v1".into()), ..target.clone() };
+        assert_eq!(imitation.adapter(), AdapterKind::OpenAI, "the ones that imitate it know the older one");
+
+        let resolver = ServiceTargetResolver::from_resolver_fn(
+            move |mut target: ServiceTarget| -> Result<ServiceTarget, genai::resolver::Error> {
+                target.endpoint = Endpoint::from_owned(address.clone());
+                target.auth = AuthData::Key("k".into());
+                Ok(target)
+            },
+        );
+        let client = Client::builder()
+            .with_adapter_kind(target.adapter())
+            .with_service_target_resolver(resolver)
+            .build()
+            .expect("a client");
+        let mut messages = vec![ChatMessage::user("olhe")];
+        let tools = [Tool::new("casa__olhar").with_schema(json!({"type": "object", "properties": {}}))];
+        let step = target.step(&client, &messages, "Você é o Navi", &tools, &mut false, |_| {}).await;
+        let step = step.map_err(|error| error.to_string()).unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(step.calls.len(), 1);
+        messages.push(step.message);
+        messages.push(ChatMessage::tool(MessageContent::from(ToolResponse::new("c1", "um gato"))));
+        let step = target.step(&client, &messages, "Você é o Navi", &tools, &mut false, |_| {}).await;
+        assert!(step.is_ok_and(|step| step.calls.is_empty()));
+
+        let asked = asked.await.expect("asked");
+        assert!(asked[0].0.starts_with("POST /v1/responses "), "{}", asked[0].0);
+        let body = &asked[1].1;
+        assert_eq!((&body["prompt_cache_key"], &body["store"]), (&json!("navi"), &json!(false)), "{body}");
+        assert_eq!(body["reasoning"], json!({"summary": null}));
+        let input = body["input"].to_string();
+        for part in ["cifrado", "function_call_output", "um gato", "c1"] {
+            assert!(input.contains(part), "{part}: {input}");
+        }
+        assert!(!serde_json::to_string(&without_thoughts(&messages[1])).expect("json").contains("cifrado"));
+    }
 }

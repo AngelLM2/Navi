@@ -443,8 +443,10 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
 
     // The conversations are found, opened and gone on with.
     window.invoke_history_opened();
-    assert_eq!(window.get_past().row_count(), 2);
+    until("the conversations", || window.get_past().row_count() == 2).await;
+    window.invoke_look_in_history("comb".into());
     window.invoke_look_in_history("combinado".into());
+    until("the one with that", || window.get_past().row_count() == 1).await;
     let past = window.get_past().row_data(0).expect("the one with that");
     assert_eq!(
         (window.get_past().row_count(), past.title.as_str(), past.when.as_str()),
@@ -458,9 +460,30 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     assert!(asked.contains("Combinado, Bia!"), "{asked}");
     until("the end", || window.get_phase() == Phase::Done).await;
     window.invoke_history_opened();
-    assert_eq!(window.get_past().row_count(), 2, "it is still the same one");
+    until("still the same two", || window.get_past().row_count() == 2).await;
+
+    // Deleted while it is open, it does not come back with the next answer.
     window.invoke_remove_past(past.id);
-    assert_eq!(window.get_past().row_count(), 1);
+    until("one less", || window.get_past().row_count() == 1).await;
+    window.invoke_ask("e depois?".into());
+    assert!(answers("Depois, nada.").contains("Combinado, Bia!"), "it goes on knowing");
+    until("the end", || window.get_phase() == Phase::Done).await;
+    window.invoke_look_in_history("combinado".into());
+    until("none with that", || window.get_past().row_count() == 0).await;
+
+    // Forgotten, it is not told any more, not even here.
+    let id = window.get_memory().facts.row_data(0).expect("the fact").id;
+    window.invoke_forget(id);
+    window.invoke_ask("quem sou eu?".into());
+    assert!(!answers("Não sei.").contains("- [1] Quer ser chamada de Bia"));
+    until("the end", || window.get_phase() == Phase::Done).await;
+    navi_core::memory::Memory::add(&mut keeps::lock(&app.memory), "Quer ser chamada de Bia").expect("kept");
+
+    // The day turned while the conversation was open.
+    app.day.replace("Monday, January 5, 2026".into());
+    window.invoke_ask("que dia é hoje?".into());
+    assert!(answers("Hoje.").contains("<today>"));
+    until("the end", || window.get_phase() == Phase::Done).await;
 
     // A routine is only its name: nobody is asked for what is only opening.
     window.invoke_save_routine("Começar o dia".into(), "Nada Disso, ".into(), "o que tenho hoje?".into());
@@ -487,6 +510,7 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     assert_eq!(window.get_permission().always, "", "each one is asked about");
     app.heard("hum, talvez");
     assert!(window.get_asking_permission() && window.get_notice().contains("sim ou não"));
+    assert!(!app.is_doing_things(), "to a question, the key is for answering");
     app.heard("Pode sim.");
     assert!(!window.get_asking_permission());
     answers("Criada.");

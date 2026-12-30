@@ -57,7 +57,7 @@ impl App {
     }
 
     /// The answer being made has its own copy of what it may use: taking something away stops it.
-    fn brake(self: &Rc<Self>, taken_away: bool) {
+    pub(super) fn brake(self: &Rc<Self>, taken_away: bool) {
         if taken_away && self.running.borrow().is_some() {
             self.stop();
         }
@@ -252,10 +252,12 @@ impl App {
         if abilities.pictures { toolbox } else { toolbox.blind() }
     }
 
-    pub(super) fn is_using_tools(&self) -> bool {
-        let running = |part: &Part| matches!(part, Part::Tool(tool) if tool.state == UseState::Running);
+    /// Between one tool and the next too: the model is only thinking of what to do then.
+    pub(super) fn is_doing_things(&self) -> bool {
+        let ran = |part: &Part| matches!(part, Part::Tool(tool) if tool.id > 0 && tool.state != UseState::Refused);
         self.running.borrow().is_some()
-            && self.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(running))
+            && self.question.borrow().is_none()
+            && self.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(ran))
     }
 
     // ---- what the person allows ----
@@ -286,6 +288,8 @@ impl App {
     pub(super) fn decide(self: &Rc<Self>, decision: Decision) {
         let Some(question) = self.question.take() else { return };
         self.window.set_asking_permission(false);
+        // A “sim” still being written down was for this one, not for the next.
+        self.forget_speech();
         if decision == Decision::Always {
             match question.permission {
                 Permission::Ask => {
@@ -305,7 +309,9 @@ impl App {
 
     /// Without an answer, it is a no.
     pub(super) fn close_question(&self) {
-        self.question.take();
+        if self.question.take().is_some() {
+            self.forget_speech();
+        }
         self.window.set_asking_permission(false);
     }
 }

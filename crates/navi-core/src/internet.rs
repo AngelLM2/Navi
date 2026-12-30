@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -15,6 +16,8 @@ use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 const SERVER: &str = "Internet";
 const RESULTS: usize = 8;
 const MOST_PAGES: usize = 5;
+/// Then the other one is asked.
+const PATIENCE: Duration = Duration::from_secs(25);
 /// What a model gets of one search or reading.
 const LONGEST: usize = 24_000;
 
@@ -43,6 +46,11 @@ impl Line {
     }
 
     async fn call(&self, tool: &str, arguments: Value) -> Result<String, String> {
+        let called = tokio::time::timeout(PATIENCE, self.call_slowly(tool, arguments)).await;
+        called.unwrap_or_else(|_| Err("it took too long".to_owned()))
+    }
+
+    async fn call_slowly(&self, tool: &str, arguments: Value) -> Result<String, String> {
         let connected = {
             let mut open = self.open.lock().await;
             match open.as_ref().filter(|connected| !connected.is_closed()) {
@@ -75,6 +83,8 @@ pub struct Internet {
     /// The addresses that a search, a page or the person brought. Others were made up by the model, and
     /// an address can carry away what it knows.
     seen: Mutex<BTreeSet<String>>,
+    /// The ones the person wrote, whole or only the name of the site.
+    said: Mutex<BTreeSet<String>>,
     /// Parallel counts its free use by this.
     session: String,
 }
@@ -91,19 +101,49 @@ impl Internet {
             exa: Line::new("exa", places.exa),
             parallel: Line::new("parallel", places.parallel),
             seen: Mutex::default(),
+            said: Mutex::default(),
             session: format!("navi-{}", crate::history::new_id()),
         }
     }
 
-    /// Notes the addresses in what the person wrote, or in what came from a tool.
-    pub fn saw(&self, text: &str) {
-        lock(&self.seen).extend(addresses(text));
+    /// Notes the addresses that a search or a page brought.
+    fn saw(&self, text: &str) {
+        let mut seen = lock(&self.seen);
+        for address in addresses(text) {
+            seen.insert(same(address.split('#').next().unwrap_or(&address)));
+            seen.insert(address);
+        }
     }
 
-    /// Did it come from somewhere, or did the model make it up? One made up is fine on a site that no
-    /// stranger reads what is asked of.
-    pub fn knows(&self, address: &str) -> bool {
-        lock(&self.seen).contains(&same(address)) || is_famous(address)
+    /// Notes the addresses in what the person wrote themselves.
+    pub fn heard(&self, text: &str) {
+        self.saw(text);
+        let mut said = lock(&self.said);
+        said.extend(addresses(text));
+        // "abre o meusite.com.br": the site itself, not anything on it.
+        let words = text.split(|c: char| c.is_whitespace() || "(),;\"'“”".contains(c));
+        let sites = words.map(|word| word.trim_end_matches(['.', '!', '?', ':']).to_lowercase());
+        said.extend(sites.filter(|word| word.contains('.') && !word.contains(['/', '@', ':'])));
+    }
+
+    /// Why the person has to be asked before this address is opened; nothing when it came from them, from
+    /// a search or from a page that was read. One that the model made up can carry away what it knows.
+    /// `acting`: in a window the person sees, where well-known sites are searched by their address.
+    pub fn doubt(&self, address: &str, acting: bool) -> Option<String> {
+        let whole = same(address);
+        let written = lock(&self.said).contains(&whole) || {
+            let bare = whole.split_once("://").map_or("", |(_, rest)| rest);
+            lock(&self.said).contains(bare) || bare.strip_prefix("www.").is_some_and(|b| lock(&self.said).contains(b))
+        };
+        if written {
+            return None;
+        }
+        if !is_public(address) {
+            return Some(format!("Vai abrir um endereço da sua rede ou deste computador: {}", first(address, 200)));
+        }
+        let known = lock(&self.seen).contains(&whole) || (acting && is_famous(address));
+        (!known)
+            .then(|| format!("Vai abrir um endereço que não veio de você nem de uma busca: {}", first(address, 200)))
     }
 
     async fn search(&self, query: &str, goal: &str) -> Result<String, String> {
@@ -164,16 +204,25 @@ pub fn host(address: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
+/// Sites whose addresses say only what is looked for on them. Each by its whole name: under some of them
+/// (script.google.com, sites.google.com) anybody can put a page that takes what comes in its address.
 const FAMOUS: &[&str] = &[
+    "accounts.google.com",
     "amazon.com",
     "amazon.com.br",
     "americanas.com.br",
     "bing.com",
     "booking.com",
+    "calendar.google.com",
+    "chatgpt.com",
+    "claude.ai",
     "correios.com.br",
     "crates.io",
+    "drive.google.com",
     "duckduckgo.com",
+    "en.wikipedia.org",
     "facebook.com",
+    "g1.globo.com",
     "github.com",
     "globo.com",
     "google.com",
@@ -183,35 +232,34 @@ const FAMOUS: &[&str] = &[
     "kabum.com.br",
     "linkedin.com",
     "magazineluiza.com.br",
+    "mail.google.com",
+    "maps.google.com",
     "mercadolivre.com.br",
     "microsoft.com",
     "netflix.com",
     "npmjs.com",
     "olx.com.br",
-    "openai.com",
+    "open.spotify.com",
+    "outlook.live.com",
+    "pt.wikipedia.org",
     "reddit.com",
     "spotify.com",
     "stackoverflow.com",
-    "steampowered.com",
+    "store.steampowered.com",
     "twitch.tv",
     "uol.com.br",
-    "whatsapp.com",
+    "web.whatsapp.com",
     "wikipedia.org",
     "x.com",
     "youtube.com",
-    "claude.ai",
-    "chatgpt.com",
 ];
 
-fn is_famous(address: &str) -> bool {
+pub fn is_famous(address: &str) -> bool {
     let lower = address.to_ascii_lowercase();
-    // "https://google.com@evil.com" and "https://google.com:x" are not Google.
-    let plain = !lower.contains(['@', '\\']) && lower.starts_with("https://");
-    let host = host(&lower);
-    plain
-        && FAMOUS
-            .iter()
-            .any(|site| host == *site || host.strip_suffix(site).is_some_and(|before| before.ends_with('.')))
+    let Some(rest) = lower.strip_prefix("https://") else { return false };
+    // "google.com@evil.com" is not Google, and "google.com/url?q=https://evil.com" goes on to somewhere else.
+    let leads = rest.contains(['@', '\\']) || rest.contains("//") || rest.contains("%2f%2f") || rest.contains("http");
+    !leads && FAMOUS.contains(&host(&lower))
 }
 
 /// A page anybody can open: not this computer, not the network at home.
@@ -228,9 +276,9 @@ pub fn is_public(address: &str) -> bool {
     name.contains('.') && !is_number && !inside
 }
 
-/// Without what does not change the page: `#part`, the last `/`, the letters of the host.
+/// The same address, however it was written. What comes after `#` stays: the page reads it too.
 fn same(address: &str) -> String {
-    let address = address.split('#').next().unwrap_or(address).trim_end_matches('/');
+    let address = address.trim_end_matches('/');
     let Some((scheme, rest)) = address.split_once("://") else { return address.to_owned() };
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
     format!("{}://{}{}", scheme.to_ascii_lowercase(), rest[..end].to_ascii_lowercase(), &rest[end..])
@@ -310,11 +358,9 @@ impl ToolSource for Internet {
     }
 
     fn danger(&self, name: &str, arguments: &Map<String, Value>) -> BoxFuture<'_, Option<String>> {
-        let made_up = (name == "read_pages")
-            .then(|| pages(arguments).into_iter().find(|page| !self.knows(page)))
-            .flatten()
-            .map(|page| format!("Vai ler um endereço que não veio de você nem de uma busca: {}", first(&page, 200)));
-        Box::pin(async move { made_up })
+        let doubt =
+            (name == "read_pages").then(|| pages(arguments).iter().find_map(|page| self.doubt(page, false))).flatten();
+        Box::pin(async move { doubt })
     }
 
     fn call(&self, name: &str, arguments: Map<String, Value>) -> BoxFuture<'_, ToolOutput> {
@@ -346,21 +392,49 @@ mod tests {
         assert_eq!(addresses(text), ["https://a.com/B?c=1", "http://d.org/e_(f)", "https://g.net"]);
         let internet = Internet::default();
         internet.saw(text);
-        for known in ["https://a.com/B?c=1#parte", "https://g.net", "https://G.net/"] {
-            assert!(internet.knows(known), "{known}");
+        internet.saw("https://m.org/guia#parte");
+        let asks = |address: &str| internet.doubt(address, true).is_some();
+        for known in
+            ["https://a.com/B?c=1", "https://g.net", "https://G.net/", "https://m.org/guia", "https://m.org/guia#parte"]
+        {
+            assert!(!asks(known), "{known}");
         }
-        for made_up in ["https://a.com/B?c=segredo", "https://g.net/x", "https://a.com/b?c=1"] {
-            assert!(!internet.knows(made_up), "{made_up}");
+        for made_up in
+            ["https://a.com/B?c=segredo", "https://g.net/x", "https://a.com/b?c=1", "https://m.org/guia#segredo"]
+        {
+            assert!(asks(made_up), "{made_up}");
         }
-        assert!(internet.knows("https://www.youtube.com/results?search_query=lo-fi"));
+        assert!(!asks("https://www.youtube.com/results?search_query=lo-fi"));
+        assert!(internet.doubt("https://www.youtube.com/results?search_query=lo-fi", false).is_some(), "only to act");
         for passing in [
             "https://youtube.com.evil.net/x",
             "https://youtube.com@evil.net/",
             "https://evilyoutube.com",
             "http://youtube.com",
+            "https://script.google.com/macros/s/x/exec?d=segredo",
+            "https://sites.google.com/view/x",
+            "https://google.com/url?q=https://evil.net/?d=segredo",
+            "https://google.com/url?q=https%3A%2F%2Fevil.net",
+            "https://google.com/amp/s/evil.net//x",
         ] {
-            assert!(!internet.knows(passing), "{passing}");
+            assert!(asks(passing), "{passing}");
         }
+    }
+
+    #[test]
+    fn the_person_may_open_what_they_wrote() {
+        let internet = Internet::default();
+        internet.saw("http://192.168.0.1/admin e https://page.com");
+        assert!(
+            internet.doubt("http://192.168.0.1/admin", true).is_some(),
+            "a page cannot send it into the home network"
+        );
+        internet.heard("abre o http://192.168.0.1/admin e o meusite.com.br, por favor.");
+        assert!(internet.doubt("http://192.168.0.1/admin", true).is_none());
+        for site in ["https://meusite.com.br", "https://www.meusite.com.br/"] {
+            assert!(internet.doubt(site, true).is_none(), "{site}");
+        }
+        assert!(internet.doubt("https://meusite.com.br/?d=segredo", true).is_some(), "only the site itself");
     }
 
     #[test]

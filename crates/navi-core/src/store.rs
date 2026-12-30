@@ -1,32 +1,60 @@
 //! Small files of Navi's own: what it remembers, the routines, the conversations.
 
 use std::io::{self, ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{fs, sync};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// What is in the file, or nothing yet. One that cannot be read is put aside, not written over.
-pub(crate) fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            if error.kind() != ErrorKind::NotFound {
-                set_aside(path);
-            }
-            return T::default();
-        }
-    };
-    serde_json::from_str(&text).unwrap_or_else(|_| {
-        set_aside(path);
-        T::default()
-    })
+/// What was in a file, and where it goes back to.
+#[derive(Debug, Default)]
+pub(crate) struct Kept<T> {
+    pub value: T,
+    /// Nothing when the file is there but could not be read: then it is not written over.
+    pub path: Option<PathBuf>,
+    /// For the person, when something is wrong with it.
+    pub trouble: Option<String>,
 }
 
-fn set_aside(path: &Path) {
-    // If even this fails, the next save says so.
-    let _ = fs::rename(path, path.with_extension("com-erro"));
+pub(crate) fn open<T: DeserializeOwned + Default>(path: Option<PathBuf>) -> Kept<T> {
+    let Some(path) = path else { return Kept::default() };
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // An antivirus may hold it for a moment.
+    let mut read = fs::read_to_string(&path);
+    for _ in 0..4 {
+        if read.as_ref().err().is_none_or(|error| error.kind() == ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        read = fs::read_to_string(&path);
+    }
+    let text = match read {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Kept { path: Some(path), ..Kept::default() };
+        }
+        Err(error) => {
+            let trouble = format!("Não consegui ler {name}, e nada novo vai ser guardado nele agora: {error}");
+            return Kept { trouble: Some(trouble), ..Kept::default() };
+        }
+    };
+    if let Ok(value) = serde_json::from_str(&text) {
+        return Kept { value, path: Some(path), trouble: None };
+    }
+    let aside = path.with_extension("com-erro");
+    match fs::rename(&path, &aside) {
+        Ok(()) => {
+            let other = aside.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let trouble = format!("{name} estava com erro. Guardei o que havia nele em {other} e comecei outro.");
+            Kept { path: Some(path), trouble: Some(trouble), ..Kept::default() }
+        }
+        Err(error) => {
+            let trouble = format!("{name} está com erro, e nada novo vai ser guardado nele agora: {error}");
+            Kept { trouble: Some(trouble), ..Kept::default() }
+        }
+    }
 }
 
 pub(crate) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
@@ -81,12 +109,23 @@ mod tests {
     fn a_broken_file_is_kept_aside() {
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join("a").join("x.json");
-        assert_eq!(load::<Vec<u32>>(&path), Vec::<u32>::new());
+        let load = || open::<Vec<u32>>(Some(path.clone()));
+        assert_eq!((load().value, load().trouble), (Vec::new(), None));
         save(&path, &vec![1, 2]).expect("saved");
-        assert_eq!(load::<Vec<u32>>(&path), [1, 2]);
+        assert_eq!(load().value, [1, 2]);
         fs::write(&path, "[1, 2").expect("written");
-        assert_eq!(load::<Vec<u32>>(&path), Vec::<u32>::new());
+        let kept = load();
+        assert!(kept.value.is_empty() && kept.trouble.is_some_and(|why| why.contains("com-erro")));
+        assert_eq!(kept.path.as_ref(), Some(&path), "a new one can be written");
         assert_eq!(fs::read_to_string(path.with_extension("com-erro")).expect("kept"), "[1, 2");
+    }
+
+    #[test]
+    fn one_that_cannot_be_read_is_not_written_over() {
+        let folder = tempfile::tempdir().expect("a folder");
+        // A folder in the place of the file: there, and not readable as one.
+        let kept = open::<Vec<u32>>(Some(folder.path().to_owned()));
+        assert!(kept.path.is_none() && kept.trouble.is_some());
     }
 
     #[test]

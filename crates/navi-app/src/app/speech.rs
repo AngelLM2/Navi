@@ -64,10 +64,7 @@ impl App {
             Speech::Listening => app.stop_listening(),
             Speech::Writing => {}
         }));
-        window.on_forget_speech(self.then(|app| {
-            app.voice.turn.set(app.voice.turn.get() + 1);
-            app.close_microphone();
-        }));
+        window.on_forget_speech(self.then(|app| app.forget_speech()));
         window.on_download_voice(self.with(|app, id: SharedString| app.download_voice(&id)));
         window.on_cancel_download(self.then(|app| {
             if let Some((_, task)) = app.voice.coming.take() {
@@ -186,6 +183,14 @@ impl App {
         if self.settings.borrow().voice.ask_at_once && self.window.get_ready() {
             self.window.set_in_settings(false);
             self.ask(&whole);
+        }
+    }
+
+    /// What is being said, or written down, is not used.
+    pub(super) fn forget_speech(&self) {
+        if self.window.get_speech() != Speech::None {
+            self.voice.turn.set(self.voice.turn.get() + 1);
+            self.close_microphone();
         }
     }
 

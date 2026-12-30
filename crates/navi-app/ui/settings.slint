@@ -532,7 +532,7 @@ component ToolsPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. Ele pede antes de usar e sempre que for enviar ou comprar."
+            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. Ele pede antes de usar, e de novo quando reconhece que vai enviar, comprar ou baixar. O atalho do Navi para na hora."
                 : "Precisa do Chrome, Edge, Brave, Vivaldi ou Opera neste computador.";
         }
     }
@@ -713,6 +713,7 @@ export struct MemoryView {
     facts: [FactView],
     keeps: bool,            // the conversations
     past: int,              // how many are kept
+    most: int,              // past this, the ones not used for longer go away
     problem: string,
 }
 
@@ -800,7 +801,7 @@ component MemoryPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: "Só o texto, nunca as imagens. Para ver, clique no relógio ao lado dos ajustes.";
+            text: "Só o texto, nunca as imagens, das " + root.view.most + " mais recentes. Para ver, clique no relógio ao lado dos ajustes.";
         }
     }
 

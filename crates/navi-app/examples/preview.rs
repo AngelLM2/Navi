@@ -308,6 +308,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ])),
         keeps: true,
         past: 12,
+        most: 300,
         problem: "".into(),
     });
     studio.picture(&folder.join("17-ajustes-memoria.png"))?;

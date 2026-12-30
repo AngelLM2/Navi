@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::conversation::Part;
 use crate::store::{self, plain};
 
-/// The oldest go away past this.
-const MOST: usize = 300;
+/// Past this, the ones not used for longer go away.
+pub const MOST: usize = 300;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -71,8 +71,9 @@ pub fn save(folder: &Path, conversation: &Saved) -> io::Result<()> {
     let is_new = !path.exists();
     store::save(&path, conversation)?;
     if is_new {
+        let used = |path: &PathBuf| fs::metadata(path).and_then(|about| about.modified()).unwrap_or(UNIX_EPOCH);
         let mut files = files(folder);
-        files.sort();
+        files.sort_by_cached_key(used);
         for old in files.iter().take(files.len().saturating_sub(MOST)) {
             fs::remove_file(old)?;
         }
@@ -83,6 +84,10 @@ pub fn save(folder: &Path, conversation: &Saved) -> io::Result<()> {
 fn files(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
     entries.filter(|path| path.extension().is_some_and(|end| end == "json")).collect()
+}
+
+pub fn count(folder: &Path) -> usize {
+    files(folder).len()
 }
 
 /// The ones that have all the words of `looking_for`, the latest first.
@@ -127,7 +132,7 @@ mod tests {
         save(&folder, &saved("1", 10, "Como faço pão?", "Com farinha e fermento.")).expect("saved");
         save(&folder, &saved("2", 20, "Notebook bom", "Depende do preço.")).expect("saved");
         let ids = |words: &str| list(&folder, words).into_iter().map(|saved| saved.id).collect::<Vec<_>>();
-        assert_eq!(ids(""), ["2", "1"]);
+        assert_eq!((ids(""), count(&folder)), (vec!["2".to_owned(), "1".to_owned()], 2));
         assert_eq!(ids("PAO farinha"), ["1"]);
         assert_eq!(ids("farinha preço"), Vec::<String>::new());
         save(&folder, &saved("1", 30, "Como faço pão?", "Agora com azeite.")).expect("saved again");

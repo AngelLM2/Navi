@@ -5,8 +5,12 @@ use std::collections::BTreeSet;
 use genai::chat::{ChatMessage, ContentPart, MessageContent};
 use serde::{Deserialize, Serialize};
 
+use crate::chat::without_thoughts;
 use crate::history::{Said, Saved};
 use crate::tools::Picture;
+
+/// The title of a note of Navi's own, when the day changed in the middle of a conversation.
+pub const TODAY: &str = "today";
 
 /// Something that goes with a question: the text that was selected, a picture of a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,8 @@ pub struct Exchange {
     /// The answer as the provider needs it back, tools included. Without it (stopped halfway), the
     /// text alone.
     work: Vec<ChatMessage>,
+    /// The model that gave it.
+    model: String,
 }
 
 impl Exchange {
@@ -99,6 +105,8 @@ pub struct Conversation {
     pub tainted: bool,
     /// Its file, once it has one.
     id: Option<String>,
+    /// The ones before this were deleted by the person, and are not saved again.
+    kept_from: usize,
 }
 
 impl Conversation {
@@ -119,7 +127,8 @@ impl Conversation {
     }
 
     pub fn ask(&mut self, question: &str, attachments: Vec<Attachment>) {
-        self.tainted |= !attachments.is_empty();
+        let outside = |attachment: &Attachment| !matches!(attachment, Attachment::Text { title, .. } if title == TODAY);
+        self.tainted |= attachments.iter().any(outside);
         self.exchanges.push(Exchange { question: question.trim().to_owned(), attachments, ..Exchange::default() });
     }
 
@@ -157,10 +166,11 @@ impl Conversation {
         }
     }
 
-    /// The answer is whole: this is what the provider gets back.
-    pub fn finish(&mut self, work: Vec<ChatMessage>) {
+    /// The answer of `model` is whole: this is what the provider gets back.
+    pub fn finish(&mut self, work: Vec<ChatMessage>, model: &str) {
         if let Some(exchange) = self.exchanges.last_mut() {
             exchange.work = work;
+            model.clone_into(&mut exchange.model);
         }
     }
 
@@ -178,8 +188,13 @@ impl Conversation {
     /// What is kept of it on this computer; nothing while nothing was answered.
     pub fn saved(&mut self) -> Option<Saved> {
         let said = |exchange: &Exchange| Said { question: exchange.question.clone(), answer: exchange.answer.clone() };
-        let exchanges: Vec<Said> =
-            self.exchanges.iter().filter(|exchange| !exchange.answer.is_empty()).map(said).collect();
+        let exchanges: Vec<Said> = self
+            .exchanges
+            .iter()
+            .skip(self.kept_from)
+            .filter(|exchange| !exchange.answer.is_empty())
+            .map(said)
+            .collect();
         if exchanges.is_empty() {
             return None;
         }
@@ -189,9 +204,9 @@ impl Conversation {
 
     /// One from before, to go on with. The provider gets the words of it, without what the tools said.
     pub fn from_saved(saved: Saved) -> Self {
-        let used_tools = |said: &Said| said.answer.iter().any(|part| matches!(part, Part::Tool(_)));
         Self {
-            tainted: saved.exchanges.iter().any(used_tools),
+            // What came in it from outside is not told apart any more.
+            tainted: true,
             exchanges: saved
                 .exchanges
                 .into_iter()
@@ -206,14 +221,21 @@ impl Conversation {
         self.id.as_deref()
     }
 
+    /// Its file was deleted: what was said until now does not come back with the next answer.
+    pub fn file_deleted(&mut self) {
+        self.id = None;
+        self.kept_from = self.exchanges.len();
+    }
+
     /// Takes the last question out, to ask it again.
     pub fn take_last(&mut self) -> Option<(String, Vec<Attachment>)> {
         self.exchanges.pop().map(|exchange| (exchange.question, exchange.attachments))
     }
 
     /// What the provider gets: the answered questions and the one being asked. A question that failed
-    /// has no answer, and providers refuse two questions in a row.
-    pub fn messages(&self) -> Vec<ChatMessage> {
+    /// has no answer, and providers refuse two questions in a row. What another model than `model`
+    /// thought is left out: it is only for the one that thought it.
+    pub fn messages(&self, model: &str) -> Vec<ChatMessage> {
         let mut messages = Vec::new();
         for (index, exchange) in self.exchanges.iter().enumerate() {
             let text = exchange.text();
@@ -221,7 +243,11 @@ impl Conversation {
                 messages.push(exchange.question_message());
             } else if !exchange.work.is_empty() {
                 messages.push(exchange.question_message());
-                messages.extend(exchange.work.iter().cloned());
+                if exchange.model == model {
+                    messages.extend(exchange.work.iter().cloned());
+                } else {
+                    messages.extend(exchange.work.iter().map(without_thoughts));
+                }
             } else if !text.is_empty() {
                 messages.push(exchange.question_message());
                 messages.push(ChatMessage::assistant(text));
@@ -236,7 +262,7 @@ mod tests {
     use super::*;
 
     fn texts(conversation: &Conversation) -> Vec<String> {
-        conversation.messages().iter().map(|message| message.content.joined_texts().unwrap_or_default()).collect()
+        conversation.messages("m").iter().map(|message| message.content.joined_texts().unwrap_or_default()).collect()
     }
 
     fn tool(id: u64) -> ToolUse {
@@ -290,11 +316,8 @@ mod tests {
         let mut conversation = Conversation::default();
         conversation.ask("um", Vec::new());
         conversation.answer("visto");
-        conversation.finish(vec![
-            ChatMessage::assistant("chamou"),
-            ChatMessage::user("resultado"),
-            ChatMessage::assistant("fim"),
-        ]);
+        let work = [ChatMessage::assistant("chamou"), ChatMessage::user("resultado"), ChatMessage::assistant("fim")];
+        conversation.finish(work.to_vec(), "m");
         conversation.ask("dois", Vec::new());
         assert_eq!(texts(&conversation), ["um", "chamou", "resultado", "fim", "dois"]);
     }
@@ -304,7 +327,7 @@ mod tests {
         let picture = Picture { kind: "image/png".into(), base64: "AAAA".into() };
         let mut conversation = Conversation::default();
         conversation.ask("o que é?", vec![Attachment::Picture { title: "Janela".into(), picture }]);
-        let sent = |conversation: &Conversation| serde_json::to_value(conversation.messages()).expect("json");
+        let sent = |conversation: &Conversation| serde_json::to_value(conversation.messages("m")).expect("json");
         let first = sent(&conversation);
         assert!(first.to_string().contains("AAAA"));
         conversation.answer("um gato");
@@ -332,6 +355,14 @@ mod tests {
         again.ask("e dois?", Vec::new());
         assert_eq!(texts(&again), ["quanto custa?", "Dez reais.", "e dois?"]);
         assert_eq!(again.id(), Some(saved.id.as_str()));
+        again.answer("Vinte.");
+        again.file_deleted();
+        assert!(again.saved().is_none(), "deleted is deleted");
+        again.ask("e três?", Vec::new());
+        again.answer("Trinta.");
+        let after = again.saved().expect("only what came after");
+        assert_eq!((after.exchanges.len(), after.title().as_str()), (1, "e três?"));
+        assert_eq!(texts(&again).len(), 5, "and it still knows what was said");
     }
 
     #[test]

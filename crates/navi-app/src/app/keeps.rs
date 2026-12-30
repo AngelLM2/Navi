@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use navi_core::conversation::{Conversation, ToolUse, UseState};
 use navi_core::history;
 use navi_core::prompt::{self, Told};
-use navi_core::routines::Routine;
+use navi_core::routines::{Routine, Routines};
 use navi_core::skills;
 use navi_core::tools::ToolOutput;
 use slint::{ModelRc, SharedString, VecModel};
@@ -15,6 +16,9 @@ use slint::{ModelRc, SharedString, VecModel};
 use super::App;
 use crate::ui::{Exchange, FactView, MemoryView, PastView, Phase, RoutineView, RoutinesView};
 use crate::view;
+
+/// Between one letter and the next of a search.
+const TYPING: Duration = Duration::from_millis(150);
 
 /// Where Navi keeps what is its own: beside the settings when they are somewhere special (a test), or in
 /// the system's place for a program's files.
@@ -36,16 +40,20 @@ impl App {
     pub(super) fn listen_to_keeps(self: &Rc<Self>) {
         let window = &self.window;
         window.on_set_memory(self.with(|app, on: bool| {
+            app.brake(!on);
             app.settings.borrow_mut().memory = on;
             app.settings_changed();
+            app.tell_again();
             app.show_keeps();
         }));
         window.on_forget(self.with(|app, id: i32| {
             let forgotten = lock(&app.memory).remove(u32::try_from(id).unwrap_or_default());
+            app.tell_again();
             app.tell_kept(forgotten.err());
         }));
         window.on_forget_all(self.then(|app| {
             let forgotten = lock(&app.memory).clear();
+            app.tell_again();
             app.tell_kept(forgotten.err());
         }));
         window.on_set_history(self.with(|app, on: bool| {
@@ -55,6 +63,7 @@ impl App {
         }));
         window.on_clear_history(self.then(|app| {
             let cleared = history::clear(&app.past_folder());
+            app.conversation.borrow_mut().file_deleted();
             app.tell_kept(cleared.err());
         }));
         window.on_history_opened(self.then(|app| app.show_past("")));
@@ -63,6 +72,9 @@ impl App {
         window.on_remove_past(self.with(|app, id: SharedString| {
             if let Err(error) = history::remove(&app.past_folder(), &id) {
                 app.window.set_notice(format!("Não consegui apagar: {error}").into());
+            }
+            if app.conversation.borrow().id() == Some(id.as_str()) {
+                app.conversation.borrow_mut().file_deleted();
             }
             app.show_past("");
         }));
@@ -75,7 +87,7 @@ impl App {
             app.show_routines(&removed.err().map(|error| error.to_string()).unwrap_or_default());
         }));
         let save = self.with(|app, (name, opens, asks): (SharedString, SharedString, SharedString)| {
-            let open = opens.split([',', ';']).map(|what| what.trim().to_owned()).collect();
+            let open = Routines::split(&opens);
             let saved = lock(&app.routines).save(Routine { name: name.into(), open, ask: asks.into() });
             if saved.is_ok() {
                 app.window.set_routine_name(SharedString::new());
@@ -102,6 +114,11 @@ impl App {
         self.folder.join("habilidades")
     }
 
+    /// What was forgotten is not told any more, not even in the conversation that is open.
+    fn tell_again(&self) {
+        self.conversation.borrow_mut().system = None;
+    }
+
     fn tell_kept(&self, error: Option<std::io::Error>) {
         self.show_keeps();
         if let Some(error) = error {
@@ -122,7 +139,8 @@ impl App {
             on: settings.memory,
             facts: ModelRc::new(VecModel::from(facts)),
             keeps: settings.history,
-            past: history::list(&self.past_folder(), "").len() as i32,
+            past: history::count(&self.past_folder()) as i32,
+            most: history::MOST as i32,
             problem: SharedString::new(),
         });
         self.show_routines("");
@@ -171,16 +189,31 @@ impl App {
         }
     }
 
-    fn show_past(&self, words: &str) {
-        let past: Vec<PastView> = history::list(&self.past_folder(), words)
-            .iter()
-            .map(|saved| PastView {
-                id: saved.id.as_str().into(),
-                title: saved.title().into(),
-                when: view::when(saved.when).into(),
-            })
-            .collect();
-        self.window.set_past(ModelRc::new(VecModel::from(past)));
+    /// Away from the window: it reads every conversation. While it is being typed, only the last counts.
+    fn show_past(self: &Rc<Self>, words: &str) {
+        let looked = self.looked.get() + 1;
+        self.looked.set(looked);
+        let (folder, words) = (self.past_folder(), words.to_owned());
+        let looking = async move {
+            if !words.is_empty() {
+                tokio::time::sleep(TYPING).await;
+            }
+            tokio::task::spawn_blocking(move || history::list(&folder, &words)).await.unwrap_or_default()
+        };
+        self.later(looking, move |app, found| {
+            if app.looked.get() != looked {
+                return;
+            }
+            let past: Vec<PastView> = found
+                .iter()
+                .map(|saved| PastView {
+                    id: saved.id.as_str().into(),
+                    title: saved.title().into(),
+                    when: view::when(saved.when).into(),
+                })
+                .collect();
+            app.window.set_past(ModelRc::new(VecModel::from(past)));
+        });
     }
 
     fn open_past(self: &Rc<Self>, id: &str) {

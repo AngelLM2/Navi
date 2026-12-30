@@ -73,6 +73,27 @@ const SERIOUS: &[&str] = &[
     "revoke",
     // to pay and to book
     "comprar",
+    "contratar",
+    "negocio",
+    "obter",
+    "resgatar",
+    "sacar",
+    "depositar",
+    "deposit",
+    "withdraw",
+    "investir",
+    "invest",
+    "apostar",
+    "bet",
+    "bid",
+    "lance",
+    "cadastrar",
+    "inscrever",
+    "inscricao",
+    "matricular",
+    "register",
+    "enroll",
+    "claim",
     "compra",
     "buy",
     "purchase",
@@ -203,6 +224,10 @@ pub fn of_press(name: Option<&str>) -> Option<String> {
 /// Opening `what`: a program or a script that is a file, not an app of the Start menu.
 pub fn of_open(what: &str) -> Option<String> {
     let what = what.trim().trim_matches('"');
+    // Only by looking at it, Windows tells another computer who the person is.
+    if what.starts_with(r"\\") || what.starts_with("//") {
+        return Some(format!("Vai abrir “{}”, que está em outro computador.", short(what)));
+    }
     if what.starts_with("https://") || what.starts_with("http://") {
         return None;
     }
@@ -298,6 +323,8 @@ mod tests {
             "file://x/y.txt",
             "ms-settings://x",
             r"C:\a.exe:b",
+            r"\\evil.com\s\nota.txt",
+            "//evil.com/s",
         ] {
             assert!(of_open(what).is_some(), "{what}");
         }

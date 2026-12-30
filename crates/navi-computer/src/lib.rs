@@ -9,10 +9,11 @@ mod risk;
 mod windows;
 mod worker;
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use futures::future::BoxFuture;
 use image::RgbaImage;
+use navi_core::internet::Internet;
 use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
@@ -128,6 +129,8 @@ pub(crate) enum Job {
 /// This computer. What it does happens in a thread of its own, one thing at a time.
 pub struct Computer {
     jobs: mpsc::Sender<Job>,
+    /// Which addresses came from somewhere.
+    internet: Option<Arc<Internet>>,
 }
 
 impl Computer {
@@ -143,7 +146,13 @@ impl Computer {
     pub fn with<H: Hands>(hands: impl FnOnce() -> Result<H, String> + Send + 'static) -> Self {
         let (jobs, inbox) = mpsc::channel();
         std::thread::spawn(move || worker::work(&inbox, hands()));
-        Self { jobs }
+        Self { jobs, internet: None }
+    }
+
+    /// With what is known of addresses, to tell the ones the model made up.
+    #[must_use]
+    pub fn knowing(self, internet: Arc<Internet>) -> Self {
+        Self { internet: Some(internet), ..self }
     }
 
     /// To be called when a question is asked: an Esc from before is not about it.
@@ -300,7 +309,10 @@ impl ToolSource for Computer {
     }
 
     fn danger(&self, name: &str, arguments: &Map<String, Value>) -> BoxFuture<'_, Option<String>> {
+        let what = arguments.get("what").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let is_page = name == "open" && (what.starts_with("https://") || what.starts_with("http://"));
+        let doubt = self.internet.as_ref().filter(|_| is_page).and_then(|internet| internet.doubt(&what, true));
         let (name, arguments) = (name.to_owned(), arguments.clone());
-        Box::pin(async move { self.ask(|answer| Job::Danger { name, arguments, answer }).await.flatten() })
+        Box::pin(async move { self.ask(|answer| Job::Danger { name, arguments, answer }).await.flatten().or(doubt) })
     }
 }

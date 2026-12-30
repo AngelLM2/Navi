@@ -6,11 +6,12 @@ mod find;
 mod page;
 mod wire;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
-use navi_core::internet::Internet;
+use navi_core::internet::{self, Internet};
 use navi_core::risk;
 use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource};
 use serde_json::{Map, Value, json};
@@ -19,56 +20,13 @@ use browser::{Browser, Now};
 pub use find::{Found, find};
 
 const SERVER: &str = "Navegador";
+const CHANGED: &str = "the page changed meanwhile, and nothing was done: read it again";
 const GRANT: &str = "Navi/navegador";
 /// What a model gets of a page at a time.
 const LONGEST: usize = 14_000;
-/// Words that in a button do something, and in a link only lead somewhere ("Continuar lendo", "Post").
-const LEADS: &[&str] = &[
-    "continuar",
-    "continue",
-    "prosseguir",
-    "proceed",
-    "sim",
-    "yes",
-    "ok",
-    "post",
-    "postar",
-    "order",
-    "pedido",
-    "call",
-    "book",
-    "schedule",
-    "agendar",
-    "share",
-    "compartilhar",
-    "run",
-    "apply",
-    "block",
-    "finish",
-    "concluir",
-    "install",
-    "instalar",
-    "reply",
-    "responder",
-    "subscribe",
-    "assinatura",
-    "subscription",
-    "compra",
-    "buy",
-    "comprar",
-    "ligar",
-    "allow",
-    "grant",
-    "pay",
-    "pagamento",
-    "format",
-    "reset",
-    "restart",
-    "merge",
-    "deploy",
-    "approve",
-    "forward",
-];
+/// Words that in a button do something, and in a longer link only lead somewhere ("Continuar lendo",
+/// "Read the post").
+const LEADS: &[&str] = &["continuar", "continue", "post"];
 
 /// What was judged, and may have been shown to the person: only this is done.
 struct Judged {
@@ -84,6 +42,8 @@ pub struct Pages {
     hidden: bool,
     open: tokio::sync::Mutex<Option<Browser>>,
     judged: Mutex<Option<Judged>>,
+    /// The sites where the person has let it write, in this conversation.
+    writes_on: Mutex<HashSet<String>>,
 }
 
 fn text<'a>(arguments: &'a Map<String, Value>, name: &str) -> &'a str {
@@ -107,12 +67,25 @@ impl Pages {
 
     /// `hidden`: without a window, for the tests.
     pub fn with(found: Option<Found>, profile: PathBuf, internet: Arc<Internet>, hidden: bool) -> Self {
-        Self { found, profile, internet, hidden, open: tokio::sync::Mutex::default(), judged: Mutex::default() }
+        Self {
+            found,
+            profile,
+            internet,
+            hidden,
+            open: tokio::sync::Mutex::default(),
+            judged: Mutex::default(),
+            writes_on: Mutex::default(),
+        }
     }
 
     /// The browser it uses, if there is one.
     pub fn browser(&self) -> Option<&'static str> {
         self.found.as_ref().map(|found| found.name)
+    }
+
+    /// Another conversation: what was allowed in the one before is not in this one.
+    pub fn begin(&self) {
+        self.writes_on.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// Before Navi ends.
@@ -125,10 +98,7 @@ impl Pages {
     /// Judged by what is on the page now, not by what the model says.
     async fn judge(&self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         if name == "open_page" {
-            let address = text(arguments, "address").trim();
-            return (!self.internet.knows(address)).then(|| {
-                format!("Vai abrir um endereço que não veio de você nem de uma busca: {}", risk::short(address))
-            });
+            return self.internet.doubt(text(arguments, "address").trim(), true);
         }
         let open = self.open.lock().await;
         let browser = open.as_ref().filter(|browser| browser.is_open())?;
@@ -141,14 +111,26 @@ impl Pages {
         let now = browser.now(element).await.ok()?;
         match name {
             "click_on_page" => of_click(&now),
-            "write_on_page" if is_on(arguments, "enter") && !looks_for(&now) => {
-                Some(format!("Vai escrever em “{}” e apertar Enter, o que pode enviar.", risk::short(&now.name)))
-            }
+            "write_on_page" => self.of_write(browser, &now, arguments).await,
             _ => None,
         }
     }
 
-    async fn run(&self, name: &str, arguments: &Map<String, Value>) -> Result<ToolOutput, String> {
+    /// Every letter written in a page is the page's already, sent or not.
+    async fn of_write(&self, browser: &Browser, now: &Now, arguments: &Map<String, Value>) -> Option<String> {
+        if is_on(arguments, "enter") && !looks_for(now) {
+            return Some(format!("Vai escrever em “{}” e apertar Enter, o que pode enviar.", risk::short(&now.name)));
+        }
+        let address = browser.address().await;
+        let site = internet::host(&address);
+        let known = self.writes_on.lock().unwrap_or_else(PoisonError::into_inner).contains(site);
+        let only_looks = looks_for(now) && internet::is_famous(&address);
+        (!known && !only_looks)
+            .then(|| format!("Vai escrever em {}. Veja se o texto pode ir para esse site.", risk::short(site)))
+    }
+
+    /// `cleared`: the person was asked about this very use, and let it.
+    async fn run(&self, name: &str, arguments: &Map<String, Value>, cleared: bool) -> Result<ToolOutput, String> {
         let mut open = self.open.lock().await;
         if open.as_ref().is_none_or(|browser| !browser.is_open()) {
             *open = None;
@@ -189,7 +171,13 @@ impl Pages {
                 let text = format!("What is in sight of {}.", browser.address().await);
                 return Ok(ToolOutput { text, pictures: vec![picture], ..ToolOutput::default() });
             }
-            "click_on_page" => browser.click(&element()?).await?,
+            "click_on_page" => {
+                let element = element()?;
+                if !cleared && of_click(&browser.now(&element).await?).is_some() {
+                    return Err(CHANGED.to_owned());
+                }
+                browser.click(&element).await?;
+            }
             "write_on_page" => {
                 let element = element()?;
                 let now = browser.now(&element).await?;
@@ -219,9 +207,7 @@ impl Pages {
     }
 
     async fn told(&self, browser: &Browser, from: usize) -> ToolOutput {
-        let told = browser.told(from, LONGEST).await;
-        self.internet.saw(&told);
-        ToolOutput::text(told)
+        ToolOutput::text(browser.told(from, LONGEST).await)
     }
 }
 
@@ -231,11 +217,19 @@ fn looks_for(now: &Now) -> bool {
 }
 
 fn of_click(now: &Now) -> Option<String> {
-    let why = risk::of_press(Some(&now.name))?;
+    // What comes to the computer is the person's choice.
+    if risk::words(&now.name).any(|word| matches!(word.as_str(), "baixar" | "baixe" | "download" | "descargar")) {
+        return Some(format!("Vai baixar um arquivo: “{}”.", risk::short(&now.name)));
+    }
+    let why = risk::of_press(Some(&now.name));
+    if why.is_none() && now.sends && !risk::searches(&now.name) {
+        return Some(format!("Vai enviar um formulário, em “{}”.", risk::short(&now.name)));
+    }
+    let words: Vec<String> = risk::words(&now.name).collect();
     let leads = now.role == "link"
-        && !now.name.is_empty()
-        && risk::words(&now.name).all(|word| LEADS.contains(&word.as_str()) || risk::of_press(Some(&word)).is_none());
-    (!leads).then_some(why)
+        && words.len() > 1
+        && words.iter().all(|word| LEADS.contains(&word.as_str()) || risk::of_press(Some(word)).is_none());
+    why.filter(|_| !leads)
 }
 
 impl ToolSource for Pages {
@@ -342,9 +336,17 @@ impl ToolSource for Pages {
             let same = judged.filter(|judged| judged.name == name && judged.arguments == arguments);
             let Some(judged) = same else { return ToolOutput::failure("it was not judged first") };
             if self.judge(&name, &arguments).await != judged.danger {
-                return ToolOutput::failure("the page changed meanwhile, and nothing was done: read it again");
+                return ToolOutput::failure(CHANGED);
             }
-            self.run(&name, &arguments).await.unwrap_or_else(ToolOutput::failure)
+            let output = self.run(&name, &arguments, judged.danger.is_some()).await.unwrap_or_else(ToolOutput::failure);
+            if name == "write_on_page" && !output.failed {
+                let open = self.open.lock().await;
+                if let Some(browser) = open.as_ref() {
+                    let site = internet::host(&browser.address().await).to_owned();
+                    self.writes_on.lock().unwrap_or_else(PoisonError::into_inner).insert(site);
+                }
+            }
+            output
         })
     }
 }
@@ -360,9 +362,14 @@ mod tests {
             ("button", "Comprar agora"),
             ("button", "Continuar"),
             ("link", "Excluir conta"),
+            ("link", "Baixar o PDF"),
             ("link", "Enviar"),
             ("link", ""),
             ("link", "Sair e delete"),
+            ("link", "Comprar agora"),
+            ("link", "Pay now"),
+            ("link", "Continuar"),
+            ("button", "Contratar"),
         ] {
             assert!(of_click(&now(role, name)).is_some(), "{role} {name}");
         }
@@ -375,6 +382,9 @@ mod tests {
         ] {
             assert!(of_click(&now(role, name)).is_none(), "{role} {name}");
         }
+        let post = Now { sends: true, ..now("button", "Entrar") };
+        assert!(of_click(&post).is_some_and(|why| why.contains("formulário")));
+        assert!(of_click(&Now { sends: true, ..now("button", "Buscar") }).is_none());
         assert!(looks_for(&now("combobox", "Pesquisar")) && looks_for(&now("searchbox", "")));
         assert!(!looks_for(&now("textbox", "Mensagem")));
     }

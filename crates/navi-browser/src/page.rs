@@ -1,7 +1,7 @@
 //! A page as text: what is written on it, in order, and what can be used, each with a number. It is made
 //! of the tree the browser gives to screen readers, so it is what the page says of itself.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use serde_json::Value;
@@ -76,14 +76,15 @@ const BLOCKS: &[&str] = &[
     "LabelText",
     "Legend",
 ];
-const LONGEST_NAME: usize = 160;
+pub const LONGEST_NAME: usize = 160;
 const MOST_OPTIONS: usize = 40;
 
-/// Adds one frame's tree. `nodes` is what `Accessibility.getFullAXTree` gives.
-pub fn add(page: &mut Page, session: &str, nodes: &[Value]) {
+/// Adds one frame's tree. `nodes` is what `Accessibility.getFullAXTree` gives. What the person typed by
+/// themselves (a card, a password) stays with them: of a field, only what is in `written` is told.
+pub fn add(page: &mut Page, session: &str, nodes: &[Value], written: &HashSet<String>) {
     let by_id: HashMap<&str, &Value> = nodes.iter().filter_map(|node| Some((node["nodeId"].as_str()?, node))).collect();
     let Some(root) = nodes.first() else { return };
-    let mut writer = Writer { page, session, by_id, line: String::new() };
+    let mut writer = Writer { page, session, by_id, written, line: String::new() };
     writer.node(root, false, 0);
     writer.end_line("");
 }
@@ -92,6 +93,7 @@ struct Writer<'a> {
     page: &'a mut Page,
     session: &'a str,
     by_id: HashMap<&'a str, &'a Value>,
+    written: &'a HashSet<String>,
     line: String,
 }
 
@@ -219,7 +221,13 @@ impl Writer<'_> {
             ),
             LONGEST_NAME,
         );
-        if !holds.is_empty() && holds != written {
+        let options = if matches!(role, "combobox" | "listbox") { self.options(node, 0) } else { Vec::new() };
+        let private = matches!(role, "textbox" | "searchbox" | "combobox" | "spinbutton")
+            && !self.written.contains(&holds)
+            && !options.contains(&holds);
+        if !holds.is_empty() && private {
+            said.push_str(" (filled)");
+        } else if !holds.is_empty() && holds != written {
             let _ = write!(said, " = \"{holds}\"");
         }
         let states = [
@@ -234,11 +242,8 @@ impl Writer<'_> {
                 let _ = write!(said, " ({word})");
             }
         }
-        if matches!(role, "combobox" | "listbox") {
-            let options = self.options(node, 0);
-            if !options.is_empty() {
-                let _ = write!(said, " options: {}", options.join(" | "));
-            }
+        if !options.is_empty() {
+            let _ = write!(said, " options: {}", options.join(" | "));
         }
         // Links run in a text; the others have a line of their own.
         if role == "link" {
@@ -332,12 +337,15 @@ mod tests {
             node(18, "option", "Preto", &[]),
         ];
         let mut page = Page::default();
-        add(&mut page, "s", &nodes);
+        add(&mut page, "s", &nodes, &HashSet::new());
         assert_eq!(
             page.text,
-            "## Ofertas\nVeja o [0] link \"notebook\", só hoje.\n[1] textbox \"E-mail\" = \"eu@site.com\" (required)\n\
+            "## Ofertas\nVeja o [0] link \"notebook\", só hoje.\n[1] textbox \"E-mail\" (filled) (required)\n\
              [2] button \"Comprar\"\n[3] button \"Ver mais\"\n[4] combobox \"Cor\" options: Azul | Preto\n"
         );
+        let mut page = Page::default();
+        add(&mut page, "s", &nodes, &HashSet::from(["eu@site.com".to_owned()]));
+        assert!(page.text.contains("= \"eu@site.com\""), "what Navi wrote it may read");
         assert_eq!(page.elements[2].node, 100);
         assert_eq!(page.elements[3].name, "Ver mais");
     }

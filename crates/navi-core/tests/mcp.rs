@@ -104,7 +104,7 @@ async fn searches() {
         let query = "official site of the Slint user interface toolkit for Rust";
         let found = ask("search_web", serde_json::json!({"query": query, "goal": "its address"})).await;
         assert!(!found.failed && found.text.contains("slint.dev"), "{which}: {}", found.text);
-        assert!(internet.knows("https://slint.dev"), "{which}: the addresses it brought are known");
+        assert!(internet.doubt("https://slint.dev", false).is_none(), "{which}: the addresses it brought are known");
         let read = ask("read_pages", serde_json::json!({"pages": ["https://slint.dev"], "looking_for": ""})).await;
         assert!(!read.failed && read.text.contains("Slint"), "{which}: {}", read.text);
         println!("ok: searches and reads with {which}");

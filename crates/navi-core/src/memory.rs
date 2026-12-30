@@ -23,11 +23,14 @@ pub struct Fact {
 pub struct Memory {
     facts: Vec<Fact>,
     path: Option<PathBuf>,
+    /// What was wrong with its file, for the person.
+    pub trouble: Option<String>,
 }
 
 impl Memory {
     pub fn open(path: Option<PathBuf>) -> Self {
-        Self { facts: path.as_deref().map(store::load).unwrap_or_default(), path }
+        let kept = store::open(path);
+        Self { facts: kept.value, path: kept.path, trouble: kept.trouble }
     }
 
     pub fn facts(&self) -> &[Fact] {

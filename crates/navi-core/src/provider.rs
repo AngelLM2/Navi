@@ -102,7 +102,8 @@ impl Provider {
         match self {
             Self::Claude => Some([&["haiku"], &["sonnet", "opus"]]),
             Self::OpenAi => Some([&["luna", "nano", "mini"], &["terra", "sol", "gpt"]]),
-            Self::Gemini => Some([&["flash-lite", "flash"], &["helium", "pro", "flash"]]),
+            // Only families with free use: that is what most people come to Gemini for.
+            Self::Gemini => Some([&["flash-lite", "flash"], &["helium", "flash"]]),
             // What is installed is what the person chose to install.
             Self::Ollama => None,
         }
@@ -214,7 +215,10 @@ mod tests {
 
     #[test]
     fn a_provider_that_changed_its_names_still_has_someone() {
-        assert_eq!(pair(Provider::Gemini, &["gemini-9-flash", "gemini-9-pro"]), two("gemini-9-flash", "gemini-9-pro"));
+        assert_eq!(
+            pair(Provider::Gemini, &["gemini-9-flash", "gemini-9-pro"]),
+            two("gemini-9-flash", "gemini-9-flash")
+        );
         assert_eq!(pair(Provider::Claude, &[]), two("claude-haiku-5-5", "claude-sonnet-5-6"), "before the list comes");
         assert_eq!(pair(Provider::Claude, &["another-thing"]), None);
         assert_eq!(pair(Provider::Ollama, &["qwen3:8b"]), None, "the person picks among the installed ones");

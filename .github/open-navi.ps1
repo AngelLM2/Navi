@@ -59,6 +59,14 @@ function Get-Colors($box) {
     $pen.Dispose(); $dot.Dispose()
 }
 
+# How much of one processor core it used in some seconds with nobody touching it.
+function Get-Work($what) {
+    $navi.Refresh(); $before = $navi.TotalProcessorTime.TotalSeconds
+    Start-Sleep 12
+    $navi.Refresh(); $used = $navi.TotalProcessorTime.TotalSeconds - $before
+    '{0}: {1:N2}% of one core, {2:N0} MB' -f $what, ($used / 12 * 100), ($navi.WorkingSet64 / 1MB)
+}
+
 function Wait-Shown($wanted, $what) {
     foreach ($i in 1..60) {
         $shown = [Screen2]::Shown($navi.Id) -ne [IntPtr]::Zero
@@ -83,6 +91,7 @@ try {
     if ($front) {
         Wait-Shown $false 'Esc hides it'
         Start-Sleep 1
+        Get-Work 'hidden'
         $without = Get-Colors $box
         Write-Host "with Navi: $with; without: $without"
         if ("$($with[0..3])" -ne "$($without[0..3])") { throw 'failed: the corners are not round' }
@@ -92,6 +101,7 @@ try {
     [Screen2]::Press(0x11, 0x10, 0x20)      # Ctrl+Shift+Space
     Wait-Shown $true 'the hotkey shows it'
     Start-Sleep 1
+    Get-Work 'open, idle'
     [Screen2]::Press(0x11, 0xBC)            # Ctrl+,
     Start-Sleep 2
     Save-Screen '2-ajustes'

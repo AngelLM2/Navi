@@ -159,7 +159,7 @@ async fn run_with(who: Provider, answers: Vec<(u16, String)>, granted: &[&str], 
         .map(|tool| tool.grant)
         .filter(|grant| granted.iter().any(|allowed| grant.starts_with(&format!("{allowed}#"))))
         .collect();
-    let work = Work { target, messages: conversation.messages(), toolbox, granted, ..Work::default() };
+    let work = Work { target, messages: conversation.messages("m"), toolbox, granted, ..Work::default() };
     let answering = tokio::spawn(answer(work, events));
     let (mut questions, mut states, mut text) = (Vec::new(), Vec::new(), String::new());
     let mut decisions = decisions.into_iter();
@@ -175,6 +175,7 @@ async fn run_with(who: Provider, answers: Vec<(u16, String)>, granted: &[&str], 
             Event::ToolStarted(tool) => states.push(tool.state),
             Event::ToolEnded(_, state) => states.push(state),
             Event::Handed { why, model } => questions.push(format!("{why}: {model}")),
+            Event::Outside => {}
         }
     }
     let result = answering.await.expect("no panic");
@@ -342,7 +343,7 @@ async fn with_two(answers: Vec<(u16, String)>, decisions: Vec<Decision>) -> (See
     let mut conversation = Conversation::default();
     conversation.ask("me ajuda", Vec::new());
     let (events, mut news) = mpsc::unbounded_channel();
-    let work = Work { target, messages: conversation.messages(), toolbox, ..Work::default() };
+    let work = Work { target, messages: conversation.messages("m"), toolbox, ..Work::default() };
     let answering = tokio::spawn(answer(work, events));
     let (mut questions, mut states, mut text) = (Vec::new(), Vec::new(), String::new());
     let mut decisions = decisions.into_iter();
@@ -359,6 +360,7 @@ async fn with_two(answers: Vec<(u16, String)>, decisions: Vec<Decision>) -> (See
             }
             Event::ToolEnded(_, state) => states.push(state),
             Event::Handed { why, model } => questions.push(format!("{why}: {model}")),
+            Event::Outside => {}
         }
     }
     let result = answering.await.expect("no panic");

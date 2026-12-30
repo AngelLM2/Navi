@@ -88,7 +88,7 @@ async fn does_things_on_a_site() {
     let (danger, _) = does(&pages, "open_page", json!({"address": "file:///etc/passwd"})).await;
     assert!(danger.is_some());
 
-    internet.saw(&home);
+    internet.heard(&home);
     let (danger, read) = does(&pages, "open_page", json!({"address": home})).await;
     println!("{}", read.text);
     assert!(danger.is_none() && !read.failed, "{danger:?} {}", read.text);
@@ -96,7 +96,7 @@ async fn does_things_on_a_site() {
         "Loja de teste",
         "## Notebooks",
         "Entrega em Recife em 2 dias.",
-        "\"Nome\" = \"antigo\"",
+        "\"Nome\" (filled)",
         "Azul | Preto fosco",
         "Cartão clicável",
         "Dentro do quadro",
@@ -107,7 +107,10 @@ async fn does_things_on_a_site() {
     // The fields of the form, and the ones only the person fills.
     let (danger, _) =
         does(&pages, "write_on_page", json!({"element": number(&read, "\"Nome\""), "text": "Maria José"})).await;
-    assert!(danger.is_none());
+    assert!(danger.is_some_and(|why| why.contains("127.0.0.1")), "the first time on a site");
+    let again = json!({"element": number(&read, "\"Nome\""), "text": "Maria José"});
+    let (danger, _) = does(&pages, "write_on_page", again).await;
+    assert!(danger.is_none(), "and only the first");
     let (_, refused) =
         does(&pages, "write_on_page", json!({"element": number(&read, "\"Senha\""), "text": "1234"})).await;
     assert!(refused.failed && refused.text.contains("only the person"), "{}", refused.text);
@@ -163,7 +166,7 @@ async fn does_things_on_a_site() {
 
     // Something over what is clicked is told, not clicked through.
     let covered = format!("{home}/coberta");
-    internet.saw(&covered);
+    internet.heard(&covered);
     let (_, read) = does(&pages, "open_page", json!({"address": covered})).await;
     let (_, blocked) = does(&pages, "click_on_page", json!({"element": number(&read, "Por baixo")})).await;
     assert!(blocked.failed && blocked.text.contains("Aceita cookies?"), "{}", blocked.text);

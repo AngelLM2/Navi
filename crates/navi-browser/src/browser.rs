@@ -1,5 +1,6 @@
 //! One browser window that Navi opened: its tabs, what is on them, and using it.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,6 +13,8 @@ use crate::page::{self, Element, Page, cut};
 use crate::wire::{Tab, Wire};
 
 const OPENING: Duration = Duration::from_secs(20);
+/// Longer than any button's: what is judged is all of it, not only what fits in the reading.
+const LONGEST_NAME: usize = 4000;
 /// Larger pictures are made smaller by the providers anyway.
 const WIDEST: f64 = 1568.0;
 
@@ -22,6 +25,8 @@ pub struct Browser {
     /// The tab in use.
     tab: Option<Tab>,
     pub page: Page,
+    /// What Navi wrote in fields.
+    written: HashSet<String>,
 }
 
 /// An element as it is now, which may not be as it was read.
@@ -31,6 +36,8 @@ pub struct Now {
     pub name: String,
     pub password: bool,
     pub card: bool,
+    /// It sends a form that is not a search.
+    pub sends: bool,
 }
 
 impl Browser {
@@ -54,11 +61,15 @@ impl Browser {
         }
         command.arg("about:blank").stdin(std::process::Stdio::null());
         command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        let child = command.spawn().map_err(|error| format!("could not open {}: {error}", found.name))?;
+        let mut child = command.spawn().map_err(|error| format!("could not open {}: {error}", found.name))?;
         let start = tokio::time::Instant::now();
         loop {
             if let Some(wire) = connect(&port).await {
                 return Self::start(wire, Some(child)).await;
+            }
+            // It gave the address to one that is open already, and left.
+            if start.elapsed() > Duration::from_secs(4) && matches!(child.try_wait(), Ok(Some(_))) {
+                return Err("Navi's own browser window is already open in a way that cannot be used: ask the person to close it, and try again".to_owned());
             }
             if start.elapsed() > OPENING {
                 return Err(format!("{} opened, but did not let itself be used", found.name));
@@ -70,9 +81,7 @@ impl Browser {
     async fn start(wire: Wire, child: Option<Child>) -> Result<Self, String> {
         let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true});
         wire.call(None, "Target.setAutoAttach", attach).await?;
-        // A page cannot put files on the computer through Navi: the person downloads what they want.
-        wire.call(None, "Browser.setDownloadBehavior", json!({"behavior": "deny"})).await?;
-        let mut browser = Self { wire, child, tab: None, page: Page::default() };
+        let mut browser = Self { wire, child, tab: None, page: Page::default(), written: HashSet::new() };
         for _ in 0..50 {
             browser.tab = browser.tabs().first().cloned();
             if browser.tab.is_some() {
@@ -236,7 +245,9 @@ impl Browser {
         for (index, frame) in frames.iter().take(20).enumerate() {
             let read = self.wire.call(Some(session), "Accessibility.getFullAXTree", json!({"frameId": frame})).await;
             match read {
-                Ok(tree) => page::add(page, session, tree["nodes"].as_array().map_or(&[], Vec::as_slice)),
+                Ok(tree) => {
+                    page::add(page, session, tree["nodes"].as_array().map_or(&[], Vec::as_slice), &self.written);
+                }
                 Err(why) if index == 0 => return Err(why),
                 Err(_) => {}
             }
@@ -255,7 +266,7 @@ impl Browser {
         let tree =
             self.wire.call(Some(&element.session), "Accessibility.getPartialAXTree", asked).await.map_err(gone)?;
         let node = &tree["nodes"][0];
-        let mut name = cut(node["name"]["value"].as_str().unwrap_or_default(), 160);
+        let mut name = cut(node["name"]["value"].as_str().unwrap_or_default(), LONGEST_NAME);
         let asked = json!({"backendNodeId": element.node});
         let told = self.wire.call(Some(&element.session), "DOM.describeNode", asked).await.map_err(gone)?;
         let attributes: Vec<&str> =
@@ -269,15 +280,19 @@ impl Browser {
                 .map_or("", |pair| pair[1])
         };
         if name.is_empty() {
-            let said = "function() { return (this.innerText || this.value || '').slice(0, 300) }";
-            name = cut(&self.on(element, said, &[]).await.unwrap_or_default(), 160);
+            let said = "function() { return (this.innerText || this.value || '').slice(0, 4000) }";
+            name = cut(&self.on(element, said, &[]).await.unwrap_or_default(), LONGEST_NAME);
         }
+        let sends = "function() { const b = this.closest ? this.closest('button, input') : null; \
+            return b && b.form && (b.type === 'submit' || b.type === 'image') && b.form.method === 'post' ? 'yes' : '' }";
+        let sends = self.on(element, sends, &[]).await.is_ok_and(|answer| answer == "yes");
         let fills = attribute("autocomplete").to_lowercase();
         Ok(Now {
             role: node["role"]["value"].as_str().unwrap_or_default().to_owned(),
             name,
             password: attribute("type").eq_ignore_ascii_case("password") || fills.contains("password"),
             card: fills.contains("cc-") || fills.contains("one-time-code"),
+            sends,
         })
     }
 
@@ -330,7 +345,7 @@ impl Browser {
     }
 
     /// Writes in place of what was there.
-    pub async fn write(&self, element: &Element, text: &str) -> Result<(), String> {
+    pub async fn write(&mut self, element: &Element, text: &str) -> Result<(), String> {
         let session = element.session.as_str();
         self.wire
             .call(Some(session), "DOM.focus", json!({"backendNodeId": element.node}))
@@ -342,6 +357,7 @@ impl Browser {
         if text.is_empty() {
             return self.press(session, "Delete").await;
         }
+        self.written.insert(cut(text, page::LONGEST_NAME));
         self.act(session, "Input.insertText", json!({"text": text})).await?;
         Ok(())
     }
@@ -386,6 +402,10 @@ impl Browser {
     /// What is in sight, as a JPEG in base64.
     pub async fn picture(&self) -> Result<String, String> {
         let session = self.session()?;
+        // A card's number and code are not in the picture either.
+        let hide = "document.querySelectorAll('input[autocomplete^=\"cc-\"], input[autocomplete=\"one-time-code\"]')\
+            .forEach(field => field.style.webkitTextSecurity = 'disc'); ''";
+        self.evaluate(&session, hide).await?;
         let size = self.wire.call(Some(&session), "Page.getLayoutMetrics", json!({})).await?;
         let view = &size["cssVisualViewport"];
         let side = |name: &str| view[name].as_f64().unwrap_or(0.0);

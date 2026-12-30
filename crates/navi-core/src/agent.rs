@@ -9,7 +9,7 @@ use genai::chat::{ChatMessage, ContentPart, MessageContent, ToolCall, ToolRespon
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::chat::{ChatError, Ending, Target};
+use crate::chat::{ChatError, Ending, Target, without_thoughts};
 use crate::conversation::{ToolUse, UseState};
 use crate::prompt::NO_TOOLS;
 use crate::tools::{Entry, FIND_TOOLS, Permission, THINK_HARDER, ToolOutput, Toolbox};
@@ -31,18 +31,26 @@ pub enum Decision {
 impl Decision {
     /// What the person said out loud to a question, when it is clear.
     pub fn spoken(said: &str) -> Option<Self> {
+        const NO: &[&str] = &[
+            "nao", "no", "nunca", "jamais", "cancela", "cancelar", "cancele", "para", "parar", "pare", "recusa",
+            "recusar", "recuso", "deixa", "deixar", "deixe", "esquece", "esquecer", "esqueca", "espera", "esperar",
+            "espere", "perai", "calma", "nada", "stop", "wait",
+        ];
+        const YES: &[&str] = &[
+            "sim", "pode", "permite", "permitir", "permito", "autorizo", "claro", "ok", "beleza", "yes", "confirmo",
+            "sempre",
+        ];
+        /// What people say around them, that changes nothing.
+        const AROUND: &[&str] = &["por", "favor", "navi", "ser", "com", "certeza", "isso", "ta", "bom", "e", "a", "o"];
         let said = crate::store::plain(said);
         let words: Vec<&str> = said.split(' ').collect();
-        let has = |some: &[&str]| words.iter().any(|word| some.contains(word));
-        if words.len() > 6 {
-            return None;
-        }
-        if has(&["nao", "no", "nunca", "cancela", "cancelar", "para", "pare", "recusa", "recusar", "deixa"]) {
+        if words.iter().any(|word| NO.contains(word)) {
             return Some(Self::No);
         }
-        let yes =
-            ["sim", "pode", "permite", "permitir", "permito", "autorizo", "claro", "ok", "beleza", "yes", "confirmo"];
-        has(&yes).then_some(if has(&["sempre"]) { Self::Always } else { Self::Once })
+        // For a yes, every word has to be understood.
+        let clear = words.iter().all(|word| YES.contains(word) || AROUND.contains(word));
+        let yes = words.iter().any(|word| YES.contains(word));
+        (clear && yes).then_some(if words.contains(&"sempre") { Self::Always } else { Self::Once })
     }
 }
 
@@ -65,6 +73,8 @@ pub enum Event {
     Piece(String),
     Question(Question),
     ToolStarted(ToolUse),
+    /// Something that is not the person's came into the conversation.
+    Outside,
     /// Another model starts the answer over: why, and which.
     Handed {
         why: &'static str,
@@ -82,6 +92,8 @@ pub struct Report {
     pub found: BTreeSet<String>,
     /// The strong model answered.
     pub strong: bool,
+    /// Which one it was.
+    pub model: String,
     /// Something from outside came in.
     pub tainted: bool,
 }
@@ -112,6 +124,8 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
     let mut uses = 0;
     let mut forgetful = false;
     let mut swapped = false;
+    // Taking over because the other one is out is only for this answer.
+    let mut for_good = strong;
 
     for _ in 0..MOST_ROUNDS {
         target.model = stronger.clone().filter(|_| strong).unwrap_or_else(|| light.clone());
@@ -134,6 +148,7 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             {
                 swapped = true;
                 strong = !strong;
+                messages.iter_mut().for_each(|message| *message = without_thoughts(message));
                 let model = stronger.clone().filter(|_| strong).unwrap_or_else(|| light.clone());
                 drop(events.send(Event::Handed { why: "Troquei de modelo, o outro não respondeu", model }));
                 continue;
@@ -147,6 +162,8 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             && step.calls.iter().any(|call| call.fn_name == THINK_HARDER)
         {
             strong = true;
+            for_good = true;
+            messages.iter_mut().for_each(|message| *message = without_thoughts(message));
             drop(events.send(Event::Handed { why: "Pensar melhor", model: model.clone() }));
             continue;
         }
@@ -156,7 +173,7 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             if !step.calls.is_empty() {
                 messages.pop();
             }
-            return Ok(report(step.ending, messages, already, &toolbox, strong, tainted));
+            return Ok(report(step.ending, messages, already, &toolbox, (for_good, &target.model), tainted));
         }
 
         let mut responses = MessageContent::default();
@@ -165,7 +182,7 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             uses += 1;
             let output = use_tool(uses, &call, &mut toolbox, &mut granted, &mut tainted, &events).await;
             if output.stopped {
-                return Ok(report(Ending::Stopped, messages, already, &toolbox, strong, tainted));
+                return Ok(report(Ending::Stopped, messages, already, &toolbox, (for_good, &target.model), tainted));
             }
             for picture in &output.pictures {
                 pictures.push(ContentPart::from_binary_base64(&picture.kind, picture.base64.as_str(), None));
@@ -187,7 +204,7 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             messages.push(ChatMessage::user(pictures));
         }
     }
-    Ok(report(Ending::TooManyRounds, messages, already, &toolbox, strong, tainted))
+    Ok(report(Ending::TooManyRounds, messages, already, &toolbox, (for_good, &target.model), tainted))
 }
 
 fn report(
@@ -195,7 +212,7 @@ fn report(
     mut messages: Vec<ChatMessage>,
     already: usize,
     toolbox: &Toolbox,
-    strong: bool,
+    (strong, model): (bool, &str),
     tainted: bool,
 ) -> Report {
     let mut work = messages.split_off(already);
@@ -210,7 +227,7 @@ fn report(
             work.pop();
         }
     }
-    Report { ending, work, found: toolbox.found().clone(), strong, tainted }
+    Report { ending, work, found: toolbox.found().clone(), strong, model: model.to_owned(), tainted }
 }
 
 async fn use_tool(
@@ -245,8 +262,10 @@ async fn use_tool(
         return ToolOutput::failure("the person did not allow it");
     }
     drop(events.send(started(UseState::Running)));
-    // From here on, something in the conversation may not be the person's.
-    *tainted |= !entry.info.lasting;
+    if !entry.info.lasting && !*tainted {
+        *tainted = true;
+        drop(events.send(Event::Outside));
+    }
     let running = entry.source.call(&entry.info.name, arguments);
     let output = tokio::time::timeout(LONGEST_CALL, running)
         .await
@@ -368,7 +387,15 @@ mod tests {
             ("Pode sempre", Some(Decision::Always)),
             ("não pode", Some(Decision::No)),
             ("Cancela!", Some(Decision::No)),
+            ("Pode parar", Some(Decision::No)),
+            ("pode esquecer", Some(Decision::No)),
+            ("ok, espera", Some(Decision::No)),
+            ("peraí, ok?", Some(Decision::No)),
+            ("pode deixar pra lá", Some(Decision::No)),
+            ("sim, por favor", Some(Decision::Once)),
             ("hum", None),
+            ("isso", None),
+            ("pode ir pra casa", None),
             ("sim mas antes me explica o que isso vai fazer", None),
             ("", None),
         ] {

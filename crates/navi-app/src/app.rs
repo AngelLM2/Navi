@@ -20,7 +20,7 @@ use navi_browser::Pages;
 use navi_computer::{Computer, Context};
 use navi_core::agent::{self, Decision, Event, Report, Work};
 use navi_core::chat::{Abilities, ChatError, Ending};
-use navi_core::conversation::{Attachment, Conversation};
+use navi_core::conversation::{Attachment, Conversation, TODAY};
 use navi_core::internet::Internet;
 use navi_core::memory::Memory;
 use navi_core::routines::Routines;
@@ -90,6 +90,10 @@ struct App {
     folder: PathBuf,
     memory: Arc<Mutex<Memory>>,
     routines: Arc<Mutex<Routines>>,
+    /// The day the model was last told of.
+    day: RefCell<String>,
+    /// Which search in the old conversations is the current one.
+    looked: Cell<u64>,
     /// Where the person was when they called Navi, and what of it goes with the question.
     context: RefCell<Option<Context>>,
     chosen: Cell<[bool; 2]>,
@@ -122,7 +126,10 @@ pub fn run() -> Result<(), Failure> {
         let _ = called.send(press);
     });
     let app = App::new(settings, path, hotkey, Runtime::new()?, Computer::new())?;
-    app.window.set_notice(notice.into());
+    let troubles = [keeps::lock(&app.memory).trouble.take(), keeps::lock(&app.routines).trouble.take()];
+    let notices: Vec<String> =
+        [Some(notice).filter(|notice| !notice.is_empty())].into_iter().chain(troubles).flatten().collect();
+    app.window.set_notice(notices.join("\n").into());
     let keys = app.settings.borrow().hotkey.clone();
     if let Err(problem) = app.hotkey.borrow_mut().take(&keys) {
         app.window.set_notice(problem.into());
@@ -206,12 +213,14 @@ impl App {
             problem: RefCell::default(),
             servers: RefCell::default(),
             tools_problem: RefCell::default(),
-            computer: computer.map(Arc::new),
+            computer: computer.map(|computer| Arc::new(computer.knowing(internet.clone()))),
             pages: Arc::new(Pages::new(folder.join("navegador"), internet.clone())),
             internet,
             memory: Arc::new(Mutex::new(Memory::open(Some(folder.join("memoria.json"))))),
             routines: Arc::new(Mutex::new(Routines::open(Some(folder.join("rotinas.json"))))),
             folder,
+            day: RefCell::default(),
+            looked: Cell::default(),
             context: RefCell::default(),
             chosen: Cell::default(),
         });
@@ -353,8 +362,8 @@ impl App {
     fn pressed(self: &Rc<Self>, press: Press) {
         match press {
             Press::Down => {
-                // While Navi uses the computer, its key is the brake.
-                if self.is_using_tools() {
+                // While Navi is doing things, its key is the brake; to a question, it is for answering.
+                if self.is_doing_things() {
                     self.stop();
                 }
                 let was_in_front = self.is_in_front();
@@ -379,6 +388,7 @@ impl App {
     }
 
     fn quit(self: &Rc<Self>) {
+        self.stop();
         if self.save_later.running() {
             self.save_now();
         }
@@ -440,7 +450,7 @@ impl App {
         if let Some(routine) = routine {
             return self.run_routine(question.trim(), routine);
         }
-        self.internet.saw(question);
+        self.internet.heard(question);
         let [selection, picture] = self.chosen.replace([false; 2]);
         let mut attachments = Vec::new();
         if let Some(context) = self.context.borrow().as_ref()
@@ -489,7 +499,11 @@ impl App {
         self.window.invoke_follow();
     }
 
-    fn ask_with(self: &Rc<Self>, question: &str, attachments: Vec<Attachment>) {
+    fn ask_with(self: &Rc<Self>, question: &str, mut attachments: Vec<Attachment>) {
+        let today = view::today();
+        if self.day.replace(today.clone()) != today && self.conversation.borrow().system.is_some() {
+            attachments.push(Attachment::Text { title: TODAY.to_owned(), text: today });
+        }
         self.begin_exchange(question, attachments);
         let id = self.asked.get() + 1;
         self.asked.set(id);
@@ -499,10 +513,12 @@ impl App {
         }
         let work = {
             let mut conversation = self.conversation.borrow_mut();
+            let target = self.target();
+            let model = target.strong.as_ref().filter(|_| conversation.strong).unwrap_or(&target.model).clone();
             Work {
-                target: self.target(),
+                target,
                 system: conversation.system.get_or_insert_with(|| self.told()).clone(),
-                messages: conversation.messages(),
+                messages: conversation.messages(&model),
                 toolbox,
                 granted: self.settings.borrow().allowed.union(&conversation.granted).cloned().collect(),
                 strong: conversation.strong,
@@ -559,6 +575,7 @@ impl App {
             Event::ToolStarted(tool) => conversation.tool_started(tool),
             Event::ToolEnded(id, how) => conversation.tool_ended(id, how),
             Event::Handed { why, model } => conversation.handed(why, &model),
+            Event::Outside => conversation.tainted = true,
             Event::Question(question) => {
                 drop(conversation);
                 self.show_question(question);
@@ -586,7 +603,7 @@ impl App {
             }
             Ok(report) => {
                 let mut conversation = self.conversation.borrow_mut();
-                conversation.finish(report.work);
+                conversation.finish(report.work, &report.model);
                 conversation.found = report.found;
                 conversation.strong = report.strong;
                 conversation.tainted |= report.tainted;
@@ -653,7 +670,12 @@ impl App {
     }
 
     fn new_conversation(self: &Rc<Self>) {
-        self.abandon();
+        // What had come of an answer is kept with the rest.
+        if self.abandon() {
+            self.conversation.borrow_mut().stop();
+            self.keep_conversation();
+        }
+        self.pages.begin();
         self.conversation.borrow_mut().clear();
         self.exchanges.clear();
         self.window.set_phase(Phase::Rest);

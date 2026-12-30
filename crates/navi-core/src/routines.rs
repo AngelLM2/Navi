@@ -24,6 +24,8 @@ pub struct Routine {
 pub struct Routines {
     list: Vec<Routine>,
     path: Option<PathBuf>,
+    /// What was wrong with its file, for the person.
+    pub trouble: Option<String>,
 }
 
 /// What people say before the name of what they want.
@@ -35,7 +37,8 @@ const BEFORE: &[&str] = &[
 
 impl Routines {
     pub fn open(path: Option<PathBuf>) -> Self {
-        Self { list: path.as_deref().map(store::load).unwrap_or_default(), path }
+        let kept = store::open(path);
+        Self { list: kept.value, path: kept.path, trouble: kept.trouble }
     }
 
     pub fn list(&self) -> &[Routine] {
@@ -76,12 +79,31 @@ impl Routines {
     pub fn called(&self, said: &str) -> Option<&Routine> {
         let said = plain(said);
         let words: Vec<&str> = said.split(' ').collect();
+        // “modo foco” is that one, even if there is also a “foco”.
+        if let Some(exact) = self.list.iter().find(|routine| plain(&routine.name) == said) {
+            return Some(exact);
+        }
         self.list.iter().find(|routine| {
             let name = plain(&routine.name);
             (0..words.len())
                 .take_while(|&at| words[..at].iter().all(|word| BEFORE.contains(word)))
                 .any(|at| words[at..].join(" ") == name || words[at..].join(" ") == format!("{name} por favor"))
         })
+    }
+
+    /// What the person typed that it opens, with commas in between; an address may have some of its own.
+    pub fn split(opens: &str) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for piece in opens.split(',') {
+            match all.last_mut() {
+                Some(last) if last.contains("://") && !piece.starts_with(' ') && !piece.contains("://") => {
+                    last.push(',');
+                    last.push_str(piece);
+                }
+                _ => all.push(piece.trim_start().to_owned()),
+            }
+        }
+        all.iter().map(|what| what.trim().to_owned()).filter(|what| !what.is_empty()).collect()
     }
 
     /// For the beginning of a conversation; empty when there is none.
@@ -115,6 +137,13 @@ mod tests {
             assert_eq!(called(said), Some("Começar o dia"), "{said}");
         }
         assert_eq!(called("modo foco"), Some("Foco"));
+        assert_eq!(
+            Routines::split("Spotify,Gmail, https://maps.com/@-8,-34,15z, https://a.b"),
+            ["Spotify", "Gmail", "https://maps.com/@-8,-34,15z", "https://a.b"]
+        );
+        routines.save(routine("Modo foco")).expect("saved");
+        assert_eq!(routines.called("modo foco").map(|r| r.name.as_str()), Some("Modo foco"), "the exact one first");
+        let called = |said: &str| routines.called(said).map(|routine| routine.name.as_str());
         for said in ["como começar o dia bem?", "o que é foco", "começar", "", "roda a rotina"] {
             assert_eq!(called(said), None, "{said}");
         }

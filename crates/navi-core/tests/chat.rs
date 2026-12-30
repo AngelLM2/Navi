@@ -55,7 +55,7 @@ async fn ask(target: &Target) -> (Result<Ending, ChatError>, String) {
     let mut conversation = Conversation::default();
     conversation.ask("oi?", Vec::new());
     let (events, mut news) = mpsc::unbounded_channel();
-    let work = Work { target: target.clone(), messages: conversation.messages(), ..Work::default() };
+    let work = Work { target: target.clone(), messages: conversation.messages("m"), ..Work::default() };
     let answering = agent::answer(work, events).await;
     let mut answer = String::new();
     while let Some(event) = news.recv().await {
@@ -156,4 +156,17 @@ async fn lists_the_models_of_the_provider() {
     let (address, asked) = server("200 OK", "application/json", MODELS).await;
     assert_eq!(target(Provider::OpenAi, &address).models().await, Ok(vec!["a".to_owned(), "b".to_owned()]));
     assert!(asked.await.expect("the request").starts_with("GET /v1/models "));
+}
+
+/// The real providers, with a key that is not one: `cargo test -p navi-core --test chat -- --ignored`.
+#[tokio::test]
+#[ignore = "it goes to the providers"]
+async fn the_real_providers_are_where_they_should_be() {
+    for provider in [Provider::Claude, Provider::OpenAi, Provider::Gemini] {
+        let light = provider.pair(&[]).expect("known models").light;
+        let target = Target { provider, model: light, key: Some("sk-nao-e-uma-chave".into()), ..Target::default() };
+        let (ending, _) = ask(&target).await;
+        assert_eq!(ending, Err(ChatError::BadKey(provider)), "asking");
+        assert_eq!(target.models().await, Err(ChatError::BadKey(provider)), "the list of models");
+    }
 }
