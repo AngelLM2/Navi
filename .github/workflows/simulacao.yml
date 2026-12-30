@@ -1,0 +1,43 @@
+# A person using navi.exe on a real Windows, on video: .github/simulacao.
+name: Simulacao
+
+on:
+  push:
+    branches: [navi-3]
+    paths: [".github/simulacao/**", ".github/workflows/simulacao.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: simulacao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bia:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: The last program that was built
+        shell: bash
+        run: |
+          run=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=navi-windows&per_page=1" --jq '.artifacts[0].workflow_run.id')
+          echo "from run $run"
+          gh run download "$run" -n navi-windows -D exe
+      - run: pip install --quiet uiautomation pillow imageio-ffmpeg
+      - name: A larger screen
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1440 -Height 900 -Force
+      - name: Bia
+        run: python .github/simulacao/bia.py exe/navi.exe
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulacao
+          path: simulacao

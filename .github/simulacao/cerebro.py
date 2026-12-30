@@ -1,0 +1,164 @@
+"""Faz o papel da IA na simulacao: fala a lingua da API do Gemini, com respostas escritas a mao.
+
+O que e de verdade: o navi.exe, a janela, a busca na internet, as paginas, os programas abertos, a memoria.
+O que nao e: quem decide o que responder. Aqui e este arquivo, no lugar de um modelo.
+"""
+
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+LEVE, FORTE = "gemini-3.5-flash-lite", "gemini-helium"
+acabou = set()  # os modelos que passaram do limite gratis
+visto = []  # o que chegou, para o relatorio
+
+FONES = """**Anker Soundcore P30i**: é o melhor equilíbrio até R$ 300, com cancelamento de ruído, por cerca de R$ 187.
+
+- **Mais barato:** Redmi Buds 6 Play, perto de R$ 99, sem cancelamento de ruído
+- **De arco:** JBL Tune 530BT, perto de R$ 183, com até 76 horas de bateria
+- **Celular Samsung:** Galaxy Buds Core, perto de R$ 210
+
+Preços vistos hoje no [Compara Aqui](https://comparaqui.com.br/melhores-fones-bluetooth-ate-300-reais/). O [Tecnoblog](https://tecnoblog.net/guias/fone-com-cancelamento-de-ruido-ativo-barato/) também indica o P30i. Os dois não testaram em laboratório.
+
+Você vai usar mais no ônibus ou em casa?"""
+
+
+def chama(nome, **argumentos):
+    return {"functionCall": {"name": nome, "args": argumentos}}
+
+
+def fala(texto):
+    return {"text": texto}
+
+
+def numero(pagina, *nomes):
+    """O numero do que tem um destes nomes na leitura da pagina."""
+    for nome in nomes:
+        achado = re.search(r"\[(\d+)\] \w+ \"[^\"]*" + re.escape(nome), pagina, re.I)
+        if achado:
+            return int(achado.group(1))
+    return None
+
+
+def responde(modelo, pedido, sistema, respostas):
+    """`respostas`: o que as ferramentas ja disseram desde a pergunta, em ordem."""
+    pedido, feito = pedido.lower(), len(respostas)
+    ultima = respostas[-1] if respostas else ""
+    if "me chame de bia" in pedido:
+        if feito == 0:
+            return [chama("Navi__remember", fact="Quer ser chamada de Bia"),
+                    chama("Navi__remember", fact="Prefere respostas curtas")]
+        return [fala("Combinado, Bia! Vou ser breve.")]
+    if "fone" in pedido:
+        if modelo == LEVE:
+            return [chama("think_harder")]
+        if feito == 0:
+            return [chama("Navi__use_skill", name="pesquisar")]
+        if feito == 1:
+            return [chama("Internet__search_web",
+                          query="melhores fones de ouvido bluetooth até 300 reais em 2026, comparação com preços no Brasil",
+                          goal="modelos recomendados, preço em reais e pontos fortes")]
+        if feito == 2:
+            achadas = list(dict.fromkeys(re.findall(r"^URL: (\S+)", ultima, re.M)))
+            citadas = [pagina for pagina in achadas if "comparaqui" in pagina or "tecnoblog" in pagina]
+            paginas = (citadas + [pagina for pagina in achadas if pagina not in citadas])[:2]
+            return [chama("Internet__read_pages", pages=paginas, looking_for="melhor modelo, preço e bateria")]
+        return [fala(FONES)]
+    if "wikip" in pedido:
+        if feito == 0:
+            return [chama("Navegador__open_page", address="https://pt.wikipedia.org/wiki/Recife")]
+        busca = numero(ultima, "Pesquisar na Wikip", "Pesquisar", "Search")
+        if feito == 1 and busca is not None:
+            return [chama("Navegador__write_on_page", element=busca, text="História do Recife", enter=True)]
+        linhas = [linha for linha in ultima.splitlines() if "Recife" in linha and len(linha) > 160]
+        texto = re.sub(r"\[\d+\] link \"([^\"]*)\"", r"\1", linhas[0]) if linhas else "A página abriu, mas não achei o texto."
+        texto = re.sub(r"\s+", " ", re.sub(r"\[?\[\d+\]\]?|\[nota \d+\]", "", texto)).strip()
+        return [fala("Achei, Bia. A página está aberta na outra janela. Ela começa assim:\n\n> " + texto[:330].rsplit(" ", 1)[0] + "…")]
+    if "crie a rotina" in pedido:
+        if feito == 0:
+            return [chama("Navi__save_routine", name="modo foco",
+                          open=["Notepad", "https://www.youtube.com/results?search_query=lo-fi"], ask="")]
+        return [fala("Pronto! Agora é só dizer **modo foco**." if "Saved" in ultima else "Tudo bem, não criei.")]
+    if "lembra de mim" in pedido:
+        lembra = "Quer ser chamada de Bia" in sistema
+        return [fala("Claro, Bia! E sei que você gosta de respostas curtas." if lembra else "Ainda não sei nada sobre você.")]
+    if "notepad" in pedido or "bloco de notas" in pedido:
+        if feito == 0:
+            return [chama("Navi__switch_to_window", window="Notepad")]
+        if feito == 1:
+            return [chama("Navi__read_window")]
+        if feito == 2:
+            campo = numero(ultima, "Text editor", "Text Editor", "Editor")
+            return [chama("Navi__click", element=campo if campo is not None else 0)]
+        if feito == 3:
+            return [chama("Navi__type_text", text="Comprar: pão, leite e café")]
+        return [fala("Escrevi no Notepad: “Comprar: pão, leite e café”.")]
+    if "traduz" in pedido:
+        return [fala("**Bom dia, a reunião mudou para as 15h.**")]
+    return [fala("Oi!")]
+
+
+class Porta(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, *_):
+        pass
+
+    def manda(self, estado, tipo, corpo):
+        self.send_response(estado)
+        self.send_header("content-type", tipo)
+        self.end_headers()
+        self.wfile.write(corpo.encode())
+
+    def do_GET(self):
+        nomes = ["gemini-2.5-flash-lite", LEVE, "gemini-3.8-flash", FORTE, "gemini-helium-live"]
+        self.manda(200, "application/json", json.dumps({"models": [{"name": f"models/{nome}"} for nome in nomes]}))
+
+    def do_POST(self):
+        corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        modelo = re.search(r"models/([^:]+):", self.path).group(1)
+        if modelo in acabou:
+            visto.append(f"{modelo}: passou do limite")
+            erro = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "You exceeded your current quota.",
+                              "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}
+            return self.manda(429, "application/json", json.dumps(erro))
+        sistema = json.dumps(corpo.get("systemInstruction") or corpo.get("system_instruction") or "", ensure_ascii=False)
+        pedido, respostas = "", []
+        for mensagem in corpo["contents"]:
+            for parte in mensagem["parts"]:
+                if mensagem["role"] == "user" and "text" in parte:
+                    pedido, respostas = parte["text"], []
+                elif "functionResponse" in parte:
+                    conteudo = parte["functionResponse"]["response"]
+                    texto = conteudo.get("content", conteudo) if isinstance(conteudo, dict) else conteudo
+                    respostas.append(texto if isinstance(texto, str) else json.dumps(texto, ensure_ascii=False))
+        partes = responde(modelo, pedido, sistema, respostas)
+        visto.append(f"{modelo}: {pedido[:60]!r} ({len(respostas)}) -> "
+                     + ", ".join(p["functionCall"]["name"] if "functionCall" in p else "texto" for p in partes))
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        # Um modelo pensa um pouco e escreve aos poucos.
+        time.sleep(0.7)
+        pedacos = []
+        for parte in partes:
+            if "text" in parte:
+                pedacos += [{"text": pedaco} for pedaco in re.findall(r"(?s).{1,14}", parte["text"])]
+            else:
+                pedacos.append(parte)
+        for indice, pedaco in enumerate(pedacos):
+            candidato = {"index": 0, "content": {"role": "model", "parts": [pedaco]}}
+            if indice + 1 == len(pedacos):
+                candidato["finishReason"] = "STOP"
+            evento = {"candidates": [candidato], "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2}}
+            self.wfile.write(f"data: {json.dumps(evento, ensure_ascii=False)}\r\n\r\n".encode())
+            self.wfile.flush()
+            time.sleep(0.03 if "text" in pedaco else 0)
+
+
+def abre(porta=8765):
+    servidor = ThreadingHTTPServer(("127.0.0.1", porta), Porta)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{porta}/v1beta/"

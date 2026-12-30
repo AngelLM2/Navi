@@ -3,6 +3,8 @@ name: Windows
 on:
   push:
     branches: [main, navi-3]
+    # They try the program that is already built.
+    paths-ignore: [".github/simulacao/**", ".github/workflows/simulacao.yml"]
   pull_request:
 
 permissions:
