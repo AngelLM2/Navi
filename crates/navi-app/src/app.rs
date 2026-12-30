@@ -20,7 +20,7 @@ use navi_browser::Pages;
 use navi_computer::{Computer, Context};
 use navi_core::agent::{self, Decision, Event, Report, Work};
 use navi_core::chat::{Abilities, ChatError, Ending};
-use navi_core::conversation::{Attachment, Conversation, TODAY};
+use navi_core::conversation::{Attachment, Conversation, TODAY, UseState};
 use navi_core::internet::Internet;
 use navi_core::memory::Memory;
 use navi_core::routines::Routines;
@@ -41,6 +41,8 @@ const WIDTH: f32 = 680.0;
 const TALLEST: f32 = 640.0;
 /// Between the window and the edges of the screen.
 const GAP: f32 = 12.0;
+/// A browser window narrower than this is of no use.
+const NARROWEST: f32 = 480.0;
 /// The hotkey held for longer than this is to speak, not to open or close.
 const HOLD: Duration = Duration::from_millis(300);
 /// The window does not wait longer than this to know where the person was.
@@ -92,6 +94,8 @@ struct App {
     routines: Arc<Mutex<Routines>>,
     /// The day the model was last told of.
     day: RefCell<String>,
+    /// At the side of the screen, beside the browser.
+    aside: Cell<bool>,
     /// Which search in the old conversations is the current one.
     looked: Cell<u64>,
     /// Where the person was when they called Navi, and what of it goes with the question.
@@ -220,6 +224,7 @@ impl App {
             routines: Arc::new(Mutex::new(Routines::open(Some(folder.join("rotinas.json"))))),
             folder,
             day: RefCell::default(),
+            aside: Cell::default(),
             looked: Cell::default(),
             context: RefCell::default(),
             chosen: Cell::default(),
@@ -323,6 +328,10 @@ impl App {
         if self.window.show().is_err() {
             return;
         }
+        // The browser was closed: the middle is free again.
+        if self.aside.get() && !self.pages.is_open() {
+            self.aside.set(false);
+        }
         let app = self.clone();
         // The system's window comes a moment after it is asked for.
         let settled = slint::spawn_local(async move {
@@ -335,17 +344,39 @@ impl App {
         debug_assert!(settled.is_ok(), "there is an event loop");
     }
 
-    /// At the top of the screen the person is on, in its scale.
+    /// At the top of the screen the person is on, in its scale; or at its side, leaving room for the
+    /// browser it is using.
     fn settle(&self, window: &winit::window::Window) {
         desktop::undress(window);
         if let Some(place) = desktop::place(window) {
             let room = (place.height as f32 / place.scale - 2.0 * GAP).min(TALLEST);
             self.window.set_room(room);
-            let left = place.center - (WIDTH * place.scale / 2.0) as i32;
+            let left = if self.aside.get() {
+                place.right - ((WIDTH + GAP) * place.scale) as i32
+            } else {
+                i32::midpoint(place.left, place.right) - (WIDTH * place.scale / 2.0) as i32
+            };
             let top = place.top + (GAP * place.scale) as i32;
             window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
         }
         self.window.window().set_size(LogicalSize::new(WIDTH, self.window.get_wanted_height()));
+    }
+
+    /// Where a browser window fits beside Navi's, in the measures browsers take; nothing on a screen
+    /// too small for both.
+    fn beside(&self) -> Option<[i32; 4]> {
+        let place = self.window.window().with_winit_window(desktop::place).flatten()?;
+        let width = (place.right - place.left) as f32 / place.scale - WIDTH - 3.0 * GAP;
+        let height = place.height as f32 / place.scale - 2.0 * GAP;
+        let (left, top) = (place.left as f32 / place.scale + GAP, place.top as f32 / place.scale + GAP);
+        (width >= NARROWEST).then(|| [left, top, width, height].map(|side| side as i32))
+    }
+
+    /// Goes to the side while it uses the browser, and back to the middle after.
+    fn step_aside(&self, aside: bool) {
+        if self.aside.replace(aside) != aside {
+            self.window.window().with_winit_window(|window| self.settle(window));
+        }
     }
 
     fn hide(self: &Rc<Self>) {
@@ -416,10 +447,15 @@ impl App {
             let label = format!("Texto selecionado ({} letras)", text.chars().count()).into();
             chips.push(ChipView { label, on: selection, is_picture: false });
         }
-        if let Some(context) = context.as_ref() {
+        let name = |context: &Context| {
+            let window = &context.window;
+            let name = if window.title.trim().is_empty() { &window.app } else { &window.title };
+            Some(name.clone()).filter(|name| !name.is_empty())
+        };
+        if let Some(title) = context.as_ref().and_then(name) {
             // To a model that sees no pictures goes what is written in it.
             let what = if self.abilities.get().pictures { "Janela" } else { "Texto da janela" };
-            let label = format!("{what}: {}", context.window.title).into();
+            let label = format!("{what}: {title}").into();
             chips.push(ChipView { label, on: picture, is_picture: true });
         }
         self.window.set_chips(ModelRc::new(VecModel::from(chips)));
@@ -511,6 +547,7 @@ impl App {
         if let Some(computer) = &self.computer {
             computer.begin();
         }
+        self.pages.place(self.beside());
         let work = {
             let mut conversation = self.conversation.borrow_mut();
             let target = self.target();
@@ -572,7 +609,13 @@ impl App {
         let mut conversation = self.conversation.borrow_mut();
         match event {
             Event::Piece(piece) => conversation.answer(&piece),
-            Event::ToolStarted(tool) => conversation.tool_started(tool),
+            Event::ToolStarted(tool) => {
+                let browses = tool.server == navi_browser::SERVER && tool.state == UseState::Running;
+                conversation.tool_started(tool);
+                if browses && self.beside().is_some() {
+                    self.step_aside(true);
+                }
+            }
             Event::ToolEnded(id, how) => conversation.tool_ended(id, how),
             Event::Handed { why, model } => conversation.handed(why, &model),
             Event::Outside => conversation.tainted = true,
@@ -676,6 +719,7 @@ impl App {
             self.keep_conversation();
         }
         self.pages.begin();
+        self.step_aside(false);
         self.conversation.borrow_mut().clear();
         self.exchanges.clear();
         self.window.set_phase(Phase::Rest);

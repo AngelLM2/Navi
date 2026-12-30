@@ -42,7 +42,7 @@ pub struct Now {
 
 impl Browser {
     /// `hidden` is for tests: the person sees what is done in their name.
-    pub async fn open(found: &Found, profile: &Path, hidden: bool) -> Result<Self, String> {
+    pub async fn open(found: &Found, profile: &Path, hidden: bool, place: Option<[i32; 4]>) -> Result<Self, String> {
         std::fs::create_dir_all(profile).map_err(|error| format!("could not make its folder: {error}"))?;
         let port = profile.join("DevToolsActivePort");
         // One left open by a Navi that is gone is taken up again.
@@ -55,7 +55,13 @@ impl Browser {
             .arg("--remote-debugging-port=0")
             .arg(format!("--user-data-dir={}", profile.display()))
             .args(["--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble"])
-            .args(["--disable-session-crashed-bubble", "--window-size=1100,800"]);
+            .arg("--disable-session-crashed-bubble");
+        match place {
+            Some([left, top, width, height]) => {
+                command.args([format!("--window-position={left},{top}"), format!("--window-size={width},{height}")])
+            }
+            None => command.arg("--window-size=1100,800"),
+        };
         if hidden {
             command.arg("--headless=new");
         }

@@ -5,7 +5,8 @@ use slint::winit_030::winit::window::Window;
 /// The top of the screen the person is on, in physical pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct Place {
-    pub center: i32,
+    pub left: i32,
+    pub right: i32,
     pub top: i32,
     pub height: i32,
     pub scale: f32,
@@ -22,7 +23,8 @@ mod system {
         let scale = monitor.scale_factor() as f32;
         let menu = (40.0 * scale) as i32;
         Some(Place {
-            center: monitor.position().x + monitor.size().width as i32 / 2,
+            left: monitor.position().x,
+            right: monitor.position().x + monitor.size().width as i32,
             top: monitor.position().y + menu,
             height: monitor.size().height as i32 - menu,
             scale,
@@ -91,7 +93,8 @@ mod system {
         }
         let area = info.rcWork;
         Some(Place {
-            center: i32::midpoint(area.left, area.right),
+            left: area.left,
+            right: area.right,
             top: area.top,
             height: area.bottom - area.top,
             scale: dpi as f32 / 96.0,

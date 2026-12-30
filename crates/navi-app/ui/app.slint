@@ -575,6 +575,10 @@ export component AppWindow inherits Window {
             talk-view := ScrollView {
                 property <bool> at-end: true;
                 property <length> tall: self.content-height;
+                // How it was when it was last put in its place: only a scroll of the person's, which changes
+                // neither, says whether they are at the end.
+                property <length> last-tall;
+                property <length> last-height;
                 y: 1px;
                 width: parent.width;
                 height: parent.height - 1px;
@@ -585,18 +589,24 @@ export component AppWindow inherits Window {
                     self.content-y = min(0px, self.visible-height - self.content-height);
                 }
 
-                changed tall => {
+                function resized() {
                     if (self.at-end) {
                         self.go-to-end();
                     }
+                    self.last-tall = self.tall;
+                    self.last-height = self.visible-height;
+                }
+
+                changed tall => {
+                    self.resized();
                 }
                 changed visible-height => {
-                    if (self.at-end) {
-                        self.go-to-end();
-                    }
+                    self.resized();
                 }
                 changed content-y => {
-                    self.at-end = self.content-y <= self.visible-height - self.content-height + 24px;
+                    if (self.last-tall == self.tall && self.last-height == self.visible-height) {
+                        self.at-end = self.content-y <= self.visible-height - self.content-height + 24px;
+                    }
                 }
 
                 talk := VerticalLayout {

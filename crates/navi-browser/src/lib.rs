@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use browser::{Browser, Now};
 pub use find::{Found, find};
 
-const SERVER: &str = "Navegador";
+pub const SERVER: &str = "Navegador";
 const CHANGED: &str = "the page changed meanwhile, and nothing was done: read it again";
 const GRANT: &str = "Navi/navegador";
 /// What a model gets of a page at a time.
@@ -42,6 +42,8 @@ pub struct Pages {
     hidden: bool,
     open: tokio::sync::Mutex<Option<Browser>>,
     judged: Mutex<Option<Judged>>,
+    /// Where its window goes: left, top, width and height.
+    place: Mutex<Option<[i32; 4]>>,
     /// The sites where the person has let it write, in this conversation.
     writes_on: Mutex<HashSet<String>>,
 }
@@ -74,6 +76,7 @@ impl Pages {
             hidden,
             open: tokio::sync::Mutex::default(),
             judged: Mutex::default(),
+            place: Mutex::default(),
             writes_on: Mutex::default(),
         }
     }
@@ -86,6 +89,16 @@ impl Pages {
     /// Another conversation: what was allowed in the one before is not in this one.
     pub fn begin(&self) {
         self.writes_on.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// Where the window will open, if there is a place for it.
+    pub fn place(&self, place: Option<[i32; 4]>) {
+        *self.place.lock().unwrap_or_else(PoisonError::into_inner) = place;
+    }
+
+    /// Is its window there? While it is being used, it is.
+    pub fn is_open(&self) -> bool {
+        self.open.try_lock().map_or(true, |open| open.as_ref().is_some_and(Browser::is_open))
     }
 
     /// Before Navi ends.
@@ -137,10 +150,11 @@ impl Pages {
             if name != "open_page" {
                 return Err("no page is open: use open_page".to_owned());
             }
+            let place = *self.place.lock().unwrap_or_else(PoisonError::into_inner);
             let found = self.found.as_ref().ok_or(
                 "there is no browser that can be used: it needs Chrome, Edge, Brave, Vivaldi or Opera on this computer",
             )?;
-            *open = Some(Browser::open(found, &self.profile, self.hidden).await?);
+            *open = Some(Browser::open(found, &self.profile, self.hidden, place).await?);
         }
         let Some(browser) = open.as_mut() else { return Err("no page is open".to_owned()) };
         if browser.dialog().is_some() && !matches!(name, "move_on_page" | "read_page") {

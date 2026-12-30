@@ -353,7 +353,7 @@ fn harmless(text: &str) -> String {
 }
 
 fn in_a_line(text: &str) -> String {
-    if text.chars().count() <= 90 { text.to_owned() } else { text.chars().take(90).chain(['…']).collect() }
+    if text.chars().count() <= 70 { text.to_owned() } else { text.chars().take(70).chain(['…']).collect() }
 }
 
 fn shortened(text: &str) -> String {
