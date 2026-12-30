@@ -442,6 +442,8 @@ impl Reader {
                     _ => {}
                 }
             }
+            // What went wrong, as if it were an answer: the end says it again.
+            "assistant" if line["error"].is_string() => {}
             "assistant" => {
                 for part in line["message"]["content"].as_array().into_iter().flatten() {
                     match part["type"].as_str().unwrap_or_default() {

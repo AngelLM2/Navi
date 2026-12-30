@@ -62,6 +62,10 @@ async fn as_claude(args: &[String]) {
     let thread = after("--resume");
     say(&json!({"type": "system", "subtype": "init", "session_id": "s1"}));
     let fail = |text: &str| {
+        // As the real one: first as if it were an answer.
+        say(
+            &json!({"type": "assistant", "error": "unknown", "message": {"content": [{"type": "text", "text": text}]}}),
+        );
         say(&json!({"type": "result", "subtype": "success", "is_error": true, "result": text, "session_id": "s1"}))
     };
     if prompt.contains("sem limite") {
@@ -270,6 +274,8 @@ async fn says_what_is_wrong(folder: &std::path::Path) {
         ..Work::default()
     };
     let error = |seen: Seen| seen.result.expect_err("an error");
+    let seen = ask(work("sem conta", None), Decision::No).await;
+    assert_eq!(seen.text, "", "what went wrong is not an answer");
     let over = error(ask(work("sem limite", None), Decision::No).await);
     assert!(over.is_over(), "{over}");
     assert_eq!(over.to_string(), "O limite do seu plano do Claude acabou. Volta: 3pm.");
