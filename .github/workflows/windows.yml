@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: never
+      # The same program, a little larger, linked in seconds instead of minutes for each test.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
       - name: Rust
