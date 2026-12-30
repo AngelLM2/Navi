@@ -60,18 +60,17 @@ impl Exchange {
         texts.join("\n\n")
     }
 
-    /// Pictures go only with the question they came with: sent again at each question, they would cost
-    /// each time.
-    fn question_message(&self, with_pictures: bool) -> ChatMessage {
+    /// The same every time it is sent, pictures too: what a provider has read already costs little to
+    /// read again, and Claude refuses a conversation whose past changed.
+    fn question_message(&self) -> ChatMessage {
         let mut content = MessageContent::default();
         for attachment in &self.attachments {
             match attachment {
                 Attachment::Text { title, text } => content.push(format!("<{title}>\n{text}\n</{title}>")),
-                Attachment::Picture { title, picture } if with_pictures => {
+                Attachment::Picture { title, picture } => {
                     content.push(format!("{title}:"));
                     content.push(ContentPart::from_binary_base64(&picture.kind, picture.base64.as_str(), None));
                 }
-                Attachment::Picture { title, .. } => content.push(format!("({title}, seen before)")),
             }
         }
         content.push(self.question.clone());
@@ -164,12 +163,12 @@ impl Conversation {
         for (index, exchange) in self.exchanges.iter().enumerate() {
             let text = exchange.text();
             if index + 1 == self.exchanges.len() {
-                messages.push(exchange.question_message(true));
+                messages.push(exchange.question_message());
             } else if !exchange.work.is_empty() {
-                messages.push(exchange.question_message(false));
+                messages.push(exchange.question_message());
                 messages.extend(exchange.work.iter().cloned());
             } else if !text.is_empty() {
-                messages.push(exchange.question_message(false));
+                messages.push(exchange.question_message());
                 messages.push(ChatMessage::assistant(text));
             }
         }
@@ -246,17 +245,16 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_sent_once() {
+    fn the_past_does_not_change() {
         let picture = Picture { kind: "image/png".into(), base64: "AAAA".into() };
         let mut conversation = Conversation::default();
         conversation.ask("o que é?", vec![Attachment::Picture { title: "Janela".into(), picture }]);
-        let pictures = |conversation: &Conversation| {
-            conversation.messages().iter().map(|message| message.content.binaries().len()).sum::<usize>()
-        };
-        assert_eq!(pictures(&conversation), 1);
+        let sent = |conversation: &Conversation| serde_json::to_value(conversation.messages()).expect("json");
+        let first = sent(&conversation);
+        assert!(first.to_string().contains("AAAA"));
         conversation.answer("um gato");
         conversation.ask("de que cor?", Vec::new());
-        assert_eq!(pictures(&conversation), 0);
+        assert_eq!(sent(&conversation)[0], first[0], "Claude refuses a past that changed");
     }
 
     #[test]

@@ -25,7 +25,7 @@ async fn provider(answers: Vec<(u16, String)>) -> (Target, Arc<Mutex<Vec<Value>>
             let (mut socket, _) = listener.accept().await.expect("a request");
             let mut request = Vec::new();
             let mut buffer = [0; 65_536];
-            let body = loop {
+            let (head, body) = loop {
                 let read = socket.read(&mut buffer).await.expect("read");
                 request.extend_from_slice(&buffer[..read]);
                 let text = String::from_utf8_lossy(&request).into_owned();
@@ -34,12 +34,14 @@ async fn provider(answers: Vec<(u16, String)>) -> (Target, Arc<Mutex<Vec<Value>>
                         line.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok()
                     });
                     if body.len() >= length.unwrap_or(0) {
-                        break body.to_owned();
+                        break (head.to_ascii_lowercase(), body.to_owned());
                     }
                 }
                 assert!(read > 0, "the request was cut");
             };
-            kept.lock().expect("kept").push(serde_json::from_str(&body).expect("json"));
+            let mut body: Value = serde_json::from_str(&body).expect("json");
+            body["head"] = head.into();
+            kept.lock().expect("kept").push(body);
             let kind = if status == 200 { "text/event-stream" } else { "application/json" };
             let head = format!("HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\nconnection: close\r\n\r\n");
             socket.write_all(format!("{head}{answer}").as_bytes()).await.expect("answered");
@@ -68,6 +70,30 @@ fn calls(calls: &[(&str, Value)]) -> (u16, String) {
     let call = json!({"choices": [{"index": 0, "delta": {"content": "Vou ver. ", "tool_calls": calls}}]});
     let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
     (200, format!("data: {call}\n\ndata: {end}\n\ndata: [DONE]\n\n"))
+}
+
+/// One of Claude's answers: a thought, and then a tool or words.
+fn claude(call: bool) -> (u16, String) {
+    let (block, delta, why) = if call {
+        let block = json!({"type": "tool_use", "id": "t", "name": "casa__olhar", "input": {}});
+        (block, json!({"type": "input_json_delta", "partial_json": "{}"}), "tool_use")
+    } else {
+        (json!({"type": "text", "text": ""}), json!({"type": "text_delta", "text": "Vi."}), "end_turn")
+    };
+    let events = [
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 1, "output_tokens": 1}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "assinado"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": block}),
+        json!({"type": "content_block_delta", "index": 1, "delta": delta}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": why}, "usage": {"output_tokens": 2}}),
+        json!({"type": "message_stop"}),
+    ];
+    let lines =
+        events.iter().map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().expect("a type")));
+    (200, lines.collect())
 }
 
 #[derive(Default)]
@@ -112,7 +138,12 @@ struct Seen {
 }
 
 async fn run(answers: Vec<(u16, String)>, granted: &[&str], decisions: Vec<Decision>) -> Seen {
+    run_with(Provider::OpenAi, answers, granted, decisions).await
+}
+
+async fn run_with(who: Provider, answers: Vec<(u16, String)>, granted: &[&str], decisions: Vec<Decision>) -> Seen {
     let (target, asked) = provider(answers).await;
+    let target = Target { provider: who, ..target };
     let house = Arc::new(House::default());
     let sources: [Arc<dyn ToolSource>; 1] = [house.clone()];
     let toolbox = Toolbox::new(&[], &sources, BTreeSet::new());
@@ -233,4 +264,63 @@ async fn a_sign_to_stop_stops_everything() {
     let seen = run(vec![two], &["casa/abrir"], Vec::new()).await;
     assert_eq!(seen.result.expect("an end").ending, Ending::Stopped);
     assert_eq!((seen.ran.len(), seen.asked.len()), (1, 1), "neither the other tool nor another question");
+}
+
+/// Which messages Claude is told to keep, and all it is sent without those marks.
+fn marks(asked: &Value) -> (Vec<usize>, Vec<Value>) {
+    let mut messages = asked["messages"].as_array().expect("messages").clone();
+    let mut marked = Vec::new();
+    for (index, message) in messages.iter_mut().enumerate() {
+        for part in message["content"].as_array_mut().into_iter().flatten() {
+            if part.as_object_mut().is_some_and(|part| part.remove("cache_control").is_some()) {
+                marked.push(index);
+            }
+        }
+    }
+    (marked, messages)
+}
+
+#[tokio::test]
+async fn claude_reads_again_only_what_is_new() {
+    let seen = run_with(Provider::Claude, vec![claude(true), claude(true), claude(false)], &[], Vec::new()).await;
+    assert_eq!(seen.result.expect("an answer").ending, Ending::Whole);
+    for asked in &seen.asked {
+        assert_eq!(asked["system"][0]["cache_control"]["type"], "ephemeral", "{asked}");
+        assert!(!asked["head"].to_string().contains("thinking-binding"), "only when it is needed");
+    }
+    let sent: Vec<_> = seen.asked.iter().map(marks).collect();
+    // The question; then the call, its answer and the picture, twice.
+    assert_eq!(sent.iter().map(|(marked, _)| marked.clone()).collect::<Vec<_>>(), [vec![0], vec![0, 3], vec![3, 6]]);
+    let text =
+        |message: &Value| message["content"].as_str().or(message["content"][0]["text"].as_str()).map(str::to_owned);
+    assert_eq!(text(&sent[1].1[0]), text(&sent[0].1[0]));
+    assert_eq!(sent[2].1[1..4], sent[1].1[1..], "what was sent is sent the same");
+    assert_eq!(sent[1].1[1]["content"][0], json!({"type": "thinking", "thinking": "", "signature": "assinado"}));
+}
+
+#[tokio::test]
+async fn thoughts_that_no_longer_fit_are_left_out() {
+    let why = "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block.";
+    let refusal =
+        || (400, json!({"type": "error", "error": {"type": "invalid_request_error", "message": why}}).to_string());
+    let answers = vec![claude(true), refusal(), claude(true), claude(false)];
+    let seen = run_with(Provider::Claude, answers, &[], Vec::new()).await;
+    assert!(seen.result.is_ok(), "{:?}", seen.result);
+    assert_eq!(seen.text, "Vi.");
+    let forgets: Vec<bool> = seen
+        .asked
+        .iter()
+        .map(|asked| {
+            let told = asked["thinking"]["block_binding"]["prefix_mismatch_behavior"] == "drop_block";
+            assert_eq!(
+                told,
+                asked["head"].to_string().contains("anthropic-beta: thinking-binding-controls-2026-08-01")
+            );
+            told
+        })
+        .collect();
+    assert_eq!(forgets, [false, false, true, true], "asked again once, and right from then on");
+
+    let seen = run_with(Provider::Claude, vec![refusal(), refusal()], &[], Vec::new()).await;
+    assert!(matches!(seen.result, Err(ChatError::Other(_))), "it does not go on forever");
 }

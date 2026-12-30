@@ -79,12 +79,13 @@ pub async fn answer(
     let already = messages.len();
     let mut with_tools = !toolbox.is_empty();
     let mut uses = 0;
+    let mut forgetful = false;
 
     for _ in 0..MOST_ROUNDS {
         let tools = if with_tools { toolbox.offered() } else { Vec::new() };
         let system = if with_tools { SYSTEM.to_owned() } else { format!("{SYSTEM}{NO_TOOLS}") };
         let say = |piece| drop(events.send(Event::Piece(piece)));
-        let step = match target.step(&client, messages.clone(), &system, tools, say).await {
+        let step = match target.step(&client, &messages, &system, &tools, &mut forgetful, say).await {
             // Some small local models know no tools: they still can talk.
             Err(ChatError::Other(why)) if with_tools && why.contains("does not support tools") => {
                 with_tools = false;

@@ -4,15 +4,24 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use genai::adapter::AdapterKind;
-use genai::chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, MessageContent, StopReason, Tool, ToolCall};
+use genai::chat::{
+    CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatRole, ChatStreamEvent, MessageContent, StopReason, Tool,
+    ToolCall,
+};
 use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver};
-use genai::{Client, ServiceTarget};
+use genai::{Client, Headers, ServiceTarget};
+use serde_json::json;
 
 use crate::provider::Provider;
 
 /// No sign of life for this long is a lost connection (a model may think for a while, but not in silence
 /// for longer than this).
 const SILENCE: Duration = Duration::from_secs(120);
+
+/// Claude's newer models tie what they thought to all that came before it, and refuse the conversation
+/// with these words once that changes (a search brought new tools, a server connected).
+const STALE_THOUGHTS: &str = "The block is bound to a different conversation";
+const FORGET_THEM: &str = "thinking-binding-controls-2026-08-01";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -123,28 +132,63 @@ impl Target {
     }
 
     /// Asks, and calls `piece` with each piece of the words. Dropping the future stops the request.
+    /// `forgetful` is kept for the next step: the thoughts that no longer fit are left out from then on.
     pub(crate) async fn step(
         &self,
         client: &Client,
-        messages: Vec<ChatMessage>,
+        messages: &[ChatMessage],
         system: &str,
-        tools: Vec<Tool>,
+        tools: &[Tool],
+        forgetful: &mut bool,
         piece: impl Fn(String),
     ) -> Result<Step, ChatError> {
-        let mut request = ChatRequest::from_messages(messages).with_system(system);
+        let first = self.attempt(client, messages, system, tools, *forgetful, &piece).await;
+        match first {
+            Err(Failed::StaleThoughts(_)) if !*forgetful => {
+                *forgetful = true;
+                self.attempt(client, messages, system, tools, true, &piece).await
+            }
+            first => first,
+        }
+        .map_err(Failed::told)
+    }
+
+    async fn attempt(
+        &self,
+        client: &Client,
+        messages: &[ChatMessage],
+        system: &str,
+        tools: &[Tool],
+        forgetful: bool,
+        piece: &impl Fn(String),
+    ) -> Result<Step, Failed> {
+        let mut messages = messages.to_vec();
+        let mut request = if self.provider == Provider::Claude {
+            keep_for_later(&mut messages);
+            messages.insert(0, ChatMessage::system(system).with_options(CacheControl::Ephemeral));
+            ChatRequest::from_messages(messages)
+        } else {
+            ChatRequest::from_messages(messages).with_system(system)
+        };
         if !tools.is_empty() {
-            request = request.with_tools(tools);
+            request = request.with_tools(tools.to_vec());
         }
         // What it thought goes back with the tools' answers: some providers ask for it.
-        let options = ChatOptions::default()
+        let mut options = ChatOptions::default()
             .with_capture_content(true)
             .with_capture_tool_calls(true)
             .with_capture_reasoning_content(true);
+        if forgetful {
+            options =
+                options.with_extra_headers(Headers::from(("anthropic-beta", FORGET_THEM))).with_extra_body(json!({
+                    "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } }
+                }));
+        }
         let opening = client.exec_chat_stream(self.model.trim(), request, Some(&options));
-        let mut stream = within_silence(self.provider, opening).await?.map_err(|error| self.explain(&error))?.stream;
+        let mut stream = within_silence(self.provider, opening).await?.map_err(|error| self.failed(&error))?.stream;
 
         while let Some(event) = within_silence(self.provider, stream.next()).await? {
-            match event.map_err(|error| self.explain(&error))? {
+            match event.map_err(|error| self.failed(&error))? {
                 ChatStreamEvent::Chunk(chunk) => piece(chunk.content),
                 ChatStreamEvent::End(end) => {
                     let ending = match end.captured_stop_reason {
@@ -160,7 +204,16 @@ impl Target {
             }
         }
         // The connection closed before the provider said it had finished.
-        Err(ChatError::Offline(self.provider))
+        Err(ChatError::Offline(self.provider).into())
+    }
+
+    fn failed(&self, error: &genai::Error) -> Failed {
+        let told = self.explain(error);
+        if self.provider == Provider::Claude && error.to_string().contains(STALE_THOUGHTS) {
+            Failed::StaleThoughts(told)
+        } else {
+            Failed::Told(told)
+        }
     }
 
     fn explain(&self, error: &genai::Error) -> ChatError {
@@ -200,6 +253,37 @@ impl Target {
                 ChatError::Other(format!("{} respondeu com erro {code}: {}", self.provider.name(), message_in(&body)))
             }
         }
+    }
+}
+
+/// Why an attempt did not work.
+enum Failed {
+    /// Another one, without the old thoughts, will.
+    StaleThoughts(ChatError),
+    Told(ChatError),
+}
+
+impl Failed {
+    fn told(self) -> ChatError {
+        match self {
+            Self::StaleThoughts(error) | Self::Told(error) => error,
+        }
+    }
+}
+
+impl From<ChatError> for Failed {
+    fn from(error: ChatError) -> Self {
+        Self::Told(error)
+    }
+}
+
+/// Claude keeps what it has read up to each mark for five minutes, and reading it again costs a
+/// twentieth. The marks: where the last request ended, which is there to be read, and where this one does.
+fn keep_for_later(messages: &mut [ChatMessage]) {
+    let before =
+        messages.iter().rposition(|message| message.role == ChatRole::Assistant).and_then(|at| at.checked_sub(1));
+    for at in [before, messages.len().checked_sub(1)].into_iter().flatten() {
+        messages[at].options = Some(CacheControl::Ephemeral.into());
     }
 }
 
