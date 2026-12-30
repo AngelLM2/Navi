@@ -110,15 +110,24 @@ def digita(texto):
         time.sleep(random.uniform(0.018, 0.05))
 
 
-def aperta(teclas):
-    auto.SendKeys(teclas, waitTime=0.1)
+TECLAS = {"ctrl": 0x11, "shift": 0x10, "enter": 0x0D, "esc": 0x1B, "espaco": 0x20, ",": 0xBC}
+
+
+def aperta(*teclas):
+    codigos = [TECLAS.get(tecla) or ord(tecla.upper()) for tecla in teclas]
+    for codigo in codigos:
+        ctypes.windll.user32.keybd_event(codigo, 0, 0, 0)
+        time.sleep(0.03)
+    for codigo in reversed(codigos):
+        ctypes.windll.user32.keybd_event(codigo, 0, 2, 0)
+    time.sleep(0.35)
 
 
 def pede(texto):
     controle("Pergunta", "EditControl")
     digita(texto)
     time.sleep(0.4)
-    aperta("{Enter}")
+    aperta("enter")
 
 
 def espera(texto, segundos=45):
@@ -150,10 +159,7 @@ def na_frente():
     """Chama o Navi pelo atalho, como ela faria."""
     if navi().Exists(0.5, 0.1) and ctypes.windll.user32.GetForegroundWindow() == navi().NativeWindowHandle:
         return
-    for tecla in (0x11, 0x10, 0x20):
-        ctypes.windll.user32.keybd_event(tecla, 0, 0, 0)
-    for tecla in (0x20, 0x10, 0x11):
-        ctypes.windll.user32.keybd_event(tecla, 0, 2, 0)
+    aperta("ctrl", "shift", "espaco")
     assert navi().Exists(6, 0.2), "o atalho nao chamou o Navi"
     time.sleep(0.8)
 
@@ -251,11 +257,14 @@ def pesquisa():
 
 @cena("5. Usa um site: ele pede antes, e abre um navegador separado")
 def site():
-    pede("abra a Wikipédia e procure a história do Recife")
+    pede("abra openlibrary.org e procure Dom Casmurro")
     espera("Permitir nesta conversa")
     time.sleep(1.5)
     clica("Permitir nesta conversa")
-    respondeu("Ela começa assim", 90)
+    espera("Vai escrever em openlibrary.org", 60)
+    time.sleep(1.5)
+    clica("Permitir")
+    respondeu("edições lá", 90)
     time.sleep(3)
 
 
@@ -281,20 +290,30 @@ def foco():
 
 @cena("8. Outro dia, outra conversa: ele lembra dela")
 def lembra():
-    aperta("{Ctrl}n")
+    aperta("ctrl", "n")
     pede("oi, lembra de mim?")
     respondeu("Claro, Bia!")
 
 
 @cena("9. Ela liga o uso do computador nos ajustes")
 def ajustes():
-    aperta("{Ctrl},")
+    aperta("ctrl", ",")
     clica("Ferramentas", None)
     espera("Pesquisar na internet")
     time.sleep(1.5)
     clica("Deixar a IA ver e usar este computador", None)
     time.sleep(1)
-    aperta("{Esc}")
+    aperta("esc")
+
+
+def valor(item):
+    try:
+        return item.GetValuePattern().Value or ""
+    except Exception:
+        try:
+            return item.GetTextPattern().DocumentRange.GetText(500) or ""
+        except Exception:
+            return ""
 
 
 def escreveu():
@@ -303,7 +322,7 @@ def escreveu():
 
 @cena("10. Ele escreve num programa por ela, com permissão")
 def escreve():
-    aperta("{Ctrl}n")
+    aperta("ctrl", "n")
     pede("escreva no Notepad: comprar pão, leite e café")
     for _ in range(3):
         fim = time.time() + 25
@@ -321,20 +340,10 @@ def escreve():
     time.sleep(2.5)
 
 
-def valor(item):
-    try:
-        return item.GetValuePattern().Value or ""
-    except Exception:
-        try:
-            return item.GetTextPattern().DocumentRange.GetText(500) or ""
-        except Exception:
-            return ""
-
-
 @cena("11. O grátis de um modelo acaba: ele troca sozinho e avisa")
 def limite():
     cerebro.acabou.add(cerebro.LEVE)
-    aperta("{Ctrl}n")
+    aperta("ctrl", "n")
     pede("traduz: good morning, the meeting moved to 3pm")
     espera("Troquei de modelo")
     respondeu("Bom dia, a reunião mudou")
@@ -344,7 +353,7 @@ def limite():
 @cena("12. Acabou nos dois: ele diz isso com todas as letras")
 def acabou_tudo():
     cerebro.acabou.add(cerebro.FORTE)
-    aperta("{Ctrl}n")
+    aperta("ctrl", "n")
     pede("traduz: see you tomorrow")
     espera("acabou por hoje")
     time.sleep(2.5)
@@ -352,7 +361,7 @@ def acabou_tudo():
 
 @cena("13. As conversas ficam guardadas, e dá para procurar")
 def conversas():
-    aperta("{Ctrl}h")
+    aperta("ctrl", "h")
     espera("Procurar nas conversas")
     time.sleep(1)
     caixa = controle("Procurar nas conversas", "EditControl").BoundingRectangle

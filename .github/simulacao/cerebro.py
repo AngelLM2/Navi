@@ -66,16 +66,22 @@ def responde(modelo, pedido, sistema, respostas):
             paginas = (citadas + [pagina for pagina in achadas if pagina not in citadas])[:2]
             return [chama("Internet__read_pages", pages=paginas, looking_for="melhor modelo, preço e bateria")]
         return [fala(FONES)]
-    if "wikip" in pedido:
+    if "openlibrary" in pedido:
         if feito == 0:
-            return [chama("Navegador__open_page", address="https://pt.wikipedia.org/wiki/Recife")]
-        busca = numero(ultima, "Pesquisar na Wikip", "Pesquisar", "Search")
-        if feito == 1 and busca is not None:
-            return [chama("Navegador__write_on_page", element=busca, text="História do Recife", enter=True)]
-        linhas = [linha for linha in ultima.splitlines() if "Recife" in linha and len(linha) > 160]
-        texto = re.sub(r"\[\d+\] link \"([^\"]*)\"", r"\1", linhas[0]) if linhas else "A página abriu, mas não achei o texto."
-        texto = re.sub(r"\s+", " ", re.sub(r"\[?\[\d+\]\]?|\[nota \d+\]", "", texto)).strip()
-        return [fala("Achei, Bia. A página está aberta na outra janela. Ela começa assim:\n\n> " + texto[:330].rsplit(" ", 1)[0] + "…")]
+            return [chama("Navegador__open_page", address="https://openlibrary.org")]
+        edicoes = re.search(r"([\d,.]+) (?:editions|edições)", ultima)
+        ano = re.search(r"(?:First published in|publicad[oa][^\d\n]{0,40}) ?(\d{4})", ultima, re.I)
+        # Numa janela estreita, o campo de busca so aparece depois do botao.
+        campo = re.search(r"\[(\d+)\] (?:searchbox|textbox|combobox) ", ultima)
+        botao = re.search(r"\[(\d+)\] button \"(?:Search|Buscar)", ultima)
+        if not edicoes and campo and feito < 5:
+            return [chama("Navegador__write_on_page", element=int(campo.group(1)), text="Dom Casmurro", enter=True)]
+        if not edicoes and botao and feito < 5:
+            return [chama("Navegador__click_on_page", element=int(botao.group(1)))]
+        if not edicoes:
+            return [fala("A página abriu, mas não achei o livro nela.")]
+        quando = f", publicado em {ano.group(1)}" if ano else ""
+        return [fala(f"Achei, Bia! **Dom Casmurro**, de Machado de Assis{quando}, tem {edicoes.group(1)} edições lá. A página está aberta ao lado.")]
     if "crie a rotina" in pedido:
         if feito == 0:
             return [chama("Navi__save_routine", name="modo foco",
