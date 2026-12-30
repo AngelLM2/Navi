@@ -95,17 +95,6 @@ def responde(modelo, pedido, sistema, respostas):
     if "lembra de mim" in pedido:
         lembra = "Quer ser chamada de Bia" in sistema
         return [fala("Claro, Bia! E sei que você gosta de respostas curtas." if lembra else "Ainda não sei nada sobre você.")]
-    if "notepad" in pedido or "bloco de notas" in pedido:
-        if feito == 0:
-            return [chama("Computador__switch_to_window", window="Notepad")]
-        if feito == 1:
-            return [chama("Computador__read_window")]
-        if feito == 2:
-            campo = numero(ultima, "Text editor", "Text Editor", "Editor")
-            return [chama("Computador__click", element=campo if campo is not None else 0)]
-        if feito == 3:
-            return [chama("Computador__type_text", text="Comprar: pão, leite e café")]
-        return [fala("Escrevi no Notepad: “Comprar: pão, leite e café”.")]
     if "cadastre" in pedido:
         if feito == 0:
             return [chama("Computador__switch_to_window", window="Notepad")]
@@ -123,6 +112,17 @@ def responde(modelo, pedido, sistema, respostas):
             return [chama("repeat", title="Cadastrar clientes", steps=passos,
                           items=[{"nome": nome, "telefone": telefone} for nome, telefone in CLIENTES])]
         return [fala("Pronto, Bia: os 8 clientes estão no Notepad." if "Done: 8 of 8" in ultima else f"Parou: {ultima[:300]}")]
+    if "notepad" in pedido or "bloco de notas" in pedido:
+        if feito == 0:
+            return [chama("Computador__switch_to_window", window="Notepad")]
+        if feito == 1:
+            return [chama("Computador__read_window")]
+        if feito == 2:
+            campo = numero(ultima, "Text editor", "Text Editor", "Editor")
+            return [chama("Computador__click", element=campo if campo is not None else 0)]
+        if feito == 3:
+            return [chama("Computador__type_text", text="Comprar: pão, leite e café")]
+        return [fala("Escrevi no Notepad: “Comprar: pão, leite e café”.")]
     if "this is the last round" in pedido:
         return [fala("Continuo no mensal para quem chega. O anual só faz sentido para quem já conhece a loja.")]
     if "other ais are answering" in pedido:

@@ -465,7 +465,8 @@ def repete():
             if "de 8" in contou and not (SAIDA / "16-contando.png").exists():
                 print_da_tela("16-contando")
         time.sleep(0.25)
-    assert "de 8" in contou, f"nao contou no balao: {contou[-500:]}"
+    ditos = list(dict.fromkeys(contou.splitlines()))
+    assert "de 8" in contou, f"nao contou no balao: {ditos[-12:]}"
     respondeu("os 8 clientes estão no Notepad")
     bloco = auto.WindowControl(searchDepth=1, SubName="Notepad")
     escrito = "\n".join(f"{item.Name}\n{valor(item)}" for item, _ in auto.WalkControl(bloco, maxDepth=12))
@@ -501,9 +502,16 @@ def equipe():
     espera("Ligue mais de uma IA")
     time.sleep(1.5)
     janela = navi().BoundingRectangle
+    assert janela.top >= 0, f"a janela saiu da tela: {janela}"
     anda((janela.left + janela.right) // 2, janela.bottom - 160)
-    auto.WheelDown(12)
-    time.sleep(1)
+    for _ in range(15):
+        try:
+            if controle("Gemini na equipe", None, 0.6).BoundingRectangle.bottom < janela.bottom - 30:
+                break
+        except AssertionError:
+            pass
+        auto.WheelDown(1)
+        time.sleep(0.4)
     clica("Gemini na equipe", None)
     time.sleep(1.5)
     aperta("esc")

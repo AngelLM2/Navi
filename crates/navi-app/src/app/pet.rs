@@ -11,7 +11,7 @@ use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, LogicalSize, SharedString, Timer, TimerMode};
 
 use super::keeps::lock;
-use super::{App, Failure};
+use super::{App, Failure, GAP, TALLEST, WIDTH};
 use crate::ui::{PetView, PetWindow, Speech};
 use crate::{desktop, view};
 
@@ -59,6 +59,34 @@ impl Corner {
             floor: Cell::default(),
             said: RefCell::default(),
         })
+    }
+}
+
+/// Where the window goes, in the screen's pixels, and how tall it may be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Opening {
+    pub left: i32,
+    /// Its upper edge stays here...
+    pub top: i32,
+    /// ...or its lower edge here, and it grows upwards.
+    pub floor: Option<i32>,
+    /// In the window's own measure.
+    pub room: f32,
+}
+
+/// Close to the face, and whole on the screen however tall it gets.
+fn opening(face: [i32; 2], size: [i32; 2], screen: desktop::Place) -> Opening {
+    let room = (screen.height as f32 / screen.scale - 2.0 * GAP).min(TALLEST);
+    let [gap, wide, tall] = [GAP, WIDTH, room].map(|side| (side * screen.scale) as i32);
+    let at_left = face[0] + size[0] / 2 < i32::midpoint(screen.left, screen.right);
+    let left = if at_left { face[0] } else { face[0] + size[0] - wide };
+    let left = left.clamp(screen.left + gap, (screen.right - wide - gap).max(screen.left + gap));
+    let (first, last) = (screen.top + gap, screen.top + screen.height - gap);
+    if face[1] + size[1] / 2 < screen.top + screen.height / 2 {
+        Opening { left, top: face[1].min(last - tall).max(first), floor: None, room }
+    } else {
+        let floor = (face[1] + size[1]).max(first + tall).min(last);
+        Opening { left, top: floor - tall, floor: Some(floor), room }
     }
 }
 
@@ -287,23 +315,13 @@ impl App {
         self.corner.moving.start(TimerMode::SingleShot, STOPPED_MOVING, settled);
     }
 
-    /// Where the window opens, to come out of the character: its left edge, and its top or its floor.
-    pub(super) fn beside_the_pet(&self, width: f32, height: f32, gap: f32) -> Option<(i32, i32, Option<i32>)> {
+    /// Where the window opens, to come out of the character.
+    pub(super) fn beside_the_pet(&self) -> Option<Opening> {
         if self.rests() != Rest::Pet {
             return None;
         }
         let (face, size, screen) = self.face()?;
-        let (gap, wide) = ((gap * screen.scale) as i32, (width * screen.scale) as i32);
-        let middle = i32::midpoint(screen.left, screen.right);
-        let left = if face[0] + size[0] / 2 < middle { face[0] } else { face[0] + size[0] - wide };
-        let left = left.clamp(screen.left + gap, (screen.right - wide - gap).max(screen.left + gap));
-        let bottom = screen.top + screen.height;
-        if face[1] + size[1] / 2 < screen.top + screen.height / 2 {
-            Some((left, face[1].max(screen.top + gap), None))
-        } else {
-            let floor = (face[1] + size[1]).min(bottom - gap);
-            Some((left, floor - (height * screen.scale) as i32, Some(floor)))
-        }
+        Some(opening(face, size, screen))
     }
 
     // ---- what it says ----
@@ -405,5 +423,33 @@ mod tests {
         assert_eq!(in_short("**Pronto**: salvei em `a.csv`."), "Pronto: salvei em a.csv.");
         let long = in_short(&"palavra, ".repeat(60));
         assert!(long.chars().count() <= LONGEST_BALLOON + 1 && long.ends_with("palavra…"), "{long}");
+    }
+
+    #[test]
+    fn the_window_is_whole_wherever_the_character_was_left() {
+        for (screen, size) in [
+            (desktop::Place { left: 0, right: 1440, top: 0, height: 852, scale: 1.0 }, [92, 63]),
+            (desktop::Place { left: -2560, right: 0, top: -200, height: 1400, scale: 1.5 }, [138, 95]),
+            // One where the tallest window does not fit.
+            (desktop::Place { left: 0, right: 1024, top: 0, height: 560, scale: 1.0 }, [92, 63]),
+        ] {
+            let bottom = screen.top + screen.height;
+            for part in 0..=20 {
+                let across = screen.left + (screen.right - screen.left - size[0]) * part / 20;
+                for down in 0..=20 {
+                    let face = [across, screen.top + (screen.height - size[1]) * down / 20];
+                    let Opening { left, top, floor, room } = opening(face, size, screen);
+                    let tall = (room * screen.scale) as i32;
+                    let (first, last) = floor.map_or((top, top + tall), |floor| (floor - tall, floor));
+                    let wide = (WIDTH * screen.scale) as i32;
+                    let whole =
+                        first >= screen.top && last <= bottom && left >= screen.left && left + wide <= screen.right;
+                    assert!(whole, "{face:?} on {screen:?}: {left}, {first} to {last}");
+                }
+            }
+        }
+        let screen = desktop::Place { left: 0, right: 1440, top: 0, height: 852, scale: 1.0 };
+        let corner = opening([1322, 763], [92, 63], screen);
+        assert_eq!((corner.left, corner.floor), (734, Some(826)), "in its corner, it comes out of the face");
     }
 }

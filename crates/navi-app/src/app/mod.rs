@@ -414,18 +414,22 @@ impl App {
     fn settle(&self, window: &winit::window::Window) {
         desktop::undress(window);
         if let Some(place) = desktop::place(window) {
+            let from_pet = if self.aside.get() { None } else { self.beside_the_pet() };
             let room = (place.height as f32 / place.scale - 2.0 * GAP).min(TALLEST);
-            self.window.set_room(room);
-            let left = if self.aside.get() {
-                place.right - ((WIDTH + GAP) * place.scale) as i32
+            self.window.set_room(from_pet.map_or(room, |opening| opening.room));
+            self.corner.floor.set(from_pet.and_then(|opening| opening.floor));
+            let (left, top) = if let Some(pet::Opening { left, top, floor, .. }) = from_pet {
+                let tall =
+                    (self.window.get_wanted_height() * self.corner.window.window().scale_factor()).round() as i32;
+                (left, floor.map_or(top, |floor| floor - tall))
             } else {
-                i32::midpoint(place.left, place.right) - (WIDTH * place.scale / 2.0) as i32
+                let left = if self.aside.get() {
+                    place.right - ((WIDTH + GAP) * place.scale) as i32
+                } else {
+                    i32::midpoint(place.left, place.right) - (WIDTH * place.scale / 2.0) as i32
+                };
+                (left, place.top + (GAP * place.scale) as i32)
             };
-            let top = place.top + (GAP * place.scale) as i32;
-            let from_pet =
-                if self.aside.get() { None } else { self.beside_the_pet(WIDTH, self.window.get_wanted_height(), GAP) };
-            self.corner.floor.set(from_pet.and_then(|(_, _, floor)| floor));
-            let (left, top) = from_pet.map_or((left, top), |(left, top, _)| (left, top));
             window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
         }
         self.window.window().set_size(LogicalSize::new(WIDTH, self.window.get_wanted_height()));

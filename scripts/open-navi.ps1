@@ -142,7 +142,7 @@ try {
     Start-Sleep 1
     Save-Screen '3-mascote'
     Get-Work 'the character, awake'
-    Start-Sleep 50
+    Start-Sleep 58
     Save-Screen '4-mascote-dormindo'
     Get-Work 'the character, asleep'
     $box = New-Object Screen2+Box
