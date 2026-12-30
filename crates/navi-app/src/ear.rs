@@ -57,6 +57,7 @@ mod deaf {
 
     impl Transcriber {
         pub fn prepare(&self, _model: &Path) {}
+        pub fn close(&self) {}
         pub async fn transcribe(
             &self,
             _model: &Path,

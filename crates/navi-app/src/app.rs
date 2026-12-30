@@ -130,8 +130,9 @@ pub fn run() -> Result<(), Failure> {
 
     app.connect_servers();
     app.show();
-    slint::run_event_loop_until_quit()?;
-    Ok(())
+    let ended = slint::run_event_loop_until_quit();
+    app.voice.close();
+    Ok(ended?)
 }
 
 /// A second Navi would fight for the same hotkey: it leaves at once. The lock goes away with the process.

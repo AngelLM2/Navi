@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -22,7 +24,14 @@ enum Job {
 }
 
 pub struct Transcriber {
-    jobs: mpsc::Sender<Job>,
+    /// Nothing once it is closed.
+    thread: Mutex<Option<(mpsc::Sender<Job>, JoinHandle<()>)>>,
+}
+
+impl Drop for Transcriber {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 impl Default for Transcriber {
@@ -34,14 +43,30 @@ impl Default for Transcriber {
 impl Transcriber {
     fn resting_after(rest: Duration) -> Self {
         let (jobs, inbox) = mpsc::channel();
-        std::thread::spawn(move || work(&inbox, rest));
-        Self { jobs }
+        let thread = std::thread::spawn(move || work(&inbox, rest));
+        Self { thread: Mutex::new(Some((jobs, thread))) }
+    }
+
+    /// Lets the model go, after what it is doing. It has to be called before the program ends: the engine
+    /// brings the whole program down if a model is still loaded then.
+    pub fn close(&self) {
+        let thread = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some((jobs, thread)) = thread {
+            drop(jobs);
+            // If it fell, it holds nothing any more.
+            let _ = thread.join();
+        }
+    }
+
+    fn send(&self, job: Job) -> bool {
+        let thread = self.thread.lock().unwrap_or_else(PoisonError::into_inner);
+        thread.as_ref().is_some_and(|(jobs, _)| jobs.send(job).is_ok())
     }
 
     /// Loads the model while the person still speaks, so the answer does not wait for it.
     pub fn prepare(&self, model: &Path) {
-        // The thread lives as long as this does.
-        let _ = self.jobs.send(Job::Prepare(model.to_owned()));
+        // Closed, there is nothing to prepare for.
+        self.send(Job::Prepare(model.to_owned()));
     }
 
     /// What was said in `samples` (16 kHz). `language` is a code like "pt"; without it, the model guesses.
@@ -49,7 +74,9 @@ impl Transcriber {
         let (answer, wait) = oneshot::channel();
         let job = Job::Transcribe { model: model.to_owned(), samples, language: language.map(str::to_owned), answer };
         let gone = || "a transcrição parou".to_owned();
-        self.jobs.send(job).map_err(|_| gone())?;
+        if !self.send(job) {
+            return Err(gone());
+        }
         wait.await.map_err(|_| gone())?
     }
 }

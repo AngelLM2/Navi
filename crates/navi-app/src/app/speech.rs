@@ -52,6 +52,12 @@ impl Voice {
             problem: RefCell::default(),
         }
     }
+
+    /// Before the program ends.
+    pub(super) fn close(&self) {
+        self.microphone.take();
+        self.transcriber.close();
+    }
 }
 
 impl App {
