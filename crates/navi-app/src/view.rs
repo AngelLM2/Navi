@@ -19,6 +19,28 @@ pub fn use_code_font() {
     fonts.set_generic_families(fontique::GenericFamily::Monospace, families.into_iter());
 }
 
+/// In the words the model reads.
+pub fn today() -> String {
+    jiff::ZonedDateTime::now().strftime("%A, %B %-d, %Y").to_string()
+}
+
+/// When something happened, as people say it. `when` is in seconds since 1970.
+pub fn when(when: u64) -> String {
+    let now = jiff::ZonedDateTime::now();
+    let Ok(then) = jiff::Timestamp::from_second(when as i64) else { return String::new() };
+    let then = then.to_zoned_datetime(now.time_zone().clone());
+    let ago = now.timestamp().as_second() - then.timestamp().as_second();
+    let yesterday = now.date().yesterday().ok();
+    match ago {
+        ..60 => "agora".to_owned(),
+        60..3600 => format!("há {} min", ago / 60),
+        _ if then.date() == now.date() => then.strftime("%H:%M").to_string(),
+        _ if Some(then.date()) == yesterday => "ontem".to_owned(),
+        _ if then.year() == now.year() => then.strftime("%d/%m").to_string(),
+        _ => then.strftime("%d/%m/%Y").to_string(),
+    }
+}
+
 fn color(Color(r, g, b): Color) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
@@ -111,12 +133,16 @@ pub fn show_answer(answer: &[Part], shown: &VecModel<BlockView>) {
 
 pub fn remedy(error: &ChatError) -> Remedy {
     match error {
-        ChatError::NoKey(_) | ChatError::NoModel | ChatError::BadKey(_) | ChatError::UnknownModel(_) => {
-            Remedy::Settings
-        }
+        ChatError::NoKey(_)
+        | ChatError::NoModel
+        | ChatError::BadKey(_)
+        | ChatError::UnknownModel(_)
+        | ChatError::FreeDayOver
+        | ChatError::Blind(_) => Remedy::Settings,
         ChatError::Busy
         | ChatError::ProviderDown(_)
         | ChatError::Offline(_)
+        | ChatError::FreeMinuteOver
         | ChatError::OllamaOff
         | ChatError::Other(_) => Remedy::Retry,
     }

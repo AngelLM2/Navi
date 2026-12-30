@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use genai::chat::{ChatMessage, ContentPart, MessageContent};
+use serde::{Deserialize, Serialize};
 
+use crate::history::{Said, Saved};
 use crate::tools::Picture;
 
 /// Something that goes with a question: the text that was selected, a picture of a window.
@@ -13,7 +15,8 @@ pub enum Attachment {
     Picture { title: String, picture: Picture },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum UseState {
     Running,
     Done,
@@ -22,15 +25,17 @@ pub enum UseState {
 }
 
 /// One use of a tool, as the person sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolUse {
+    #[serde(skip)]
     pub id: u64,
     pub title: String,
     pub server: String,
     pub state: UseState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Part {
     Text(String),
     Tool(ToolUse),
@@ -85,6 +90,15 @@ pub struct Conversation {
     pub found: BTreeSet<String>,
     /// What the person allowed until the end of this conversation.
     pub granted: BTreeSet<String>,
+    /// What the model was told at the beginning.
+    pub system: Option<String>,
+    /// The strong model has taken over.
+    pub strong: bool,
+    /// Something in it came from outside: a page, the screen, a selection. It may try to pass for the
+    /// person.
+    pub tainted: bool,
+    /// Its file, once it has one.
+    id: Option<String>,
 }
 
 impl Conversation {
@@ -105,6 +119,7 @@ impl Conversation {
     }
 
     pub fn ask(&mut self, question: &str, attachments: Vec<Attachment>) {
+        self.tainted |= !attachments.is_empty();
         self.exchanges.push(Exchange { question: question.trim().to_owned(), attachments, ..Exchange::default() });
     }
 
@@ -120,6 +135,15 @@ impl Conversation {
     pub fn tool_started(&mut self, tool: ToolUse) {
         if let Some(exchange) = self.exchanges.last_mut() {
             exchange.answer.push(Part::Tool(tool));
+        }
+    }
+
+    /// The strong model takes over and starts again: what the other had begun to say goes away.
+    pub fn handed(&mut self, why: &str, model: &str) {
+        if let Some(exchange) = self.exchanges.last_mut() {
+            exchange.answer.pop_if(|part| matches!(part, Part::Text(_)));
+            let (title, server) = (why.to_owned(), model.to_owned());
+            exchange.answer.push(Part::Tool(ToolUse { id: 0, title, server, state: UseState::Done }));
         }
     }
 
@@ -149,6 +173,37 @@ impl Conversation {
                 tool.state = UseState::Failed;
             }
         }
+    }
+
+    /// What is kept of it on this computer; nothing while nothing was answered.
+    pub fn saved(&mut self) -> Option<Saved> {
+        let said = |exchange: &Exchange| Said { question: exchange.question.clone(), answer: exchange.answer.clone() };
+        let exchanges: Vec<Said> =
+            self.exchanges.iter().filter(|exchange| !exchange.answer.is_empty()).map(said).collect();
+        if exchanges.is_empty() {
+            return None;
+        }
+        let id = self.id.get_or_insert_with(crate::history::new_id).clone();
+        Some(Saved { id, when: crate::history::now(), exchanges })
+    }
+
+    /// One from before, to go on with. The provider gets the words of it, without what the tools said.
+    pub fn from_saved(saved: Saved) -> Self {
+        let used_tools = |said: &Said| said.answer.iter().any(|part| matches!(part, Part::Tool(_)));
+        Self {
+            tainted: saved.exchanges.iter().any(used_tools),
+            exchanges: saved
+                .exchanges
+                .into_iter()
+                .map(|said| Exchange { question: said.question, answer: said.answer, ..Exchange::default() })
+                .collect(),
+            id: Some(saved.id),
+            ..Self::default()
+        }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
     }
 
     /// Takes the last question out, to ask it again.
@@ -255,6 +310,28 @@ mod tests {
         conversation.answer("um gato");
         conversation.ask("de que cor?", Vec::new());
         assert_eq!(sent(&conversation)[0], first[0], "Claude refuses a past that changed");
+    }
+
+    #[test]
+    fn one_from_before_goes_on() {
+        let mut conversation = Conversation::default();
+        assert!(conversation.saved().is_none());
+        conversation.ask("quanto custa?", Vec::new());
+        assert!(conversation.saved().is_none(), "nothing was answered");
+        conversation.answer("Vou ");
+        conversation.handed("Pensar melhor", "forte");
+        conversation.tool_started(tool(1));
+        conversation.tool_ended(1, UseState::Done);
+        conversation.answer("Dez reais.");
+        let saved = conversation.saved().expect("it");
+        assert_eq!(conversation.saved().map(|again| again.id), Some(saved.id.clone()), "always the same file");
+        let text = serde_json::to_string(&saved).expect("json");
+        let mut again = Conversation::from_saved(serde_json::from_str(&text).expect("read"));
+        assert_eq!(again.exchanges()[0].answer.len(), 3);
+        assert!(again.tainted && !conversation.tainted);
+        again.ask("e dois?", Vec::new());
+        assert_eq!(texts(&again), ["quanto custa?", "Dez reais.", "e dois?"]);
+        assert_eq!(again.id(), Some(saved.id.as_str()));
     }
 
     #[test]

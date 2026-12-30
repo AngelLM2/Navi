@@ -48,6 +48,9 @@ jobs:
       - name: Write in Notepad and read it back
         if: ${{ !cancelled() }}
         run: cargo test -p navi-computer --release --test windows -- --ignored --nocapture
+      - name: Use a site in the browser that is here
+        if: ${{ !cancelled() }}
+        run: cargo test -p navi-browser --release --test site -- --ignored --nocapture
       - name: Build
         if: ${{ !cancelled() }}
         run: cargo build --release

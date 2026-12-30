@@ -1,12 +1,9 @@
 //! The whole way to a provider and back, against a small server on this computer.
 
-use std::collections::BTreeSet;
-
-use navi_core::agent::{self, Event};
+use navi_core::agent::{self, Event, Work};
 use navi_core::chat::{ChatError, Ending, Target};
 use navi_core::conversation::Conversation;
 use navi_core::provider::Provider;
-use navi_core::tools::Toolbox;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -45,15 +42,21 @@ async fn server(status: &'static str, kind: &'static str, body: &'static str) ->
 }
 
 fn target(provider: Provider, address: &str) -> Target {
-    Target { provider, model: "um-modelo".into(), key: Some("chave-de-teste".into()), endpoint: Some(address.into()) }
+    Target {
+        provider,
+        model: "um-modelo".into(),
+        key: Some("chave-de-teste".into()),
+        endpoint: Some(address.into()),
+        ..Target::default()
+    }
 }
 
 async fn ask(target: &Target) -> (Result<Ending, ChatError>, String) {
     let mut conversation = Conversation::default();
     conversation.ask("oi?", Vec::new());
     let (events, mut news) = mpsc::unbounded_channel();
-    let answering =
-        agent::answer(target.clone(), conversation.messages(), Toolbox::default(), BTreeSet::new(), events).await;
+    let work = Work { target: target.clone(), messages: conversation.messages(), ..Work::default() };
+    let answering = agent::answer(work, events).await;
     let mut answer = String::new();
     while let Some(event) = news.recv().await {
         if let Event::Piece(piece) = event {
@@ -140,7 +143,7 @@ async fn nobody_listening_is_offline() {
 
 #[tokio::test]
 async fn nothing_is_sent_without_a_key_or_a_model() {
-    let mut target = Target { provider: Provider::Claude, model: "um-modelo".into(), key: None, endpoint: None };
+    let mut target = Target { provider: Provider::Claude, model: "um-modelo".into(), ..Target::default() };
     assert_eq!(ask(&target).await.0, Err(ChatError::NoKey(Provider::Claude)));
     target.model = " ".into();
     assert_eq!(ask(&target).await.0, Err(ChatError::NoModel));

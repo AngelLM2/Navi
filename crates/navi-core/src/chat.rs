@@ -23,10 +23,12 @@ const SILENCE: Duration = Duration::from_secs(120);
 const STALE_THOUGHTS: &str = "The block is bound to a different conversation";
 const FORGET_THEM: &str = "thinking-binding-controls-2026-08-01";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Target {
     pub provider: Provider,
     pub model: String,
+    /// Who takes over when it is hard, or when the first one cannot answer now.
+    pub strong: Option<String>,
     pub key: Option<String>,
     /// Another address for the provider, up to its version (`http://localhost:1234/v1/`).
     pub endpoint: Option<String>,
@@ -66,6 +68,12 @@ pub enum ChatError {
     UnknownModel(String),
     #[error("Limite de uso atingido. Espere um pouco e tente de novo.")]
     Busy,
+    #[error("O uso grátis desta IA acabou por hoje e volta amanhã. Até lá, dá para escolher outra nos ajustes.")]
+    FreeDayOver,
+    #[error("O uso grátis tem limite por minuto. Espere um minuto e tente de novo.")]
+    FreeMinuteOver,
+    #[error("O modelo “{0}” não vê imagens. Pergunte sem a imagem, ou escolha outro nos ajustes.")]
+    Blind(String),
     #[error("{} está com problemas agora. Tente de novo.", .0.name())]
     ProviderDown(Provider),
     #[error("Não consegui falar com {}. Confira a internet.", .0.name())]
@@ -74,6 +82,16 @@ pub enum ChatError {
     OllamaOff,
     #[error("{0}")]
     Other(String),
+}
+
+impl ChatError {
+    /// Another model of the same provider may still answer.
+    pub(crate) fn is_of_the_model(&self) -> bool {
+        matches!(
+            self,
+            Self::Busy | Self::FreeDayOver | Self::FreeMinuteOver | Self::UnknownModel(_) | Self::ProviderDown(_)
+        )
+    }
 }
 
 impl Target {
@@ -247,13 +265,64 @@ impl Target {
             // Gemini answers 400 to a wrong key.
             Some(400) if body.contains("API_KEY_INVALID") => ChatError::BadKey(self.provider),
             Some(404) => ChatError::UnknownModel(self.model.clone()),
+            Some(429) if body.contains("FreeTier") || body.contains("free_tier") => {
+                if body.contains("PerDay") {
+                    ChatError::FreeDayOver
+                } else {
+                    ChatError::FreeMinuteOver
+                }
+            }
             Some(429) => ChatError::Busy,
+            Some(400..500) if says_blind(&body) => ChatError::Blind(self.model.clone()),
             Some(500..) => ChatError::ProviderDown(self.provider),
             Some(code) => {
                 ChatError::Other(format!("{} respondeu com erro {code}: {}", self.provider.name(), message_in(&body)))
             }
         }
     }
+}
+
+/// What a model can take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Abilities {
+    pub pictures: bool,
+    pub tools: bool,
+}
+
+impl Default for Abilities {
+    fn default() -> Self {
+        Self { pictures: true, tools: true }
+    }
+}
+
+impl Target {
+    /// What the model can take, as far as its provider says. The three in the cloud take both.
+    pub async fn abilities(&self) -> Abilities {
+        if self.provider != Provider::Ollama || self.model.is_empty() {
+            return Abilities::default();
+        }
+        let place = self.endpoint.as_deref().unwrap_or("http://localhost:11434").trim().trim_end_matches('/');
+        let place = place.trim_end_matches("/v1");
+        let asked = reqwest::Client::new()
+            .post(format!("{place}/api/show"))
+            .timeout(Duration::from_secs(5))
+            .header("content-type", "application/json")
+            .body(json!({"model": self.model.trim()}).to_string());
+        let answer = async { asked.send().await?.text().await }.await.unwrap_or_default();
+        let json: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+        // An older Ollama does not say: then it is found out by trying.
+        let Some(able) = json.get("capabilities").and_then(serde_json::Value::as_array) else {
+            return Abilities::default();
+        };
+        let has = |what: &str| able.iter().any(|ability| ability == what);
+        Abilities { pictures: has("vision"), tools: has("tools") }
+    }
+}
+
+fn says_blind(body: &str) -> bool {
+    let body = body.to_lowercase();
+    ["image", "vision", "multimodal"].iter().any(|word| body.contains(word))
+        && ["not support", "unsupported", "does not accept", "missing"].iter().any(|word| body.contains(word))
 }
 
 /// Why an attempt did not work.

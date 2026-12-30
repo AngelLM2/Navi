@@ -19,7 +19,8 @@ export struct SettingsView {
     model: string,
     model-index: int,       // where it is in `models`
     models: [string],
-    models-note: string,    // loading, or why there is no list
+    models-note: string,    // loading, who answers, or why there is no list
+    about: string,          // what it costs, and what the model can take
     rice: string,
     hotkey: string,
     problem: string,
@@ -63,7 +64,11 @@ export struct ServerView {
 }
 
 export struct ToolsView {
-    can-use-computer: bool, // this system lets it
+    can-use-computer: bool,
+    internet: bool,
+    browser: bool,
+    browser-name: string,   // empty: there is none that can be used
+    skills: string,         // their names // this system lets it
     computer: bool,
     servers: [ServerView],
     allowed: int,           // tools that run without asking
@@ -155,6 +160,7 @@ component GeneralPage inherits VerticalLayout {
     in property <[RiceView]> rices;
     callback pick-provider(int);
     callback save-key(string);
+    callback open-key-page;
     callback pick-model(string);
     callback pick-rice(string);
     callback save-hotkey(string);
@@ -175,6 +181,13 @@ component GeneralPage inherits VerticalLayout {
             selected => {
                 root.pick-provider(self.current-index);
             }
+        }
+
+        if root.view.about != "": Text {
+            text: root.view.about;
+            color: Theme.dim;
+            font-size: Metrics.small-text;
+            wrap: word-wrap;
         }
     }
 
@@ -232,6 +245,14 @@ component GeneralPage inherits VerticalLayout {
                     root.save-key(key.text);
                     key.text = "";
                     root.changing-key = false;
+                }
+            }
+
+            Button {
+                text: "Criar";
+                icon: Icons.web;
+                clicked => {
+                    root.open-key-page();
                 }
             }
         }
@@ -472,6 +493,9 @@ component ToolsPage inherits VerticalLayout {
     padding-top: 20px;
     in property <ToolsView> view;
     callback set-computer(bool);
+    callback set-internet(bool);
+    callback set-browser(bool);
+    callback open-skills;
     callback add(string);
     callback set-on(string, bool);
     callback sign-in(string);
@@ -480,6 +504,38 @@ component ToolsPage inherits VerticalLayout {
     // Emptied by the app once what was pasted is in.
     in-out property <string> pasted <=> paste.text;
     spacing: 16px;
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Pesquisar na internet";
+            checked: root.view.internet;
+            toggled => {
+                root.set-internet(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Grátis e sem conta, pela Exa e pela Parallel. O que é pesquisado vai para elas.";
+        }
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Fazer coisas em sites";
+            checked: root.view.browser && root.view.browser-name != "";
+            enabled: root.view.browser-name != "";
+            toggled => {
+                root.set-browser(self.checked);
+            }
+        }
+
+        Quiet {
+            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. Ele pede antes de usar e sempre que for enviar ou comprar."
+                : "Precisa do Chrome, Edge, Brave, Vivaldi ou Opera neste computador.";
+        }
+    }
 
     if root.view.can-use-computer: VerticalLayout {
         spacing: 4px;
@@ -607,6 +663,24 @@ component ToolsPage inherits VerticalLayout {
         }
     }
 
+    HorizontalLayout {
+        spacing: 12px;
+        Quiet {
+            horizontal-stretch: 1;
+            text: "Habilidades: " + root.view.skills + ". Para dar outras a ele, ponha uma pasta com um SKILL.md junto delas.";
+            vertical-alignment: center;
+        }
+
+        Middle {
+            Button {
+                text: "Abrir a pasta";
+                clicked => {
+                    root.open-skills();
+                }
+            }
+        }
+    }
+
     if root.view.allowed > 0: HorizontalLayout {
         spacing: 12px;
         Quiet {
@@ -624,16 +698,263 @@ component ToolsPage inherits VerticalLayout {
     }
 }
 
+component Card inherits Rectangle {
+    border-radius: Metrics.card-radius;
+    background: Theme.panel;
+}
+
+export struct FactView {
+    id: int,
+    text: string,
+}
+
+export struct MemoryView {
+    on: bool,
+    facts: [FactView],
+    keeps: bool,            // the conversations
+    past: int,              // how many are kept
+    problem: string,
+}
+
+component MemoryPage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <MemoryView> view;
+    callback set-memory(bool);
+    callback forget(int);
+    callback forget-all;
+    callback set-history(bool);
+    callback clear-history;
+    private property <bool> sure-facts;
+    private property <bool> sure-past;
+    spacing: 14px;
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Lembrar de mim entre as conversas";
+            checked: root.view.on;
+            toggled => {
+                root.set-memory(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Conte algo sobre você e ele guarda aqui, neste computador. O que está na lista vai junto das perguntas, para a IA que você escolheu.";
+        }
+    }
+
+    if root.view.facts.length > 0: Card {
+        VerticalLayout {
+            padding: 8px;
+            padding-left: 20px;
+            for fact in root.view.facts: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: fact.text;
+                    color: Theme.ink;
+                    font-size: Metrics.body-text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                Middle {
+                    IconButton {
+                        icon: Icons.trash;
+                        label: "Esquecer isto";
+                        clicked => {
+                            root.forget(fact.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.view.facts.length > 0: HorizontalLayout {
+        alignment: end;
+        Button {
+            text: root.sure-facts ? "Esquecer tudo mesmo?" : "Esquecer tudo";
+            clicked => {
+                if (root.sure-facts) {
+                    root.forget-all();
+                }
+                root.sure-facts = !root.sure-facts;
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Guardar as conversas neste computador";
+            checked: root.view.keeps;
+            toggled => {
+                root.set-history(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "Só o texto, nunca as imagens. Para ver, clique no relógio ao lado dos ajustes.";
+        }
+    }
+
+    if root.view.past > 0: HorizontalLayout {
+        spacing: 12px;
+        Quiet {
+            horizontal-stretch: 1;
+            text: root.view.past == 1 ? "1 conversa guardada." : root.view.past + " conversas guardadas.";
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: root.sure-past ? "Apagar todas mesmo?" : "Apagar todas";
+            clicked => {
+                if (root.sure-past) {
+                    root.clear-history();
+                }
+                root.sure-past = !root.sure-past;
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+}
+
+export struct RoutineView {
+    name: string,
+    does: string,
+}
+
+export struct RoutinesView {
+    routines: [RoutineView],
+    problem: string,
+}
+
+component RoutinesPage inherits VerticalLayout {
+    padding-top: 20px;
+    in property <RoutinesView> view;
+    callback run(string);
+    callback remove(string);
+    callback save(string, string, string);
+    // Emptied by the app once the routine is in.
+    in-out property <string> name <=> name-box.text;
+    in-out property <string> opens <=> opens-box.text;
+    in-out property <string> asks <=> asks-box.text;
+    spacing: 14px;
+
+    Quiet {
+        text: "Uma rotina abre várias coisas de uma vez, só dizendo o nome dela. Crie aqui, ou peça: “crie a rotina começar o dia, que abre o Gmail e o Spotify”.";
+        font-size: Metrics.body-text;
+    }
+
+    for routine in root.view.routines: Card {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 20px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                Text {
+                    text: routine.name;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                Quiet {
+                    text: routine.does;
+                }
+            }
+
+            Middle {
+                Button {
+                    text: "Rodar";
+                    clicked => {
+                        root.run(routine.name);
+                    }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Apagar a rotina";
+                    clicked => {
+                        root.remove(routine.name);
+                    }
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Nome";
+        name-box := LineEdit {
+            placeholder-text: "começar o dia";
+            accessible-label: "Nome da rotina";
+        }
+    }
+
+    Row {
+        label: "Abre";
+        opens-box := LineEdit {
+            placeholder-text: "Spotify, https://mail.google.com";
+            accessible-label: "O que a rotina abre, separado por vírgulas";
+        }
+    }
+
+    Row {
+        label: "Pergunta";
+        HorizontalLayout {
+            spacing: 8px;
+            asks-box := LineEdit {
+                placeholder-text: "Opcional: quais as notícias de hoje?";
+                accessible-label: "O que perguntar depois de abrir";
+            }
+
+            Button {
+                text: "Criar";
+                primary: true;
+                enabled: name-box.text != "" && (opens-box.text != "" || asks-box.text != "");
+                clicked => {
+                    root.save(name-box.text, opens-box.text, asks-box.text);
+                }
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+}
+
 export component SettingsPage inherits VerticalLayout {
     in property <SettingsView> view;
     in property <VoiceView> voice;
     in property <ToolsView> tools;
+    in property <MemoryView> memory;
+    in property <RoutinesView> routines;
     in property <[string]> providers;
     in property <[RiceView]> rices;
     in-out property <int> tab;
     in-out property <string> pasted;
+    in-out property <string> routine-name;
+    in-out property <string> routine-opens;
+    in-out property <string> routine-asks;
     callback pick-provider <=> general.pick-provider;
     callback save-key <=> general.save-key;
+    callback open-key-page <=> general.open-key-page;
     callback pick-model <=> general.pick-model;
     callback pick-rice <=> general.pick-rice;
     callback save-hotkey <=> general.save-hotkey;
@@ -645,6 +966,17 @@ export component SettingsPage inherits VerticalLayout {
     callback pick-language(int);
     callback set-ask-at-once(bool);
     callback set-computer(bool);
+    callback set-internet(bool);
+    callback set-browser(bool);
+    callback open-skills;
+    callback set-memory(bool);
+    callback forget(int);
+    callback forget-all;
+    callback set-history(bool);
+    callback clear-history;
+    callback run-routine(string);
+    callback remove-routine(string);
+    callback save-routine(string, string, string);
     callback add-server(string);
     callback set-server(string, bool);
     callback sign-in(string);
@@ -655,7 +987,7 @@ export component SettingsPage inherits VerticalLayout {
     alignment: start;
 
     Segmented {
-        model: ["Geral", "Voz", "Ferramentas"];
+        model: ["Geral", "Voz", "Ferramentas", "Memória", "Rotinas"];
         current-index: root.tab;
         selected => {
             root.tab = self.current-index;
@@ -685,10 +1017,31 @@ export component SettingsPage inherits VerticalLayout {
         view: root.tools;
         pasted <=> root.pasted;
         set-computer(on) => { root.set-computer(on); }
+        set-internet(on) => { root.set-internet(on); }
+        set-browser(on) => { root.set-browser(on); }
+        open-skills => { root.open-skills(); }
         add(text) => { root.add-server(text); }
         set-on(name, on) => { root.set-server(name, on); }
         sign-in(name) => { root.sign-in(name); }
         remove(name) => { root.remove-server(name); }
         forget-allowed => { root.forget-allowed(); }
+    }
+    if root.tab == 3: MemoryPage {
+        view: root.memory;
+        set-memory(on) => { root.set-memory(on); }
+        forget(id) => { root.forget(id); }
+        forget-all => { root.forget-all(); }
+        set-history(on) => { root.set-history(on); }
+        clear-history => { root.clear-history(); }
+    }
+
+    if root.tab == 4: RoutinesPage {
+        view: root.routines;
+        name <=> root.routine-name;
+        opens <=> root.routine-opens;
+        asks <=> root.routine-asks;
+        run(name) => { root.run-routine(name); }
+        remove(name) => { root.remove-routine(name); }
+        save(name, opens, asks) => { root.save-routine(name, opens, asks); }
     }
 }

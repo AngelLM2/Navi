@@ -1,7 +1,7 @@
 //! What the person chose, in a file they can read: `%APPDATA%\Navi\config\settings.toml`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mcp::Server;
 use crate::provider::Provider;
+use crate::store;
 use crate::theme::RICES;
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Space";
@@ -19,7 +20,7 @@ pub struct Settings {
     pub provider: Provider,
     pub hotkey: String,
     pub rice: String,
-    /// The model of each provider, so going back to one finds it as it was.
+    /// The model the person picked in each provider; without one, Navi chooses by what is asked.
     pub models: BTreeMap<Provider, String>,
     /// Another address for a provider: LM Studio, OpenRouter, a proxy, Ollama on another computer.
     pub endpoints: BTreeMap<Provider, String>,
@@ -29,6 +30,16 @@ pub struct Settings {
     pub allowed: BTreeSet<String>,
     /// May the model see and use this computer? Off until the person turns it on.
     pub computer: bool,
+    /// Searching and reading public pages.
+    pub internet: bool,
+    /// A browser window of Navi's own, for doing things on sites.
+    pub browser: bool,
+    /// Keeping facts about the person from one conversation to the next.
+    pub memory: bool,
+    /// Keeping the conversations.
+    pub history: bool,
+    /// The person has asked something already: the examples are not shown any more.
+    pub started: bool,
     pub voice: Voice,
 }
 
@@ -60,6 +71,11 @@ impl Default for Settings {
             servers: BTreeMap::new(),
             allowed: BTreeSet::new(),
             computer: false,
+            internet: true,
+            browser: true,
+            memory: true,
+            history: true,
+            started: false,
             voice: Voice::default(),
         }
     }
@@ -92,27 +108,18 @@ impl Settings {
         toml::from_str(&text).map_err(|cause| SettingsError::Parse { path: path.to_owned(), cause: Box::new(cause) })
     }
 
-    /// Written beside and then put in place: a crash in the middle leaves the old file whole.
     pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
-        let write = || -> io::Result<()> {
-            let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
-            if let Some(folder) = path.parent() {
-                fs::create_dir_all(folder)?;
-            }
-            let beside = path.with_extension("toml.new");
-            let mut file = fs::File::create(&beside)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&beside, path)
-        };
-        write().map_err(|cause| SettingsError::Write { path: path.to_owned(), cause })
+        let text = toml::to_string_pretty(self).map_err(io::Error::other);
+        text.and_then(|text| store::write(path, &text))
+            .map_err(|cause| SettingsError::Write { path: path.to_owned(), cause })
     }
 
-    pub fn model(&self) -> &str {
-        self.models.get(&self.provider).map_or(self.provider.first_model(), String::as_str)
+    /// The one the person picked; nothing when the choice is Navi's.
+    pub fn model(&self) -> Option<&str> {
+        self.models.get(&self.provider).map(String::as_str).filter(|model| !model.is_empty())
     }
 
+    /// Empty gives the choice back to Navi.
     pub fn set_model(&mut self, model: &str) {
         self.models.insert(self.provider, model.trim().to_owned());
     }
@@ -141,11 +148,11 @@ mod tests {
         settings.endpoints.insert(Provider::OpenAi, "http://localhost:1234/v1/".into());
         settings.save(&path).expect("saved");
         assert_eq!(Settings::load(&path).expect("read"), settings);
-        assert_eq!(settings.model(), "some-model");
+        assert_eq!(settings.model(), Some("some-model"));
 
         settings.provider = Provider::Claude;
         settings.save(&path).expect("saved over the old one");
-        assert_eq!(Settings::load(&path).expect("read").model(), Provider::Claude.first_model());
+        assert_eq!(Settings::load(&path).expect("read").model(), None, "Navi chooses");
     }
 
     #[test]

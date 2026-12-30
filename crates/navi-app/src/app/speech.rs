@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use navi_core::agent::Decision;
 use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -33,14 +34,9 @@ pub(super) struct Voice {
 }
 
 impl Voice {
-    /// The models stay beside the settings, or in the system's place for large files.
-    pub(super) fn new(settings: Option<&Path>) -> Self {
-        let system = directories::ProjectDirs::from("", "", "Navi").map(|dirs| dirs.data_local_dir().to_owned());
-        let own = std::env::var_os("NAVI_SETTINGS").is_some();
-        let beside = settings.and_then(Path::parent).map(Path::to_owned);
-        let folder = if own { beside.or(system) } else { system.or(beside) };
+    pub(super) fn new(folder: &Path) -> Self {
         Self {
-            folder: folder.unwrap_or_else(std::env::temp_dir).join("voz"),
+            folder: folder.join("voz"),
             transcriber: Arc::default(),
             microphone: RefCell::default(),
             turn: Cell::default(),
@@ -107,7 +103,9 @@ impl App {
 
     pub(super) fn listen(self: &Rc<Self>) {
         let Some(model) = self.voice_file() else { return self.show_voice() };
-        if self.window.get_speech() != Speech::None || self.running.borrow().is_some() {
+        // While it waits for a yes or a no, that is what is listened to.
+        let busy = self.running.borrow().is_some() && self.question.borrow().is_none();
+        if self.window.get_speech() != Speech::None || busy {
             return;
         }
         let turn = self.voice.turn.get() + 1;
@@ -174,6 +172,12 @@ impl App {
     pub(super) fn heard(self: &Rc<Self>, said: &str) {
         self.window.set_speech(Speech::None);
         self.window.set_notice(SharedString::new());
+        if self.question.borrow().is_some() {
+            return match Decision::spoken(said) {
+                Some(decision) => self.decide(decision),
+                None => self.window.set_notice(format!("Ouvi “{said}”. Diga sim ou não.").into()),
+            };
+        }
         // What was already typed stays before it.
         let typed = self.window.get_question();
         let whole = if typed.trim().is_empty() { said.to_owned() } else { format!("{} {said}", typed.trim_end()) };

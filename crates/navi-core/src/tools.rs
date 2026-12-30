@@ -15,6 +15,7 @@ const FOUND: usize = 6;
 const LONGEST_NAME: usize = 64;
 
 pub const FIND_TOOLS: &str = "find_tools";
+pub const THINK_HARDER: &str = "think_harder";
 
 /// What the person is asked before a tool runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub enum Permission {
     Ask,
     /// Asked; at most allowed for this conversation (the mouse and the keyboard).
     AskEachConversation,
+    /// Asked every time: what it leaves behind goes on working by itself.
+    EachTime,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +43,10 @@ pub struct ToolInfo {
     pub permission: Permission,
     /// What allowing it allows. Tools that are one power (click, type) share it.
     pub grant: String,
+    /// What it answers is a picture: useless to a model that sees none.
+    pub pictures: bool,
+    /// What it does is there in the next conversations.
+    pub lasting: bool,
 }
 
 impl ToolInfo {
@@ -54,6 +61,8 @@ impl ToolInfo {
             schema,
             permission: Permission::Ask,
             grant: format!("{server}/{name}#{version:016x}"),
+            pictures: false,
+            lasting: false,
         }
     }
 }
@@ -95,6 +104,11 @@ pub trait ToolSource: Send + Sync {
 
     fn call(&self, name: &str, arguments: Map<String, Value>) -> BoxFuture<'_, ToolOutput>;
 
+    /// This very use in a few words, for the person to follow; the title when there is nothing better.
+    fn label(&self, _name: &str, _arguments: &Map<String, Value>) -> Option<String> {
+        None
+    }
+
     /// Why this very use has to be asked about, even if the tool is allowed (it is about to press "Send").
     fn danger(&self, _name: &str, _arguments: &Map<String, Value>) -> BoxFuture<'_, Option<String>> {
         Box::pin(async { None })
@@ -123,7 +137,7 @@ pub struct Toolbox {
 impl Toolbox {
     /// `own`: Navi's own tools. `found`: what searches brought earlier in this conversation.
     pub fn new(own: &[Arc<dyn ToolSource>], others: &[Arc<dyn ToolSource>], found: BTreeSet<String>) -> Self {
-        let mut taken = BTreeSet::from([FIND_TOOLS.to_owned()]);
+        let mut taken = BTreeSet::from([FIND_TOOLS.to_owned(), THINK_HARDER.to_owned()]);
         let mut entries = Vec::new();
         for (sources, own) in [(own, true), (others, false)] {
             for source in sources {
@@ -136,6 +150,13 @@ impl Toolbox {
             }
         }
         Self { entries, found }
+    }
+
+    /// Without the tools that only show pictures.
+    #[must_use]
+    pub fn blind(mut self) -> Self {
+        self.entries.retain(|entry| !entry.info.pictures);
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -154,8 +175,8 @@ impl Toolbox {
         self.entries.iter().filter(|entry| !entry.own).count() > ALL_AT_ONCE
     }
 
-    /// What the model has in sight now.
-    pub(crate) fn offered(&self) -> Vec<genai::chat::Tool> {
+    /// What the model has in sight now. `helped`: there is a stronger model to hand over to.
+    pub(crate) fn offered(&self, helped: bool) -> Vec<genai::chat::Tool> {
         let searches = self.searches();
         let mut offered: Vec<genai::chat::Tool> = self
             .entries
@@ -184,6 +205,19 @@ impl Toolbox {
                         } },
                         "required": ["query"],
                     })),
+            );
+        }
+        if helped {
+            offered.push(
+                genai::chat::Tool::new(THINK_HARDER)
+                    .with_description(
+                        "Hands this request to a stronger model, which starts it over with the same conversation and tools. \
+                         Call it alone and first, before writing anything, when the request needs research in several sources, \
+                         several steps in apps or on pages, more than a few lines of code, careful reasoning or mathematics, \
+                         a text that matters, or when the person asks you to think harder. \
+                         Do not call it for conversation, quick questions, one search, short texts, translations or opening something: those are yours.",
+                    )
+                    .with_schema(json!({"type": "object", "properties": {}})),
             );
         }
         offered
@@ -367,10 +401,10 @@ pub(crate) mod tests {
     #[test]
     fn with_many_tools_the_model_sees_the_search_and_what_it_found() {
         let mut toolbox = many();
-        assert_eq!(toolbox.offered().len(), 1);
+        assert_eq!(toolbox.offered(false).len(), 1);
         let said = toolbox.find("create issue");
         assert!(said.contains("github__create_issue"), "{said}");
-        assert_eq!(toolbox.offered().len(), 1 + toolbox.found().len());
+        assert_eq!(toolbox.offered(false).len(), 1 + toolbox.found().len());
         let next = Toolbox { entries: toolbox.entries.clone(), found: toolbox.found().clone() };
         assert!(next.found().contains("github__create_issue"), "the next question still has it");
     }
@@ -387,7 +421,7 @@ pub(crate) mod tests {
     fn with_few_tools_it_sees_them_all() {
         let tools = vec![ToolInfo::new("a", "um", "", json!({})), ToolInfo::new("a", "dois", "", json!({}))];
         let toolbox = Toolbox::new(&[], &[Arc::new(Fake(tools))], BTreeSet::new());
-        assert_eq!(toolbox.offered().len(), 2);
+        assert_eq!(toolbox.offered(false).len(), 2);
     }
 
     #[test]

@@ -7,11 +7,15 @@ import { Mascot, Mood } from "mascot.slint";
 import {
     BlockKind, BlockView, Exchange, ExchangeView, PermissionCard, PermissionView, Remedy, ToolState,
 } from "conversation.slint";
-import { RiceView, ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView } from "settings.slint";
+import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
+import {
+    FactView, MemoryView, RiceView, RoutinesView, RoutineView, ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView,
+    VoiceView,
+} from "settings.slint";
 
 export {
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
-    ToolState, ToolsView, VoiceModelView, VoiceView,
+    ToolState, ToolsView, VoiceModelView, VoiceView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
 }
 
 // Speaking: not now, being heard, being written down.
@@ -116,10 +120,25 @@ export component AppWindow inherits Window {
     in-out property <int> settings-tab <=> settings-page.tab;
     in-out property <string> pasted <=> settings-page.pasted;
     in property <length> room: 640px;       // the most this screen has for the window
+    in property <MemoryView> memory;
+    in property <RoutinesView> routines;
+    in property <[PastView]> past;
+    in property <bool> started;             // something was asked already, some day
     in-out property <bool> in-settings;
+    in-out property <bool> in-history;
+    in-out property <int> welcome-step <=> welcome.step;
+    in-out property <string> routine-name <=> settings-page.routine-name;
+    in-out property <string> routine-opens <=> settings-page.routine-opens;
+    in-out property <string> routine-asks <=> settings-page.routine-asks;
     in-out property <string> question <=> input.text;
 
     callback ask(string);
+    callback ask-harder(string);            // straight to the strong model
+    callback history-opened;
+    callback look-in-history <=> history-page.look;
+    callback open-past <=> history-page.open;
+    callback remove-past <=> history-page.remove;
+    callback use-ollama <=> welcome.use-ollama;
     callback stop;
     callback new-conversation;
     callback hide-window;
@@ -137,6 +156,18 @@ export component AppWindow inherits Window {
     callback settings-opened;
     callback pick-provider <=> settings-page.pick-provider;
     callback save-key <=> settings-page.save-key;
+    callback open-key-page <=> settings-page.open-key-page;
+    callback set-internet <=> settings-page.set-internet;
+    callback set-browser <=> settings-page.set-browser;
+    callback open-skills <=> settings-page.open-skills;
+    callback set-memory <=> settings-page.set-memory;
+    callback forget <=> settings-page.forget;
+    callback forget-all <=> settings-page.forget-all;
+    callback set-history <=> settings-page.set-history;
+    callback clear-history <=> settings-page.clear-history;
+    callback run-routine <=> settings-page.run-routine;
+    callback remove-routine <=> settings-page.remove-routine;
+    callback save-routine <=> settings-page.save-routine;
     callback pick-model <=> settings-page.pick-model;
     callback pick-rice <=> settings-page.pick-rice;
     callback save-hotkey <=> settings-page.save-hotkey;
@@ -158,9 +189,16 @@ export component AppWindow inherits Window {
     private property <bool> glad;           // for a moment, when an answer is whole
     private property <bool> fresh;          // for a moment, in a new conversation
     private property <length> header-height: max(76px, min(input.preferred-height, 120px) + 46px);
+    private property <bool> in-page: root.in-settings || root.in-history;
+    private property <bool> welcoming: !root.ready && !root.in-page && root.exchanges.length == 0;
+    private property <bool> trying: root.ready && !root.started && !root.in-page && root.exchanges.length == 0
+        && input.text == "" && root.speech == Speech.none;
     private property <length> body-height: root.in-settings ? settings-page.preferred-height
-        : root.exchanges.length > 0 ? talk.preferred-height : 0px;
-    private property <bool> show-chips: root.chips.length > 0 && !root.in-settings && !root.busy && !root.asking-permission;
+        : root.in-history ? history-page.preferred-height
+        : root.exchanges.length > 0 ? talk.preferred-height
+        : root.welcoming ? welcome.preferred-height
+        : root.trying ? examples.preferred-height : 0px;
+    private property <bool> show-chips: root.chips.length > 0 && !root.in-page && !root.welcoming && !root.busy && !root.asking-permission;
     private property <length> chips-height: root.show-chips ? 42px : 0px;
     private property <length> permission-height: root.asking-permission ? permission-card.preferred-height : 0px;
     private property <length> top-height: root.header-height + root.chips-height + root.notice-height + root.permission-height;
@@ -178,15 +216,21 @@ export component AppWindow inherits Window {
         talk-view.go-to-end();
     }
 
-    function send() {
+    function send(harder: bool) {
         if (!root.busy && root.speech == Speech.none && input.text != "") {
             root.in-settings = false;
-            root.ask(input.text);
+            root.in-history = false;
+            if (harder) {
+                root.ask-harder(input.text);
+            } else {
+                root.ask(input.text);
+            }
         }
     }
 
     function toggle-settings() {
         root.in-settings = !root.in-settings;
+        root.in-history = false;
         if (root.in-settings) {
             root.settings-opened();
         } else {
@@ -194,8 +238,20 @@ export component AppWindow inherits Window {
         }
     }
 
+    function toggle-history() {
+        root.in-history = !root.in-history;
+        root.in-settings = false;
+        if (root.in-history) {
+            history-page.looking-for = "";
+            root.history-opened();
+        } else {
+            input.focus();
+        }
+    }
+
     function start-over() {
         root.in-settings = false;
+        root.in-history = false;
         root.new-conversation();
         root.fresh = true;
         input.focus();
@@ -249,6 +305,8 @@ export component AppWindow inherits Window {
                     root.stop();
                 } else if (root.in-settings) {
                     root.toggle-settings();
+                } else if (root.in-history) {
+                    root.toggle-history();
                 } else {
                     root.hide-window();
                 }
@@ -256,6 +314,10 @@ export component AppWindow inherits Window {
             }
             if (event.modifiers.control && event.text == "n") {
                 root.start-over();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "h") {
+                root.toggle-history();
                 return accept;
             }
             if (event.modifiers.control && event.text == ",") {
@@ -321,7 +383,7 @@ export component AppWindow inherits Window {
                 if input.text == "" && root.speech != Speech.listening: Text {
                     x: 0;
                     height: 30px;
-                    text: root.speech == Speech.writing ? "Escrevendo o que você disse" : root.ready ? "Pergunte ao Navi" : "Escolha quem responde nos ajustes";
+                    text: root.speech == Speech.writing ? "Escrevendo o que você disse" : root.ready ? "Pergunte ou peça ao Navi" : "Olá! Eu sou o Navi";
                     color: Theme.dim;
                     font-size: 19px;
                     vertical-alignment: center;
@@ -357,7 +419,7 @@ export component AppWindow inherits Window {
                     }
                     key-pressed(event) => {
                         if ((event.text == "\n") && !event.modifiers.shift) {
-                            root.send();
+                            root.send(event.modifiers.control);
                             return accept;
                         }
                         reject
@@ -379,6 +441,17 @@ export component AppWindow inherits Window {
                         label: "Nova conversa (Ctrl+N)";
                         clicked => {
                             root.start-over();
+                        }
+                    }
+                }
+
+                if root.started && root.speech == Speech.none: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.in-history ? Icons.close : Icons.clock;
+                        label: root.in-history ? "Fechar as conversas" : "Conversas (Ctrl+H)";
+                        clicked => {
+                            root.toggle-history();
                         }
                     }
                 }
@@ -423,7 +496,7 @@ export component AppWindow inherits Window {
                             if (root.busy) {
                                 root.stop();
                             } else {
-                                root.send();
+                                root.send(false);
                             }
                         }
 
@@ -486,6 +559,9 @@ export component AppWindow inherits Window {
             y: root.top-height;
             height: max(0px, root.height - self.y);
             visible: root.body-height > 0px;
+            // What scrolls does not come out at the round corners.
+            border-bottom-left-radius: panel.border-radius;
+            border-bottom-right-radius: panel.border-radius;
             clip: true;
 
             Rectangle {
@@ -502,7 +578,7 @@ export component AppWindow inherits Window {
                 y: 1px;
                 width: parent.width;
                 height: parent.height - 1px;
-                visible: !root.in-settings;
+                visible: !root.in-page && root.exchanges.length > 0;
                 bar-end: 26px;
 
                 function go-to-end() {
@@ -562,6 +638,57 @@ export component AppWindow inherits Window {
                     tools: root.tools;
                     providers: root.providers;
                     rices: root.rices;
+                    memory: root.memory;
+                    routines: root.routines;
+                }
+            }
+
+            ScrollView {
+                y: 1px;
+                width: parent.width;
+                height: parent.height - 1px;
+                visible: root.in-history;
+                bar-end: 26px;
+                history-page := HistoryPage {
+                    width: parent.width;
+                    past: root.past;
+                    kept: root.memory.keeps;
+                }
+            }
+
+            ScrollView {
+                y: 1px;
+                width: parent.width;
+                height: parent.height - 1px;
+                visible: root.welcoming;
+                bar-end: 26px;
+                welcome := Welcome {
+                    width: parent.width;
+                    key-place: root.settings.key-place;
+                    terms: root.settings.about;
+                    problem: root.settings.problem;
+                    provider: root.settings.provider;
+                    pick-provider(index) => {
+                        root.pick-provider(index);
+                    }
+                    open-key-page => {
+                        root.open-key-page();
+                    }
+                    save-key(key) => {
+                        root.save-key(key);
+                    }
+                }
+            }
+
+            examples := Examples {
+                y: 1px;
+                width: parent.width;
+                visible: root.trying;
+                can-speak: root.can-speak;
+                hotkey: root.settings.hotkey;
+                try(text) => {
+                    input.text = text;
+                    input.focus();
                 }
             }
         }

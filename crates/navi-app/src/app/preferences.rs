@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use navi_core::chat::Target;
+use navi_core::chat::{Abilities, ChatError, Target};
 use navi_core::provider::Provider;
 use navi_core::secrets;
 use slint::{ModelRc, SharedString, TimerMode, VecModel};
@@ -11,6 +11,20 @@ use slint::{ModelRc, SharedString, TimerMode, VecModel};
 use super::App;
 use crate::ui::SettingsView;
 use crate::view;
+
+/// The first of the list of models: Navi chooses by what is asked.
+const AUTOMATIC: &str = "Automático";
+
+/// What the person should know of who answers, before they find out the hard way.
+fn about(provider: Provider, abilities: Abilities) -> String {
+    let sees = match (provider, abilities.pictures) {
+        (Provider::Ollama, true) => " Este modelo vê imagens.",
+        (_, true) => " Vê imagens.",
+        (_, false) => " Este modelo não vê imagens: no lugar do print, ele recebe o texto da janela.",
+    };
+    let uses = if abilities.tools { "" } else { " Também não usa ferramentas: ele só conversa." };
+    format!("{}{sees}{uses}", provider.terms())
+}
 
 impl App {
     pub(super) fn listen_to_preferences(self: &Rc<Self>) {
@@ -21,8 +35,10 @@ impl App {
         window.on_pick_provider(self.with(|app, index: i32| app.pick_provider(index)));
         window.on_save_key(self.with(|app, key: SharedString| app.save_key(&key)));
         window.on_pick_model(self.with(|app, model: SharedString| {
-            app.settings.borrow_mut().set_model(&model);
+            let model = if model == AUTOMATIC { "" } else { model.as_str() };
+            app.settings.borrow_mut().set_model(model);
             app.settings_changed();
+            app.learn_abilities();
         }));
         window.on_pick_rice(self.with(|app, rice: SharedString| {
             app.settings.borrow_mut().rice = rice.into();
@@ -31,13 +47,29 @@ impl App {
         }));
         window.on_save_hotkey(self.with(|app, keys: SharedString| app.save_hotkey(&keys)));
         window.on_quit(self.then(App::quit));
+        window.on_open_key_page(self.then(|app| {
+            if let Some(page) = app.settings.borrow().provider.key_page() {
+                super::open_link(page);
+            }
+        }));
+        window.on_use_ollama(self.then(|app| {
+            app.pick_provider(Provider::ALL.iter().position(|one| *one == Provider::Ollama).unwrap_or(0) as i32);
+            app.window.set_in_settings(true);
+        }));
     }
 
     pub(super) fn target(&self) -> Target {
         let settings = self.settings.borrow();
+        let (model, strong) = match (settings.model(), settings.provider.pair(&self.models.borrow())) {
+            (Some(model), _) => (model.to_owned(), None),
+            (None, Some(pair)) if pair.light == pair.strong => (pair.light, None),
+            (None, Some(pair)) => (pair.light, Some(pair.strong)),
+            (None, None) => (String::new(), None),
+        };
         Target {
             provider: settings.provider,
-            model: settings.model().to_owned(),
+            model,
+            strong,
             key: self.key.borrow().clone(),
             endpoint: settings.endpoint().map(str::to_owned),
         }
@@ -46,6 +78,7 @@ impl App {
     pub(super) fn load_key(&self) {
         let provider = self.settings.borrow().provider;
         self.problem.borrow_mut().clear();
+        self.key_refused.set(false);
         self.key.replace(if provider.needs_key() {
             secrets::key_of(provider).unwrap_or_else(|error| {
                 self.problem.replace(format!("Não consegui ler a chave: {error}"));
@@ -90,7 +123,24 @@ impl App {
         }
     }
 
-    /// Asks the provider which models there are, for the settings.
+    /// When Navi opens, if there is someone to meet.
+    pub(super) fn meet_the_provider(self: &Rc<Self>) {
+        if self.window.get_ready() || !self.settings.borrow().provider.needs_key() {
+            self.load_models();
+        }
+    }
+
+    /// What the model in use can take changes what is offered and sent to it.
+    fn learn_abilities(self: &Rc<Self>) {
+        let target = self.target();
+        self.later(async move { target.abilities().await }, |app, abilities| {
+            app.abilities.set(abilities);
+            app.show_settings();
+            app.show_chips();
+        });
+    }
+
+    /// Asks the provider which models there are, for the settings and to choose among them.
     fn load_models(self: &Rc<Self>) {
         let id = self.models_asked.get() + 1;
         self.models_asked.set(id);
@@ -110,10 +160,26 @@ impl App {
             let note = match answer {
                 Ok(models) => {
                     let note = if models.is_empty() { "Nenhum modelo instalado." } else { "" };
+                    let first = models.first().cloned();
                     app.models.replace(models);
+                    // Of the ones installed here, any is better than none.
+                    if let Some(first) = first.filter(|_| app.target().model.is_empty()) {
+                        app.settings.borrow_mut().set_model(&first);
+                        app.settings_changed();
+                    }
+                    app.learn_abilities();
                     note.to_owned()
                 }
-                Err(error) => error.to_string(),
+                Err(error) => {
+                    if matches!(error, ChatError::BadKey(_)) {
+                        app.key_refused.set(true);
+                        let provider = app.settings.borrow().provider.name();
+                        app.problem.replace(format!("{provider} recusou a chave. Confira se ela foi copiada inteira."));
+                        String::new()
+                    } else {
+                        error.to_string()
+                    }
+                }
             };
             app.models_note.replace(note);
             app.show_settings();
@@ -138,26 +204,40 @@ impl App {
     pub(super) fn show_settings(&self) {
         let settings = self.settings.borrow();
         let provider = settings.provider;
-        let model = settings.model();
+        let target = self.target();
         let mut models = self.models.borrow().clone();
+        let chosen = settings.model().unwrap_or_default();
         // The list always has the model in use, even when the provider does not name it.
-        let index = models.iter().position(|name| name == model).unwrap_or_else(|| {
-            if !models.is_empty() {
-                models.insert(0, if model.is_empty() { "Escolha um modelo".to_owned() } else { model.to_owned() });
-            }
-            0
-        });
+        if !chosen.is_empty() && !models.is_empty() && !models.iter().any(|name| name == chosen) {
+            models.insert(0, chosen.to_owned());
+        }
+        if provider.pair(&models).is_some() {
+            models.insert(0, AUTOMATIC.to_owned());
+        }
+        let index = models.iter().position(|name| name == chosen).unwrap_or(0);
+        let mut note = self.models_note.borrow().clone();
+        if note.is_empty()
+            && let Some(strong) = &target.strong
+        {
+            note = format!(
+                "{} responde no dia a dia e chama o {strong} no que é difícil. Ctrl+Enter vai direto para ele.",
+                target.model
+            );
+        }
         let has_key = self.key.borrow().is_some();
-        self.window.set_ready(!model.is_empty() && (has_key || !provider.needs_key() || settings.endpoint().is_some()));
+        let may_ask = has_key || !provider.needs_key() || settings.endpoint().is_some();
+        self.window.set_ready(!target.model.is_empty() && may_ask && !self.key_refused.get());
+        self.window.set_started(settings.started);
         self.window.set_settings(SettingsView {
             provider: Provider::ALL.iter().position(|p| *p == provider).unwrap_or(0) as i32,
             needs_key: provider.needs_key(),
             has_key,
             key_place: format!("Cole a chave de API de {}", provider.name()).into(),
-            model: model.into(),
+            model: chosen.into(),
             model_index: index as i32,
             models: ModelRc::new(VecModel::from_iter(models.into_iter().map(SharedString::from))),
-            models_note: self.models_note.borrow().as_str().into(),
+            models_note: note.into(),
+            about: about(provider, self.abilities.get()).into(),
             rice: settings.rice.as_str().into(),
             hotkey: settings.hotkey.as_str().into(),
             problem: self.problem.borrow().as_str().into(),

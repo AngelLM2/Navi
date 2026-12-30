@@ -6,8 +6,9 @@ use std::sync::Arc;
 use navi_core::agent::{Decision, Question};
 use navi_core::conversation::{Part, UseState};
 use navi_core::mcp::{self, ConnectError, Connected};
+use navi_core::own::Own;
 use navi_core::tools::{Permission, ToolSource, Toolbox};
-use navi_core::{login, secrets};
+use navi_core::{login, secrets, skills};
 use slint::{ModelRc, SharedString, VecModel};
 use tokio::task::AbortHandle;
 
@@ -27,6 +28,18 @@ impl App {
         window.on_set_computer(self.with(|app, on: bool| {
             app.brake(!on);
             app.settings.borrow_mut().computer = on;
+            app.settings_changed();
+            app.show_tools();
+        }));
+        window.on_set_internet(self.with(|app, on: bool| {
+            app.brake(!on);
+            app.settings.borrow_mut().internet = on;
+            app.settings_changed();
+            app.show_tools();
+        }));
+        window.on_set_browser(self.with(|app, on: bool| {
+            app.brake(!on);
+            app.settings.borrow_mut().browser = on;
             app.settings_changed();
             app.show_tools();
         }));
@@ -189,6 +202,15 @@ impl App {
         self.window.set_tools(ToolsView {
             can_use_computer: self.computer.is_some(),
             computer: settings.computer,
+            internet: settings.internet,
+            browser: settings.browser,
+            browser_name: self.pages.browser().unwrap_or_default().into(),
+            skills: skills::all(Some(&self.skills_folder()))
+                .iter()
+                .map(|skill| skill.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+                .into(),
             servers: ModelRc::new(VecModel::from_iter(servers)),
             allowed: settings.allowed.len() as i32,
             problem: self.tools_problem.borrow().as_str().into(),
@@ -197,10 +219,26 @@ impl App {
 
     /// Every tool that is on now.
     pub(super) fn toolbox(&self) -> Toolbox {
-        let own: Vec<Arc<dyn ToolSource>> = match &self.computer {
-            Some(computer) if self.settings.borrow().computer => vec![computer.clone()],
-            _ => Vec::new(),
-        };
+        let settings = self.settings.borrow();
+        let abilities = self.abilities.get();
+        if !abilities.tools {
+            return Toolbox::default();
+        }
+        let mut own: Vec<Arc<dyn ToolSource>> = vec![Arc::new(Own {
+            memory: self.memory.clone(),
+            routines: self.routines.clone(),
+            skills: skills::all(Some(&self.skills_folder())),
+            remembers: settings.memory,
+        })];
+        if settings.internet {
+            own.push(self.internet.clone());
+        }
+        if settings.browser && self.pages.browser().is_some() {
+            own.push(self.pages.clone());
+        }
+        if let Some(computer) = self.computer.as_ref().filter(|_| settings.computer) {
+            own.push(computer.clone());
+        }
         let others: Vec<Arc<dyn ToolSource>> = self
             .servers
             .borrow()
@@ -210,7 +248,8 @@ impl App {
                 _ => None,
             })
             .collect();
-        Toolbox::new(&own, &others, self.conversation.borrow().found.clone())
+        let toolbox = Toolbox::new(&own, &others, self.conversation.borrow().found.clone());
+        if abilities.pictures { toolbox } else { toolbox.blind() }
     }
 
     pub(super) fn is_using_tools(&self) -> bool {
@@ -227,7 +266,7 @@ impl App {
             _ if question.danger.is_some() => "",
             Permission::Ask => "Sempre permitir",
             Permission::AskEachConversation => "Permitir nesta conversa",
-            Permission::Free => "",
+            Permission::Free | Permission::EachTime => "",
         };
         self.window.set_permission(PermissionView {
             title: question.title.as_str().into(),
@@ -257,7 +296,7 @@ impl App {
                 Permission::AskEachConversation => {
                     self.conversation.borrow_mut().granted.insert(question.grant);
                 }
-                Permission::Free => {}
+                Permission::Free | Permission::EachTime => {}
             }
         }
         // Nobody waits for it any more if it was stopped.

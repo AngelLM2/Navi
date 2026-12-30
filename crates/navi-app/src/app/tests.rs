@@ -160,25 +160,35 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         assert!(!window.get_look().dark);
         until("the settings", || path.exists()).await;
         let saved = Settings::load(&path).expect("saved");
-        assert_eq!((saved.rice.as_str(), saved.model()), ("sakura-dawn", "outro"));
+        assert_eq!((saved.rice.as_str(), saved.model()), ("sakura-dawn", Some("outro")));
 
         let provider = FakeProvider::new();
         let hands = navi_computer::Computer::with(|| Ok(Empty));
         let mut settings = Settings { provider: Provider::Ollama, computer: true, ..Settings::default() };
         settings.set_model("m");
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
-        let another = || {
-            App::new(settings.clone(), None, Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), None)
+        let another = |settings: &Settings, name: &str| {
+            let path = Some(folder.path().join(name).join("settings.toml"));
+            App::new(settings.clone(), path, Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), None)
                 .expect("the window")
         };
-        let with_hands =
-            App::new(settings.clone(), None, Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), Some(hands))
-                .expect("the window");
+        let with_hands = App::new(
+            settings.clone(),
+            Some(folder.path().join("maos").join("s.toml")),
+            Hotkey::new(|_| {}),
+            Runtime::new().expect("a runtime"),
+            Some(hands),
+        )
+        .expect("the window");
         uses_the_computer(with_hands.clone(), provider).await;
         let provider = FakeProvider::new();
         with_hands.settings.borrow_mut().endpoints.insert(Provider::Ollama, provider.address.clone());
         sends_what_was_chosen(with_hands, provider).await;
-        takes_servers(another()).await;
+        takes_servers(another(&settings, "servidores")).await;
+        let provider = FakeProvider::new();
+        settings.endpoints.insert(Provider::Ollama, provider.address.clone());
+        keeps_things(another(&settings, "guarda"), provider, &|| another(&settings, "guarda")).await;
+        begins_with_nobody(another(&Settings::default(), "comeco"));
 
         done.set(true);
         slint::quit_event_loop().expect("the end");
@@ -406,4 +416,127 @@ async fn takes_servers(app: Rc<App>) {
     window.invoke_remove_server(server().name);
     assert_eq!(window.get_tools().servers.row_count(), 0);
     assert!(app.settings.borrow().servers.is_empty());
+}
+
+async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() -> Rc<App>) {
+    let window = &app.window;
+    let answers = |text: &str| {
+        let (asked, mut socket) = provider.next();
+        begin(&mut socket);
+        piece(&mut socket, text, true);
+        asked
+    };
+
+    // What it was told once is there in the next conversation, and not in the middle of this one.
+    window.invoke_ask("me chame de Bia".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("Navi__remember") && asked.contains("search_web") && asked.contains("pesquisar"), "{asked}");
+    uses(&mut socket, "Navi__remember", "{\"fact\":\"Quer ser chamada de Bia\"}");
+    let asked = answers("Combinado, Bia!");
+    assert!(!asked.contains("- [1] Quer ser chamada de Bia"), "the beginning does not change halfway");
+    until("the end", || window.get_phase() == Phase::Done).await;
+    assert_eq!(window.get_memory().facts.row_count(), 1);
+    window.invoke_new_conversation();
+    window.invoke_ask("oi".into());
+    assert!(answers("Oi, Bia!").contains("- [1] Quer ser chamada de Bia"));
+    until("the end", || window.get_phase() == Phase::Done).await;
+
+    // The conversations are found, opened and gone on with.
+    window.invoke_history_opened();
+    assert_eq!(window.get_past().row_count(), 2);
+    window.invoke_look_in_history("combinado".into());
+    let past = window.get_past().row_data(0).expect("the one with that");
+    assert_eq!(
+        (window.get_past().row_count(), past.title.as_str(), past.when.as_str()),
+        (1, "me chame de Bia", "agora")
+    );
+    window.invoke_open_past(past.id.clone());
+    assert_eq!(app.exchanges.row_count(), 1);
+    assert_eq!(last(&app).blocks.row_count(), 2, "the tool and the words");
+    window.invoke_ask("e agora?".into());
+    let asked = answers("Agora é tarde.");
+    assert!(asked.contains("Combinado, Bia!"), "{asked}");
+    until("the end", || window.get_phase() == Phase::Done).await;
+    window.invoke_history_opened();
+    assert_eq!(window.get_past().row_count(), 2, "it is still the same one");
+    window.invoke_remove_past(past.id);
+    assert_eq!(window.get_past().row_count(), 1);
+
+    // A routine is only its name: nobody is asked for what is only opening.
+    window.invoke_save_routine("Começar o dia".into(), "Nada Disso, ".into(), "o que tenho hoje?".into());
+    assert_eq!((window.get_routines().routines.row_count(), window.get_routines().problem.as_str()), (1, ""));
+    window.invoke_save_routine("".into(), "x".into(), "".into());
+    assert_ne!(window.get_routines().problem, "");
+    window.invoke_new_conversation();
+    window.invoke_ask("Navi, começar o dia".into());
+    until("what it asks after opening", || app.exchanges.row_count() == 2).await;
+    let asked = answers("Nada marcado.");
+    assert!(asked.contains("o que tenho hoje?"), "{asked}");
+    until("the end", || window.get_phase() == Phase::Done && app.running.borrow().is_none()).await;
+    assert_eq!(app.exchanges.row_count(), 2);
+    let first = app.exchanges.row_data(0).expect("the routine");
+    assert_eq!(first.blocks.row_data(0).expect("a line").plain, "Abrir Nada Disso");
+    assert_eq!(first.blocks.row_count(), 2, "and that it could not");
+
+    // A question is answered out loud too.
+    window.invoke_new_conversation();
+    window.invoke_ask("crie uma rotina".into());
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Navi__save_routine", "{\"name\":\"foco\",\"open\":[\"https://a.b\"],\"ask\":\"\"}");
+    until("the question", || window.get_asking_permission()).await;
+    assert_eq!(window.get_permission().always, "", "each one is asked about");
+    app.heard("hum, talvez");
+    assert!(window.get_asking_permission() && window.get_notice().contains("sim ou não"));
+    app.heard("Pode sim.");
+    assert!(!window.get_asking_permission());
+    answers("Criada.");
+    until("the end", || window.get_phase() == Phase::Done).await;
+    assert_eq!(window.get_routines().routines.row_count(), 2);
+
+    // A model that sees nothing and uses nothing is not offered what it cannot take.
+    app.abilities.set(navi_core::chat::Abilities { pictures: false, tools: false });
+    app.show_settings();
+    assert!(
+        window.get_settings().about.contains("não vê imagens") && window.get_settings().about.contains("só conversa")
+    );
+    window.invoke_new_conversation();
+    window.invoke_ask("oi".into());
+    assert!(!answers("Oi.").contains("\"tools\""));
+    until("the end", || window.get_phase() == Phase::Done).await;
+
+    // Turned off, nothing more is kept; and all of it is still there when Navi opens again.
+    window.invoke_set_history(false);
+    let kept = window.get_memory().past;
+    window.invoke_new_conversation();
+    window.invoke_ask("segredo".into());
+    answers("Ok.");
+    until("the end", || window.get_phase() == Phase::Done).await;
+    app.show_keeps();
+    assert_eq!(window.get_memory().past, kept);
+    let again = reopened();
+    assert_eq!(again.window.get_memory().facts.row_count(), 1);
+    assert_eq!(again.window.get_routines().routines.row_count(), 2);
+    again.window.invoke_forget_all();
+    again.window.invoke_clear_history();
+    assert_eq!((again.window.get_memory().facts.row_count(), again.window.get_memory().past), (0, 0));
+}
+
+fn begins_with_nobody(app: Rc<App>) {
+    let window = &app.window;
+    assert!(!window.get_ready() || app.key.borrow().is_some(), "without a key nobody answers");
+    window.invoke_pick_provider(2);
+    let settings = window.get_settings();
+    assert!(settings.key_place.contains("Gemini") && settings.about.contains("grátis"), "{settings:?}");
+    if app.key.borrow().is_none() {
+        assert!(!window.get_ready());
+        app.key.replace(Some("k".into()));
+        app.show_settings();
+    }
+    assert!(window.get_ready() && !window.get_started());
+    let target = app.target();
+    assert_eq!((target.model.as_str(), target.strong.as_deref()), ("gemini-3.5-flash-lite", Some("gemini-helium")));
+    assert!(window.get_settings().models_note.contains("gemini-helium no que é difícil"));
+    // One picked by the person answers alone.
+    app.settings.borrow_mut().set_model("gemini-9");
+    assert_eq!((app.target().model.as_str(), app.target().strong), ("gemini-9", None));
 }

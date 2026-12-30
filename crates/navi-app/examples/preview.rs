@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AppWindow, ChipView, Exchange, PermissionView, Phase, Remedy, ServerState, ServerView, SettingsView, Speech,
-    ToolsView, VoiceModelView, VoiceView,
+    AppWindow, ChipView, Exchange, FactView, MemoryView, PastView, PermissionView, Phase, Remedy, RoutineView,
+    RoutinesView, ServerState, ServerView, SettingsView, Speech, ToolsView, VoiceModelView, VoiceView,
 };
 use navi_app::view;
 use navi_core::conversation::{Part, ToolUse, UseState};
@@ -107,8 +107,9 @@ fn settings(rice: &str) -> SettingsView {
         needs_key: true,
         has_key: true,
         key_place: "Cole a chave de API de Claude".into(),
-        model: "claude-sonnet-5-6".into(),
-        models: ModelRc::new(VecModel::from_iter([SharedString::from("claude-sonnet-5-6")])),
+        models: ModelRc::new(VecModel::from_iter([SharedString::from("Automático")])),
+        models_note: "claude-haiku-5-5 responde no dia a dia e chama o claude-sonnet-5-6 no que é difícil. Ctrl+Enter vai direto para ele.".into(),
+        about: "Paga pelo uso, direto na sua conta deles. Vê imagens.".into(),
         rice: rice.into(),
         hotkey: "Ctrl+Shift+Space".into(),
         ..SettingsView::default()
@@ -139,8 +140,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui = &studio.ui;
 
     ui.set_ready(false);
-    studio.picture(&folder.join("01-sem-chave.png"))?;
+    studio.picture(&folder.join("01-boas-vindas.png"))?;
+    ui.set_welcome_step(1);
+    ui.set_settings(SettingsView {
+        has_key: false,
+        provider: 2,
+        key_place: "Cole a chave de API de Gemini".into(),
+        about: "Tem uso grátis, com limite por dia. No grátis, o Google pode usar o que você envia para melhorar os produtos dele: não mande nada sigiloso. Vê imagens.".into(),
+        problem: "Gemini recusou a chave. Confira se ela foi copiada inteira.".into(),
+        ..settings("blink")
+    });
+    studio.picture(&folder.join("01-chave-gratis.png"))?;
+    ui.set_settings(settings("blink"));
     ui.set_ready(true);
+    studio.picture(&folder.join("02-experimente.png"))?;
+    ui.set_started(true);
     studio.picture(&folder.join("02-parado.png"))?;
     ui.set_question(
         "Como acho os maiores arquivos da pasta Downloads? Quero ver os dez primeiros, do maior para o menor".into(),
@@ -262,6 +276,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         note: note.into(),
     };
     ui.set_tools(ToolsView {
+        internet: true,
+        browser: true,
+        browser_name: "Brave".into(),
+        skills: "comparar-opcoes, escrever, estudar, pesquisar, resolver-problema".into(),
         can_use_computer: true,
         computer: true,
         servers: ModelRc::new(VecModel::from(vec![
@@ -278,5 +296,42 @@ fn main() -> Result<(), Box<dyn Error>> {
         problem: "".into(),
     });
     studio.picture(&folder.join("16-ajustes-ferramentas.png"))?;
+
+    ui.set_settings_tab(3);
+    let fact = |id, text: &str| FactView { id, text: text.into() };
+    ui.set_memory(MemoryView {
+        on: true,
+        facts: ModelRc::new(VecModel::from(vec![
+            fact(1, "Quer ser chamada de Bia"),
+            fact(2, "Estuda administração à noite e trabalha numa loja de roupas"),
+            fact(3, "Prefere respostas curtas, com exemplos"),
+        ])),
+        keeps: true,
+        past: 12,
+        problem: "".into(),
+    });
+    studio.picture(&folder.join("17-ajustes-memoria.png"))?;
+
+    ui.set_settings_tab(4);
+    let routine = |name: &str, does: &str| RoutineView { name: name.into(), does: does.into() };
+    ui.set_routines(RoutinesView {
+        routines: ModelRc::new(VecModel::from(vec![
+            routine("começar o dia", "Abre https://mail.google.com, Spotify. Pergunta “quais as notícias de hoje?”."),
+            routine("modo foco", "Abre https://www.youtube.com/results?search_query=lo-fi."),
+        ])),
+        problem: "".into(),
+    });
+    studio.picture(&folder.join("18-ajustes-rotinas.png"))?;
+
+    ui.set_in_settings(false);
+    ui.set_in_history(true);
+    let past = |title: &str, when: &str| PastView { id: "1".into(), title: title.into(), when: when.into() };
+    ui.set_past(ModelRc::new(VecModel::from(vec![
+        past("Qual o melhor celular até 1500 reais?", "há 12 min"),
+        past("Como peço reembolso de um voo cancelado?", "09:14"),
+        past("Traduza este e-mail e escreva uma resposta educada dizendo que eu aceito", "ontem"),
+        past("me explica juros compostos", "18/12"),
+    ])));
+    studio.picture(&folder.join("19-conversas.png"))?;
     Ok(())
 }

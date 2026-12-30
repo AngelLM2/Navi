@@ -1,0 +1,26 @@
+[package]
+name = "navi-browser"
+description = "A browser window of Navi's own: the browser the person has, with a profile apart."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+futures = "0.3"
+navi-core = { path = "../navi-core" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "process", "rt", "sync", "time"] }
+# Only to this computer, so without TLS.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = ["Win32_Foundation", "Win32_UI_Shell"]
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "rt-multi-thread"] }
+
+[lints]
+workspace = true

@@ -91,6 +91,26 @@ async fn asks_to_sign_in() {
     }
 }
 
+/// The real search, and the other one when the first does not answer.
+async fn searches() {
+    use navi_core::internet::{Internet, Places};
+    use navi_core::tools::ToolSource;
+    let nowhere = Places { exa: "http://127.0.0.1:9/mcp".to_owned(), ..Places::default() };
+    for (which, internet) in [("exa", Internet::default()), ("parallel", Internet::at(nowhere))] {
+        let ask = |name: &'static str, arguments: serde_json::Value| {
+            let serde_json::Value::Object(arguments) = arguments else { unreachable!() };
+            internet.call(name, arguments)
+        };
+        let query = "official site of the Slint user interface toolkit for Rust";
+        let found = ask("search_web", serde_json::json!({"query": query, "goal": "its address"})).await;
+        assert!(!found.failed && found.text.contains("slint.dev"), "{which}: {}", found.text);
+        assert!(internet.knows("https://slint.dev"), "{which}: the addresses it brought are known");
+        let read = ask("read_pages", serde_json::json!({"pages": ["https://slint.dev"], "looking_for": ""})).await;
+        assert!(!read.failed && read.text.contains("Slint"), "{which}: {}", read.text);
+        println!("ok: searches and reads with {which}");
+    }
+}
+
 #[tokio::main]
 async fn main() {
     match std::env::args().nth(1).as_deref() {
@@ -102,7 +122,10 @@ async fn main() {
             eprintln!("falta a variável TOKEN");
             std::process::exit(1);
         }
-        Some("web") => asks_to_sign_in().await,
+        Some("web") => {
+            asks_to_sign_in().await;
+            searches().await;
+        }
         _ => {
             talks_to_a_program().await;
             says_why_it_did_not_start().await;

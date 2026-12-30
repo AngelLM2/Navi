@@ -19,6 +19,7 @@ default = ["voice"]
 voice = ["dep:navi-voice"]
 
 [dependencies]
+navi-browser = { path = "../navi-browser" }
 navi-computer = { path = "../navi-computer" }
 navi-core = { path = "../navi-core" }
 navi-voice = { path = "../navi-voice", optional = true }
@@ -26,6 +27,7 @@ arboard = { version = "3", default-features = false }
 global-hotkey = "0.11"
 open = "5"
 directories = "6"
+jiff = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 # The software renderer, as in Ricing Manager: a small window that costs no GPU.

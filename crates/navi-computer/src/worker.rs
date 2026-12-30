@@ -38,7 +38,10 @@ pub(crate) fn work<H: Hands>(inbox: &mpsc::Receiver<Job>, hands: Result<H, Strin
                     let _ = answer.send(output);
                 }
             }
-            (Job::Call { answer, .. } | Job::Picture(answer), Err(why)) => {
+            (
+                Job::Call { answer, .. } | Job::Picture(answer) | Job::Reading(answer) | Job::Open(_, answer),
+                Err(why),
+            ) => {
                 let _ = answer.send(ToolOutput::failure(why.clone()));
             }
             (Job::Danger { name, arguments, answer }, Ok(desk)) => {
@@ -55,6 +58,12 @@ pub(crate) fn work<H: Hands>(inbox: &mpsc::Receiver<Job>, hands: Result<H, Strin
             }
             (Job::Picture(answer), Ok(desk)) => {
                 let _ = answer.send(desk.look(false).unwrap_or_else(ToolOutput::failure));
+            }
+            (Job::Reading(answer), Ok(desk)) => {
+                let _ = answer.send(desk.read().unwrap_or_else(ToolOutput::failure));
+            }
+            (Job::Open(what, answer), Ok(desk)) => {
+                let _ = answer.send(desk.open(&what).unwrap_or_else(ToolOutput::failure));
             }
         }
     }
@@ -151,12 +160,12 @@ impl<H: Hands> Desk<H> {
     fn judge(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         match name {
             "click" => match self.target(arguments).ok()?? {
-                Target::Element(index) => risk::of_press(self.hands.name_of(index).as_deref()),
-                Target::Place(x, y) => risk::of_press(self.hands.name_at(x, y).as_deref()),
+                Target::Element(index) => navi_core::risk::of_press(self.hands.name_of(index).as_deref()),
+                Target::Place(x, y) => navi_core::risk::of_press(self.hands.name_at(x, y).as_deref()),
             },
             "press_keys" => risk::of_keys(&keys::parse(text(arguments, "keys").ok()?).ok()?, &self.hands.focus()),
             "type_text" => risk::of_text(text(arguments, "text").ok()?, &self.hands.focus()),
-            "open" => risk::of_open(text(arguments, "what").ok()?),
+            "open" => navi_core::risk::of_open(text(arguments, "what").ok()?),
             _ => None,
         }
     }

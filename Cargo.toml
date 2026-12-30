@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/navi-core", "crates/navi-voice", "crates/navi-computer", "crates/navi-app"]
+members = ["crates/navi-core", "crates/navi-voice", "crates/navi-computer", "crates/navi-browser", "crates/navi-app"]
 
 [workspace.package]
 version = "3.0.0-alpha.1"

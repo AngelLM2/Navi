@@ -1,0 +1,385 @@
+// What the window shows before the first conversation, and the conversations from before.
+import { Theme, Metrics } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Button, IconButton, LineEdit, Pressable, Segmented } from "controls.slint";
+
+component Title inherits Text {
+    color: Theme.ink;
+    font-family: Theme.title-font;
+    font-size: Metrics.section-text;
+    font-weight: 700;
+    wrap: word-wrap;
+}
+
+component Quiet inherits Text {
+    color: Theme.dim;
+    font-size: Metrics.small-text;
+    wrap: word-wrap;
+}
+
+// One of the three ways to begin.
+component Way inherits Rectangle {
+    in property <string> title;
+    in property <string> who;
+    in property <string> about;
+    in property <string> button;
+    in property <bool> best;
+    callback chosen;
+    // The three alike, whatever is written in them.
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Metrics.card-radius;
+    border-width: root.best ? 2px : 0px;
+    border-color: Theme.accent;
+    background: Theme.panel;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        Text {
+            text: root.title;
+            color: Theme.ink;
+            font-size: 16px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.who;
+            color: Theme.accent;
+            font-size: Metrics.small-text;
+            font-weight: 600;
+        }
+
+        Quiet {
+            text: root.about;
+            vertical-stretch: 1;
+        }
+
+        Rectangle { height: 6px; }
+
+        Button {
+            text: root.button;
+            primary: root.best;
+            clicked => {
+                root.chosen();
+            }
+        }
+    }
+}
+
+export component Welcome inherits VerticalLayout {
+    in property <string> key-place;     // "Cole a chave de API de Gemini"
+    in property <string> terms;         // what using this provider means
+    in property <string> problem;
+    in property <int> provider;         // as in the settings: 0 Claude, 1 OpenAI, 2 Gemini, 3 Ollama
+    // 0: choosing; 1: a free key; 2: a paid one
+    in-out property <int> step;
+    callback pick-provider(int);
+    callback open-key-page;
+    callback save-key(string);
+    callback use-ollama;
+    padding: 24px;
+    padding-top: 20px;
+    spacing: 14px;
+    alignment: start;
+
+    if root.step == 0: VerticalLayout {
+        spacing: 4px;
+        Title { text: "Quem vai responder?"; }
+
+        Quiet {
+            text: "O Navi conversa e faz coisas por você usando uma inteligência artificial. Escolha uma; dá para trocar depois.";
+            font-size: Metrics.body-text;
+        }
+    }
+
+    if root.step == 0: HorizontalLayout {
+        spacing: 10px;
+        Way {
+            title: "Grátis";
+            who: "Gemini, do Google";
+            about: "Tem limite por dia e vê imagens. O Google pode usar o que você envia para melhorar os produtos dele.";
+            button: "Começar grátis";
+            best: true;
+            chosen => {
+                root.pick-provider(2);
+                root.step = 1;
+            }
+        }
+
+        Way {
+            title: "Sua chave";
+            who: "Claude ou OpenAI";
+            about: "Paga pelo uso, direto para eles. As perguntas simples vão para um modelo barato.";
+            button: "Usar chave";
+            chosen => {
+                root.pick-provider(0);
+                root.step = 2;
+            }
+        }
+
+        Way {
+            title: "No seu PC";
+            who: "Ollama";
+            about: "Privado e sem limite. Precisa instalar o Ollama e de um computador com bastante memória.";
+            button: "Usar o Ollama";
+            chosen => {
+                root.use-ollama();
+            }
+        }
+    }
+
+    if root.step > 0: HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.left;
+                label: "Voltar";
+                clicked => {
+                    root.step = 0;
+                }
+            }
+        }
+
+        Title {
+            text: root.step == 1 ? "Sua chave grátis do Gemini" : "Sua chave";
+            vertical-alignment: center;
+        }
+    }
+
+    if root.step == 2: Segmented {
+        model: ["Claude", "OpenAI"];
+        current-index: root.provider == 1 ? 1 : 0;
+        selected => {
+            root.pick-provider(self.current-index);
+        }
+    }
+
+    if root.step > 0: VerticalLayout {
+        spacing: 5px;
+        for what[i] in ["Abra a página e entre com a sua conta.", "Crie uma chave de API e copie.", "Volte e cole aqui embaixo."]: HorizontalLayout {
+            Text {
+                width: 24px;
+                text: (i + 1) + ".";
+                color: Theme.accent;
+                font-size: 15px;
+                font-weight: 700;
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: what;
+                color: Theme.ink;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if root.step > 0: HorizontalLayout {
+        spacing: 8px;
+        Button {
+            text: "Abrir a página";
+            icon: Icons.web;
+            primary: key.text == "";
+            clicked => {
+                root.open-key-page();
+            }
+        }
+
+        key := LineEdit {
+            input-type: InputType.password;
+            placeholder-text: root.key-place;
+            accessible-label: root.key-place;
+            accepted => {
+                save.clicked();
+            }
+        }
+
+        save := Button {
+            text: "Guardar";
+            primary: key.text != "";
+            enabled: key.text != "";
+            clicked => {
+                root.save-key(key.text);
+                key.text = "";
+            }
+        }
+    }
+
+    if root.step > 0 && root.problem != "": Text {
+        text: root.problem;
+        color: Theme.alert;
+        font-size: Metrics.body-text;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+
+    if root.step > 0: Quiet {
+        text: root.terms + " A chave fica guardada só neste computador.";
+    }
+}
+
+component Example inherits Pressable {
+    in property <string> text;
+    in property <image> icon;
+    label: root.text;
+    height: 44px;
+    ring-radius: 22px;
+    border-radius: 22px;
+    background: root.has-hover ? Theme.line : Theme.panel;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 17px;
+        padding-right: 17px;
+        spacing: 11px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                size: 17px;
+                source: root.icon;
+                color: Theme.accent;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.ink;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: AccessibleRole.none;
+        }
+    }
+}
+
+export component Examples inherits VerticalLayout {
+    in property <bool> can-speak;
+    in property <string> hotkey;
+    callback try(string);
+    padding: 24px;
+    padding-top: 18px;
+    spacing: 8px;
+    alignment: start;
+
+    Text {
+        text: "Tudo pronto. Experimente:";
+        color: Theme.dim;
+        font-size: Metrics.body-text;
+        font-weight: 600;
+    }
+
+    for example in [
+        { icon: Icons.search, text: "Pesquise os melhores fones de ouvido até 300 reais" },
+        { icon: Icons.web, text: "Abra o site da Wikipédia e procure a história do Recife" },
+        { icon: Icons.bolt, text: "Crie a rotina “modo foco”, que abre o YouTube com música lo-fi" },
+        { icon: Icons.edit, text: "Escreva uma mensagem educada pedindo para remarcar uma reunião" },
+    ]: Example {
+        text: example.text;
+        icon: example.icon;
+        clicked => {
+            root.try(example.text);
+        }
+    }
+
+    Rectangle { height: 2px; }
+
+    Quiet {
+        text: root.can-speak ? "Para falar, segure " + root.hotkey + ". Um toque chama o Navi ou esconde."
+            : root.hotkey + " chama o Navi de qualquer lugar. Para falar em vez de digitar, baixe a voz em Ajustes, na aba Voz.";
+    }
+}
+
+export struct PastView {
+    id: string,
+    title: string,
+    when: string,
+}
+
+component PastRow inherits Pressable {
+    in property <PastView> past;
+    callback remove;
+    label: root.past.title;
+    height: 48px;
+    ring-radius: 24px;
+    border-radius: 24px;
+    background: root.has-hover ? Theme.panel : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 17px;
+        padding-right: 6px;
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.past.title;
+            color: Theme.ink;
+            font-size: Metrics.body-text;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: AccessibleRole.none;
+        }
+
+        Text {
+            text: root.past.when;
+            color: Theme.dim;
+            font-size: Metrics.small-text;
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.none;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.trash;
+                label: "Apagar esta conversa";
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+}
+
+export component HistoryPage inherits VerticalLayout {
+    in property <[PastView]> past;
+    in property <bool> kept;            // the person keeps the conversations
+    in-out property <string> looking-for <=> search.text;
+    callback look(string);
+    callback open(string);
+    callback remove(string);
+    padding: 24px;
+    padding-top: 18px;
+    spacing: 4px;
+    alignment: start;
+
+    search := LineEdit {
+        icon: Icons.search;
+        placeholder-text: "Procurar nas conversas";
+        accessible-label: "Procurar nas conversas";
+        edited(text) => {
+            root.look(text);
+        }
+    }
+
+    Rectangle { height: 6px; }
+
+    for past in root.past: PastRow {
+        past: past;
+        clicked => {
+            root.open(past.id);
+        }
+        remove => {
+            root.remove(past.id);
+        }
+    }
+
+    if root.past.length == 0: Quiet {
+        text: root.looking-for != "" ? "Nenhuma conversa com isso." : root.kept ? "As conversas aparecem aqui depois da primeira resposta."
+            : "O Navi não está guardando as conversas. Dá para ligar em Ajustes, na aba Memória.";
+        font-size: Metrics.body-text;
+    }
+}

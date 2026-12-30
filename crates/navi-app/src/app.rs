@@ -1,6 +1,7 @@
 //! Navi running: what each thing the person does leads to. All of it lives in the window's thread; what
 //! takes time is elsewhere, and comes back through [`App::later`].
 
+mod keeps;
 mod preferences;
 mod speech;
 #[cfg(test)]
@@ -12,13 +13,17 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use navi_browser::Pages;
 use navi_computer::{Computer, Context};
-use navi_core::agent::{self, Decision, Event, Report};
-use navi_core::chat::{ChatError, Ending};
+use navi_core::agent::{self, Decision, Event, Report, Work};
+use navi_core::chat::{Abilities, ChatError, Ending};
 use navi_core::conversation::{Attachment, Conversation};
+use navi_core::internet::Internet;
+use navi_core::memory::Memory;
+use navi_core::routines::Routines;
 use navi_core::settings::Settings;
 use navi_core::theme::Rice;
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -40,6 +45,7 @@ const GAP: f32 = 12.0;
 const HOLD: Duration = Duration::from_millis(300);
 /// The window does not wait longer than this to know where the person was.
 const CONTEXT_WAIT: Duration = Duration::from_millis(250);
+const CLOSING: Duration = Duration::from_secs(4);
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -70,10 +76,20 @@ struct App {
     models: RefCell<Vec<String>>,
     models_note: RefCell<String>,
     models_asked: Cell<u64>,
+    /// What the model in use can take.
+    abilities: Cell<Abilities>,
+    /// The provider refused the key: until there is another, nobody answers.
+    key_refused: Cell<bool>,
     problem: RefCell<String>,
     servers: RefCell<BTreeMap<String, tools::ServerStatus>>,
     tools_problem: RefCell<String>,
     computer: Option<Arc<Computer>>,
+    internet: Arc<Internet>,
+    pages: Arc<Pages>,
+    /// Where the memory, the conversations, the routines and the skills are.
+    folder: PathBuf,
+    memory: Arc<Mutex<Memory>>,
+    routines: Arc<Mutex<Routines>>,
     /// Where the person was when they called Navi, and what of it goes with the question.
     context: RefCell<Option<Context>>,
     chosen: Cell<[bool; 2]>,
@@ -129,9 +145,13 @@ pub fn run() -> Result<(), Failure> {
     })?;
 
     app.connect_servers();
+    app.meet_the_provider();
     app.show();
     let ended = slint::run_event_loop_until_quit();
     app.voice.close();
+    let pages = app.pages.clone();
+    // A browser that does not close in time is left to the person.
+    let _ = app.runtime.block_on(async move { tokio::time::timeout(CLOSING, pages.close()).await });
     Ok(ended?)
 }
 
@@ -161,11 +181,13 @@ impl App {
         runtime: Runtime,
         computer: Option<Computer>,
     ) -> Result<Rc<Self>, Failure> {
+        let folder = keeps::folder(path.as_deref());
+        let internet = Arc::new(Internet::default());
         let app = Rc::new(Self {
             window: AppWindow::new()?,
             runtime,
             settings: RefCell::new(settings),
-            voice: speech::Voice::new(path.as_deref()),
+            voice: speech::Voice::new(&folder),
             path,
             save_later: Timer::default(),
             key: RefCell::default(),
@@ -179,10 +201,17 @@ impl App {
             models: RefCell::default(),
             models_note: RefCell::default(),
             models_asked: Cell::default(),
+            abilities: Cell::default(),
+            key_refused: Cell::default(),
             problem: RefCell::default(),
             servers: RefCell::default(),
             tools_problem: RefCell::default(),
             computer: computer.map(Arc::new),
+            pages: Arc::new(Pages::new(folder.join("navegador"), internet.clone())),
+            internet,
+            memory: Arc::new(Mutex::new(Memory::open(Some(folder.join("memoria.json"))))),
+            routines: Arc::new(Mutex::new(Routines::open(Some(folder.join("rotinas.json"))))),
+            folder,
             context: RefCell::default(),
             chosen: Cell::default(),
         });
@@ -192,6 +221,10 @@ impl App {
         Theme::get(window).set_motion(desktop::motion());
 
         window.on_ask(app.with(|app, question: SharedString| app.ask(&question)));
+        window.on_ask_harder(app.with(|app, question: SharedString| {
+            app.conversation.borrow_mut().strong = true;
+            app.ask(&question);
+        }));
         window.on_stop(app.then(App::stop));
         window.on_retry(app.then(App::retry));
         window.on_new_conversation(app.then(App::new_conversation));
@@ -209,11 +242,13 @@ impl App {
         app.listen_to_preferences();
         app.listen_to_tools();
         app.listen_to_speech();
+        app.listen_to_keeps();
 
         app.load_key();
         app.show_settings();
         app.show_tools();
         app.show_voice();
+        app.show_keeps();
         Ok(app)
     }
 
@@ -372,7 +407,9 @@ impl App {
             chips.push(ChipView { label, on: selection, is_picture: false });
         }
         if let Some(context) = context.as_ref() {
-            let label = format!("Janela: {}", context.window.title).into();
+            // To a model that sees no pictures goes what is written in it.
+            let what = if self.abilities.get().pictures { "Janela" } else { "Texto da janela" };
+            let label = format!("{what}: {}", context.window.title).into();
             chips.push(ChipView { label, on: picture, is_picture: true });
         }
         self.window.set_chips(ModelRc::new(VecModel::from(chips)));
@@ -395,6 +432,15 @@ impl App {
             return;
         }
         self.window.set_question(SharedString::new());
+        if !self.settings.borrow().started {
+            self.settings.borrow_mut().started = true;
+            self.settings_changed();
+        }
+        let routine = keeps::lock(&self.routines).called(question).cloned();
+        if let Some(routine) = routine {
+            return self.run_routine(question.trim(), routine);
+        }
+        self.internet.saw(question);
         let [selection, picture] = self.chosen.replace([false; 2]);
         let mut attachments = Vec::new();
         if let Some(context) = self.context.borrow().as_ref()
@@ -408,9 +454,14 @@ impl App {
         };
         self.window.set_phase(Phase::Waiting);
         let question = question.trim().to_owned();
-        let looking = self.later(async move { computer.picture().await }, move |app, seen| {
+        let sees = self.abilities.get().pictures;
+        let look = async move { if sees { computer.picture().await } else { computer.reading().await } };
+        let looking = self.later(look, move |app, seen| {
             app.running.take();
-            if let Some(picture) = seen.pictures.into_iter().next() {
+            if !sees && !seen.failed {
+                attachments.push(Attachment::Text { title: "window_text".to_owned(), text: seen.text });
+                app.ask_with(&question, attachments);
+            } else if let Some(picture) = seen.pictures.into_iter().next() {
                 attachments.push(Attachment::Picture { title: seen.text, picture });
                 app.ask_with(&question, attachments);
             } else {
@@ -422,7 +473,8 @@ impl App {
         self.running.replace(Some(looking));
     }
 
-    fn ask_with(self: &Rc<Self>, question: &str, attachments: Vec<Attachment>) {
+    /// The question goes up, with nothing under it yet.
+    fn begin_exchange(self: &Rc<Self>, question: &str, attachments: Vec<Attachment>) {
         self.window.set_notice(SharedString::new());
         self.conversation.borrow_mut().ask(question, attachments);
         let answer = Rc::new(VecModel::default());
@@ -435,23 +487,32 @@ impl App {
         self.answer.replace(answer);
         self.window.set_phase(Phase::Waiting);
         self.window.invoke_follow();
+    }
 
+    fn ask_with(self: &Rc<Self>, question: &str, attachments: Vec<Attachment>) {
+        self.begin_exchange(question, attachments);
         let id = self.asked.get() + 1;
         self.asked.set(id);
-        let target = self.target();
-        let messages = self.conversation.borrow().messages();
         let toolbox = self.toolbox();
         if let Some(computer) = &self.computer {
             computer.begin();
         }
-        let granted = {
-            let conversation = self.conversation.borrow();
-            self.settings.borrow().allowed.union(&conversation.granted).cloned().collect()
+        let work = {
+            let mut conversation = self.conversation.borrow_mut();
+            Work {
+                target: self.target(),
+                system: conversation.system.get_or_insert_with(|| self.told()).clone(),
+                messages: conversation.messages(),
+                toolbox,
+                granted: self.settings.borrow().allowed.union(&conversation.granted).cloned().collect(),
+                strong: conversation.strong,
+                tainted: conversation.tainted,
+            }
         };
         let (sender, mut news) = mpsc::unbounded_channel();
         let task = self.runtime.spawn(async move {
             let (events, mut happened) = mpsc::unbounded_channel();
-            let answering = agent::answer(target, messages, toolbox, granted, events);
+            let answering = agent::answer(work, events);
             tokio::pin!(answering);
             // Nobody listens any more only when Navi is closing.
             let ending = loop {
@@ -497,6 +558,7 @@ impl App {
             Event::Piece(piece) => conversation.answer(&piece),
             Event::ToolStarted(tool) => conversation.tool_started(tool),
             Event::ToolEnded(id, how) => conversation.tool_ended(id, how),
+            Event::Handed { why, model } => conversation.handed(why, &model),
             Event::Question(question) => {
                 drop(conversation);
                 self.show_question(question);
@@ -526,6 +588,8 @@ impl App {
                 let mut conversation = self.conversation.borrow_mut();
                 conversation.finish(report.work);
                 conversation.found = report.found;
+                conversation.strong = report.strong;
+                conversation.tainted |= report.tainted;
                 (String::new(), Remedy::None, view::note(report.ending))
             }
             Err(error) => (error.to_string(), view::remedy(&error), ""),
@@ -539,6 +603,9 @@ impl App {
             exchange.remedy = remedy;
             exchange.note = note.into();
         });
+        self.keep_conversation();
+        // It may have kept something.
+        self.show_keeps();
     }
 
     fn change_last(&self, change: impl FnOnce(&mut Exchange)) {
@@ -569,6 +636,7 @@ impl App {
                     exchange.waiting = false;
                     exchange.note = "Parei aqui.".into();
                 });
+                self.keep_conversation();
             }
         }
     }

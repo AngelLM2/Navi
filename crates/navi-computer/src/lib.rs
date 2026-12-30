@@ -121,6 +121,8 @@ pub(crate) enum Job {
     },
     Context(oneshot::Sender<Option<Context>>),
     Picture(oneshot::Sender<ToolOutput>),
+    Reading(oneshot::Sender<ToolOutput>),
+    Open(String, oneshot::Sender<ToolOutput>),
 }
 
 /// This computer. What it does happens in a thread of its own, one thing at a time.
@@ -165,6 +167,16 @@ impl Computer {
         self.ask(Job::Picture).await.unwrap_or_else(gone)
     }
 
+    /// What is written in that window, for a model that sees no pictures.
+    pub async fn reading(&self) -> ToolOutput {
+        self.ask(Job::Reading).await.unwrap_or_else(gone)
+    }
+
+    /// Opens an app, a page, a file or a folder that the person chose themselves.
+    pub async fn open(&self, what: String) -> ToolOutput {
+        self.ask(|answer| Job::Open(what, answer)).await.unwrap_or_else(gone)
+    }
+
     async fn ask<T>(&self, job: impl FnOnce(oneshot::Sender<T>) -> Job) -> Option<T> {
         let (answer, wait) = oneshot::channel();
         self.jobs.send(job(answer)).ok()?;
@@ -201,15 +213,18 @@ impl ToolSource for Computer {
                 json!({}),
                 &[],
             ),
-            tool(
-                "look_at_screen",
-                "Olhar a tela",
-                SEE,
-                "Takes a picture of the active window, or of the whole screen. For what read_window does not tell: \
-                 images, layout, apps it cannot read.",
-                json!({"whole_screen": {"type": "boolean"}}),
-                &[],
-            ),
+            ToolInfo {
+                pictures: true,
+                ..tool(
+                    "look_at_screen",
+                    "Olhar a tela",
+                    SEE,
+                    "Takes a picture of the active window, or of the whole screen. For what read_window does not tell: \
+                     images, layout, apps it cannot read.",
+                    json!({"whole_screen": {"type": "boolean"}}),
+                    &[],
+                )
+            },
             tool(
                 "open",
                 "Abrir",
