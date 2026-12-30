@@ -25,6 +25,11 @@ Preços vistos hoje no [Compara Aqui](https://comparaqui.com.br/melhores-fones-b
 Você vai usar mais no ônibus ou em casa?"""
 
 
+CLIENTES = [("Ana Lima", "81 99811-2030"), ("Rui Dias", "81 98722-1144"), ("Lia Souza", "11 97633-0918"),
+            ("Caio Reis", "21 96544-7781"), ("Eva Melo", "31 95455-3302"), ("Igor Paz", "41 94366-5519"),
+            ("Nina Luz", "51 93277-8840"), ("Tom Alves", "61 92188-6627")]
+
+
 def chama(nome, **argumentos):
     return {"functionCall": {"name": nome, "args": argumentos}}
 
@@ -101,6 +106,29 @@ def responde(modelo, pedido, sistema, respostas):
         if feito == 3:
             return [chama("Computador__type_text", text="Comprar: pão, leite e café")]
         return [fala("Escrevi no Notepad: “Comprar: pão, leite e café”.")]
+    if "cadastre" in pedido:
+        if feito == 0:
+            return [chama("Computador__switch_to_window", window="Notepad")]
+        if feito == 1:
+            return [chama("Computador__read_window")]
+        if feito == 2:
+            campo = re.search(r"\[\d+\] (\w+) \"([^\"]*editor[^\"]*)\"", ultima, re.I)
+            nome, tipo = (campo.group(2), campo.group(1)) if campo else ("Text editor", "")
+            passos = [
+                {"tool": "Computador__click", "arguments": {"name": nome, "kind": tipo}},
+                {"tool": "Computador__press_keys", "arguments": {"keys": "ctrl+end"}},
+                {"tool": "Computador__press_keys", "arguments": {"keys": "enter"}},
+                {"tool": "Computador__type_text", "arguments": {"text": "{nome}; {telefone}"}},
+            ]
+            return [chama("repeat", title="Cadastrar clientes", steps=passos,
+                          items=[{"nome": nome, "telefone": telefone} for nome, telefone in CLIENTES])]
+        return [fala("Pronto, Bia: os 8 clientes estão no Notepad." if "Done: 8 of 8" in ultima else f"Parou: {ultima[:300]}")]
+    if "this is the last round" in pedido:
+        return [fala("Continuo no mensal para quem chega. O anual só faz sentido para quem já conhece a loja.")]
+    if "other ais are answering" in pedido:
+        return [fala("Mensal: quem não conhece a loja não assina um ano inteiro de uma vez.")]
+    if "e o preço" in pedido:
+        return [fala("Comece com **R$ 59 por mês** e veja quem fica no terceiro mês.")]
     if "traduz" in pedido:
         return [fala("**Bom dia, a reunião mudou para as 15h.**")]
     return [fala("Oi!")]

@@ -9,6 +9,7 @@ import math
 import os
 import pathlib
 import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -80,6 +81,17 @@ def controle(nome, tipo=None, espera=12):
                         return item
         time.sleep(0.2)
     raise AssertionError(f"nao achei “{nome}” na janela")
+
+
+def mascote():
+    return auto.WindowControl(searchDepth=1, Name="Navi, mascote")
+
+
+def meio(janela):
+    """O rosto dele: no canto de baixo da janelinha, que cresce com o balao."""
+    caixa = janela.BoundingRectangle
+    na_esquerda = caixa.left < ctypes.windll.user32.GetSystemMetrics(0) // 2
+    return (caixa.left + 50 if na_esquerda else caixa.right - 50), caixa.bottom - 38
 
 
 def anda(x, y):
@@ -213,13 +225,17 @@ def cena(titulo):
 
 
 def abre_o_navi():
-    processo = subprocess.Popen([str(EXE)], env={**os.environ, "NAVI_SETTINGS": str(AJUSTES)})
-    controle("Navi", "WindowControl", 20) if False else navi().Exists(20, 0.2)
+    processo = subprocess.Popen([str(EXE)], env={**os.environ, "NAVI_SETTINGS": str(AJUSTES), "NAVI_PROGRAMS": str(PROGRAMAS)})
+    navi().Exists(20, 0.2)
     time.sleep(1.5)
     return processo
 
 
-PASTA.mkdir(parents=True, exist_ok=True)
+PROGRAMAS = PASTA / "programas"
+PROGRAMAS.mkdir(parents=True, exist_ok=True)
+# Como o npm instala no Windows: um .cmd que abre o programa de verdade.
+shutil.copy(pathlib.Path(__file__).with_name("plan.py"), PROGRAMAS / "plan.py")
+(PROGRAMAS / "claude.cmd").write_text(f'@"{sys.executable}" "%~dp0plan.py" %*\r\n', encoding="utf-8")
 endereco = brain.abre()
 # O terminal da maquina de teste nao e do Navi: fora do video.
 for janela in auto.GetRootControl().GetChildren():
@@ -246,6 +262,8 @@ processo.kill()
 processo.wait()
 texto = AJUSTES.read_text(encoding="utf-8") if AJUSTES.exists() else ""
 assert 'provider = "gemini"' in texto, texto
+texto = texto.replace("sleeps_after = 10", "sleeps_after = 1")
+assert "sleeps_after = 1\n" in texto, texto
 AJUSTES.write_text(texto + f'\n[endpoints]\ngemini = "{endereco}"\n' if "[endpoints]" not in texto
                    else texto.replace("[endpoints]", f'[endpoints]\ngemini = "{endereco}"'), encoding="utf-8")
 processo = abre_o_navi()
@@ -394,6 +412,130 @@ def conversas():
     time.sleep(1.5)
 
 
+@cena("14. Sem uso, ele vira o mascote. Dá para arrastar para onde quiser")
+def vira_mascote():
+    aperta("esc")
+    aperta("esc")
+    assert mascote().Exists(6, 0.2), "o mascote nao apareceu"
+    assert not navi().Exists(0.5, 0.1), "a janela continuou aberta"
+    na_mao = ctypes.windll.user32.GetForegroundWindow()
+    assert na_mao != mascote().NativeWindowHandle, "o mascote tomou o teclado"
+    time.sleep(2)
+    x, y = meio(mascote())
+    anda(x, y)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(0.2)
+    anda(210, 560)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(1.5)
+    x, y = meio(mascote())
+    assert abs(x - 210) < 60 and abs(y - 560) < 60, f"ele ficou em {x}, {y}"
+    print_da_tela("14-arrastado")
+    anda(x, y)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    assert navi().Exists(6, 0.2), "o clique nao abriu a janela"
+    assert not mascote().Exists(0.5, 0.1), "ficaram os dois"
+
+
+@cena("15. Ela liga o modo sem perguntas")
+def sem_perguntas():
+    aperta("ctrl", ",")
+    clica("Ferramentas", None)
+    clica("Nunca perguntar", None)
+    espera("um erro da IA ou uma página mal-intencionada")
+    time.sleep(2.5)
+    clica("Entendi, não perguntar")
+    controle("Sem perguntas. Clique para voltar a perguntar")
+    time.sleep(1)
+    aperta("esc")
+
+
+@cena("16. Uma tarefa repetitiva: 8 clientes, sozinho, contando no balão")
+def repete():
+    brain.acabou.clear()
+    aperta("ctrl", "n")
+    pede("cadastre os meus 8 clientes no Notepad, um por linha")
+    fim = time.time() + 60
+    contou = ""
+    while time.time() < fim and "Pronto, Bia: os 8" not in contou:
+        assert "Permitir" not in tudo(), "perguntou"
+        if mascote().Exists(0.2, 0.1):
+            contou += " | ".join(item.Name or "" for item, _ in auto.WalkControl(mascote(), maxDepth=6)) + "\n"
+            if "de 8" in contou and not (SAIDA / "16-contando.png").exists():
+                print_da_tela("16-contando")
+        time.sleep(0.25)
+    assert "de 8" in contou, f"nao contou no balao: {contou[-500:]}"
+    respondeu("os 8 clientes estão no Notepad")
+    bloco = auto.WindowControl(searchDepth=1, SubName="Notepad")
+    escrito = "\n".join(f"{item.Name}\n{valor(item)}" for item, _ in auto.WalkControl(bloco, maxDepth=12))
+    for nome, telefone in brain.CLIENTES:
+        assert f"{nome}; {telefone}" in escrito, f"faltou {nome}: {escrito[-500:]}"
+    time.sleep(2)
+
+
+@cena("17. Ela já assina o Claude: usa o plano dela, sem chave, e vê o limite")
+def plano():
+    aperta("ctrl", ",")
+    clica("Geral", None)
+    clica("Claude", None)
+    clica("Meu plano do Claude", None)
+    espera("Pronto. Usa o seu plano do Claude.")
+    espera("64% usado")
+    time.sleep(3)
+    print_da_tela("17-limites")
+    aperta("esc")
+    aperta("ctrl", "n")
+    pede("faz uma planilha dos meus gastos dos últimos 3 meses")
+    espera("Salvar a planilha gastos da Bia")
+    respondeu("A planilha está em Documentos")
+    achadas = list((pathlib.Path.home() / "Documents" / "Navi").glob("gastos da Bia*.csv"))
+    assert achadas and "Dezembro;900;733.9" in achadas[0].read_text(encoding="utf-8-sig"), achadas
+    time.sleep(1.5)
+
+
+@cena("18. A equipe: o Claude e o Gemini discutem, e ela lê tudo")
+def equipe():
+    aperta("ctrl", ",")
+    clica("Equipe", None)
+    espera("Ligue mais de uma IA")
+    time.sleep(1.5)
+    janela = navi().BoundingRectangle
+    anda((janela.left + janela.right) // 2, janela.bottom - 160)
+    auto.WheelDown(12)
+    time.sleep(1)
+    clica("Gemini na equipe", None)
+    time.sleep(1.5)
+    aperta("esc")
+    aperta("ctrl", "n")
+    pede("faça o Claude e o Gemini discutirem: plano mensal ou anual para o clube da loja?")
+    espera("Conversa entre Claude Code e Gemini")
+    respondeu("anual para quem já comprou**. Eu começaria assim", 90)
+    assert "Gemini: Mensal: quem não conhece" in tudo(), tudo()[-900:]
+    time.sleep(3)
+
+
+@cena("19. O limite do plano acaba: um clique e outra IA continua")
+def continua():
+    (PROGRAMAS / "acabou").touch()
+    pede("e o preço?")
+    espera("O limite do seu plano do Claude acabou. Volta: 3pm.")
+    time.sleep(2.5)
+    print_da_tela("19-limite")
+    clica("Continuar com Gemini")
+    respondeu("R$ 59 por mês")
+    espera("Agora quem responde é o Gemini")
+    time.sleep(2)
+
+
+@cena("20. Esquecido, ele dorme no canto dele")
+def dorme():
+    aperta("esc")
+    anda(700, 200)
+    assert mascote().Exists(6, 0.2), "o mascote nao apareceu"
+    time.sleep(70)
+
+
 memoria = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {processo.pid}).WorkingSet64 / 1MB"],
                          capture_output=True, text=True).stdout.strip()
 notas.append(f"memoria do Navi no fim: {memoria} MB")
@@ -401,7 +543,7 @@ processo.kill()
 gravando = False
 camera.join()
 relatorio = "\n".join(notas) + "\n\nO que chegou na IA:\n" + "\n".join(brain.visto)
-for arquivo in ("memoria.json", "rotinas.json"):
+for arquivo in ("memoria.json", "rotinas.json", "uso.json"):
     if (PASTA / arquivo).exists():
         relatorio += f"\n\n{arquivo}:\n" + (PASTA / arquivo).read_text(encoding="utf-8")
 (SAIDA / "relatorio.txt").write_text(relatorio, encoding="utf-8")

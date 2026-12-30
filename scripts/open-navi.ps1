@@ -2,6 +2,9 @@
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force prints | Out-Null
 $env:NAVI_SETTINGS = Join-Path $env:RUNNER_TEMP 'navi\settings.toml'
+# First without the character, to see what is behind the window's corners.
+New-Item -ItemType Directory -Force (Split-Path $env:NAVI_SETTINGS) | Out-Null
+"[pet]`nrest = `"hidden`"" | Set-Content $env:NAVI_SETTINGS
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -18,12 +21,18 @@ public static class Screen2 {
     [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Box box);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
-    public static IntPtr Shown(uint wanted) {
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    public static void Click(int x, int y) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
+    public static IntPtr Shown(uint wanted, string name = "Navi") {
         IntPtr found = IntPtr.Zero;
         EnumWindows((window, extra) => {
             uint process; GetWindowThreadProcessId(window, out process);
             var title = new StringBuilder(64); GetWindowText(window, title, 64);
-            if (process == wanted && IsWindowVisible(window) && title.ToString() == "Navi") { found = window; return false; }
+            if (process == wanted && IsWindowVisible(window) && title.ToString() == name) { found = window; return false; }
             return true;
         }, IntPtr.Zero);
         return found;
@@ -67,9 +76,9 @@ function Get-Work($what) {
     '{0}: {1:N2}% of one core, {2:N0} MB' -f $what, ($used / 12 * 100), ($navi.WorkingSet64 / 1MB)
 }
 
-function Wait-Shown($wanted, $what) {
+function Wait-Shown($wanted, $what, $name = 'Navi') {
     foreach ($i in 1..60) {
-        $shown = [Screen2]::Shown($navi.Id) -ne [IntPtr]::Zero
+        $shown = [Screen2]::Shown($navi.Id, $name) -ne [IntPtr]::Zero
         if ($shown -eq $wanted) { Write-Host "ok: $what"; return }
         Start-Sleep -Milliseconds 250
     }
@@ -112,6 +121,39 @@ try {
     if ($navi.HasExited) { throw 'failed: Navi closed by itself' }
     '{0:N0} MB in use' -f ($navi.WorkingSet64 / 1MB)
     '{0:N1} MB navi.exe' -f ((Get-Item target/release/navi.exe).Length / 1MB)
+} finally {
+    if (-not $navi.HasExited) { $navi.Kill() }
+}
+
+# And now as people get it: out of use, it is the character.
+$env:NAVI_SETTINGS = Join-Path $env:RUNNER_TEMP 'mascote\settings.toml'
+New-Item -ItemType Directory -Force (Split-Path $env:NAVI_SETTINGS) | Out-Null
+"[pet]`nsleeps_after = 1" | Set-Content $env:NAVI_SETTINGS
+$pet = 'Navi, mascote'
+$navi = Start-Process target/release/navi.exe -PassThru
+try {
+    Wait-Shown $true 'the window shows'
+    Start-Sleep 1
+    [Screen2]::Press(0x1B)                  # Esc
+    Wait-Shown $true 'the character comes out' $pet
+    Wait-Shown $false 'the window is gone'
+    $window = [Screen2]::Shown($navi.Id, $pet)
+    if ([Screen2]::GetForegroundWindow() -eq $window) { throw 'failed: the character took the keyboard' }
+    Start-Sleep 1
+    Save-Screen '3-mascote'
+    Get-Work 'the character, awake'
+    Start-Sleep 50
+    Save-Screen '4-mascote-dormindo'
+    Get-Work 'the character, asleep'
+    $box = New-Object Screen2+Box
+    [Screen2]::GetWindowRect($window, [ref]$box) | Out-Null
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    if ($box.Right -gt $area.Right -or $box.Bottom -gt $area.Bottom) { throw 'failed: it is out of the screen' }
+    [Screen2]::Click($box.Right - 50, $box.Bottom - 38)
+    Wait-Shown $true 'a click opens the window'
+    Wait-Shown $false 'and the character is gone' $pet
+    Start-Sleep 1
+    Save-Screen '5-aberto-do-mascote'
 } finally {
     if (-not $navi.HasExited) { $navi.Kill() }
 }

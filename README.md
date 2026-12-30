@@ -1,49 +1,63 @@
 # Navi
 
-Um assistente numa janela flutuante do Windows: aperte o atalho, pergunte, volte ao que estava fazendo.
-Feito em Rust, com a IA que você escolher.
+Um assistente que mora no canto da sua tela. Chame pelo atalho ou pela voz, peça, e volte ao que estava fazendo: ele faz.
+Feito em Rust, com a IA que você escolher, ou com várias.
 
 **Estado: 3.0.0-alpha.1.** Refeito do zero. O Navi 2, em Python, está em [`legacy/`](legacy/).
 
 ## O que faz
 
-- **Começa sem complicação**: a primeira tela deixa escolher entre grátis (Gemini), a sua chave (Claude, OpenAI) ou o
-  seu computador (Ollama), e diz quanto custa, se vê imagens e o que fazem com o que você envia
-- **Chama e some** com `Ctrl+Shift+Space` (dá para trocar), sempre por cima, no monitor em que você está
-- **Escolhe o modelo sozinho**: um leve responde no dia a dia e chama um forte no que é difícil. `Ctrl+Enter` vai direto
-  para o forte. Se um passa do limite, o outro responde
-- **Pesquisa na internet** com fontes, sem conta e sem chave (pela Exa e, se ela não responder, pela Parallel)
-- **Usa sites** numa janela própria do navegador que você tem (Chrome, Edge, Brave, Vivaldi ou Opera), com um perfil
-  separado, sem as suas contas
-- **Lembra de você** e guarda as conversas, em arquivos no seu computador que dá para ver e apagar
-- **Faz rotinas**: diga “começar o dia” e ele abre tudo de uma vez, sem gastar IA
-- **Tem habilidades** para pesquisar, comparar, escrever, resolver problemas e estudar; aceita outras em `SKILL.md`
-- **Ouve**: segure o atalho, fale e solte. A transcrição é feita no seu computador
-- **Usa ferramentas MCP**: cole o endereço, o comando ou o JSON do servidor. Com muitas ferramentas, a IA busca as que
-  precisa em vez de carregar todas
-- **Vê onde você está**: o texto selecionado e a janela vão junto da pergunta, se você marcar
+**Fica por perto**
+- É um **mascote** onde você deixar, por cima das janelas ou não. Mostra num balão o que está fazendo e dorme quando é
+  esquecido. Se preferir, é uma janela comum, ou some até ser chamado
+- **Ouve**: segure `Ctrl+Shift+Space`, fale e solte. A transcrição é feita no seu computador
+- **Lembra de você** e guarda as conversas em arquivos no seu computador, que dá para ver e apagar
+
+**Usa a sua IA**
+- **Grátis** (Gemini), pela **sua chave** (Claude, OpenAI), no **seu computador** (Ollama) ou pelo **seu plano** do Claude ou
+  do ChatGPT, com o Claude Code ou o Codex instalado. A tela diz o que cada um custa e o que faz com o que você envia
+- **Escolhe o modelo sozinho**: um leve no dia a dia, um forte no que é difícil. `Ctrl+Enter` vai direto para o forte
+- **Uma equipe**: ligue mais de uma IA e peça “o que o Gemini acha?” ou “faça o Claude e o GPT discutirem isto”
+- **Mostra os limites** de cada plano e, quando um acaba, continua com outra IA, sozinho ou num clique
+
+**Trabalha sozinho**
 - **Usa o computador**: lê janelas, clica, digita e abre apps (desligado até você ligar)
-- **Veste os nove rices** do [Ricing Manager](https://github.com/AngelLM2/RicingManagerWindows)
+- **Usa sites** numa janela própria do navegador que você tem, com um perfil separado, sem as suas contas
+- **Repete tarefas**: faz a primeira, aprende o caminho e faz as outras sem gastar IA em cada uma. Se algo muda no meio,
+  ele olha, conserta e segue de onde parou
+- **Faz mapas** dos apps e sites que conhece, para achar tudo mais rápido na próxima vez
+- **Rotinas** por nome (“começar o dia”) ou por horário (“seg a sex 08:30”, “a cada 30 min”), com o Navi aberto
+- **Pesquisa na internet** com fontes, sem conta e sem chave, e salva planilhas
+- **Ferramentas MCP**: cole o endereço, o comando ou o JSON do servidor
+- **Habilidades** para pesquisar, comparar, escrever, resolver problemas e estudar; aceita outras em `SKILL.md`
+
+E veste os nove rices do [Ricing Manager](https://github.com/AngelLM2/RicingManagerWindows).
 
 ## Quem manda é você
 
-- Cada ferramenta de MCP pede antes de rodar. Você libera uma vez, ou sempre; se ela mudar numa atualização, pede de novo.
-  Pesquisar na internet, ler páginas públicas e guardar o que você contou não pedem, mas aparecem na conversa
-- Ver a tela, usar o mouse e o teclado e usar um site pedem de novo a cada conversa
-- Endereço que não veio de você, de uma busca ou de uma página lida não é aberto sem perguntar, porque um endereço pode
-  levar dados embora. Senha, cartão e código, só você escreve
-- Depois que algo de fora entrou na conversa, guardar na memória também pergunta. Rotina nova pergunta sempre
-- Dá para responder falando: segure o atalho e diga “sim” ou “não”
-- Enviar, apagar, pagar, confirmar, apertar Enter fora de uma busca e digitar várias linhas perguntam **toda vez**, pelo
-  nome real do botão, não pelo que a IA diz. O que não dá para reconhecer também pergunta
-- O que você aprova só vale naquela janela: se você trocar de janela, não é feito
-- O atalho para na hora; `Esc` também, menos quando o navegador está na frente. Campo de senha, a IA não preenche
-- Do que você digita num site, a IA só sabe que o campo foi preenchido. Num print da página, porém, o texto aparece
-- Chaves, variáveis e o que parece segredo num comando ou endereço ficam no Gerenciador de Credenciais do Windows
+Em **Ajustes > Ferramentas** você escolhe quanto ele pergunta:
 
-Isso reduz o risco, não acaba com ele: a IA pode errar, e uma página pode tentar enganá-la. Fique olhando quando ela usar
-o computador. O navegador do Navi aceita comandos de programas deste computador enquanto está aberto: não entre nele com
-contas importantes se não confia em tudo que está instalado.
+| | Ferramenta nova | Enviar, comprar, apagar |
+|---|---|---|
+| **Perguntar** (o padrão) | pergunta | pergunta toda vez |
+| **Só o que é sério** | faz | pergunta toda vez |
+| **Nunca perguntar** | faz | faz |
+
+Em **Nunca perguntar**, um erro da IA ou uma página mal-intencionada pode enviar, comprar ou apagar algo antes de você ver.
+Um escudo vermelho na janela e um ponto vermelho no mascote lembram que está ligado; um clique no escudo desliga.
+
+Em qualquer um deles:
+- Senha, cartão e código, só você digita
+- O atalho para na hora; `Esc` também, menos quando o navegador está na frente
+- O que é sério é visto pelo nome real do botão, não pelo que a IA diz
+- Tudo o que ele faz aparece na conversa
+- Chaves ficam no Gerenciador de Credenciais do Windows. Na conta do seu plano você entra no programa do dono dela: o Navi
+  não vê a senha
+
+Perguntando, ele também confere endereços que não vieram de você nem de uma busca (um endereço pode levar dados embora) e o
+que uma página tentar pôr na memória. Isso reduz o risco, não acaba com ele: fique olhando quando ele usar o computador. O
+navegador do Navi aceita comandos de programas deste computador enquanto está aberto: não entre nele com contas importantes
+se não confia em tudo que está instalado.
 
 ## Compilar
 
@@ -65,7 +79,7 @@ cargo run -p navi-app --example preview -- prints   # desenha as telas em PNG, s
 | `Enter` / `Shift+Enter` | envia / pula linha |
 | `Ctrl+Enter` | envia direto para o modelo forte |
 | `Ctrl+H` | conversas guardadas |
-| `Esc` | recusa, para, fecha os ajustes ou esconde a janela |
+| `Esc` | recusa, para, fecha os ajustes ou volta a ser o mascote |
 | `Ctrl+N` | nova conversa |
 | `Ctrl+,` | ajustes |
 
@@ -84,12 +98,15 @@ openai = "http://localhost:1234/v1/"
 
 | Pasta | O que é |
 |---|---|
-| `crates/navi-core` | conversa, provedores, MCP, permissões, ajustes e cores; não conhece janela nem Windows |
-| `crates/navi-voice` | microfone, modelos de voz e transcrição |
-| `crates/navi-computer` | ver e usar o computador; o que é do Windows está em `src/windows.rs` |
-| `crates/navi-browser` | usar sites no navegador da pessoa, pelo protocolo DevTools |
-| `.github/simulacao` | uma pessoa usando o Navi num Windows de verdade, com vídeo; só a IA é um roteiro |
-| `crates/navi-app` | a janela |
+| `crates/navi-app` | a janela, o mascote e as telas |
+| `crates/navi-core` | a IA, as ferramentas, as permissões e o que fica guardado; não conhece janela nem Windows |
+| `crates/navi-computer` | ver e usar as janelas do Windows |
+| `crates/navi-browser` | usar sites no navegador da pessoa |
+| `crates/navi-voice` | microfone e transcrição |
+| `scripts` | o que abre o Navi num Windows de verdade e confere, com vídeo |
+| `docs` | [como tudo se encaixa](docs/ARQUITETURA.md) |
+
+Quer mexer? Comece por [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licença
 

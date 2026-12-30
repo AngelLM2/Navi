@@ -1,7 +1,14 @@
-# A person using navi.exe on a real Windows, on video: scripts/simulation.
+# A person using navi.exe on a real Windows, on video: scripts/simulation. It comes after each build; and by
+# itself, with the last program that was built, when only the person changed.
 name: Simulation
 
 on:
+  workflow_call:
+    inputs:
+      built-here:
+        description: The program is of this very run
+        type: boolean
+        default: true
   push:
     branches: [navi-3]
     paths: ["scripts/simulation/**", ".github/workflows/simulation.yml"]
@@ -11,33 +18,51 @@ permissions:
   actions: read
 
 concurrency:
-  group: simulation-${{ github.ref }}
+  group: simulation-${{ github.ref }}-${{ inputs.built-here }}
   cancel-in-progress: true
 
 jobs:
-  bia:
+  person:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v7
+      - name: Is there a program of this commit still to come?
+        id: wait
+        if: ${{ !inputs.built-here }}
+        shell: bash
+        run: |
+          if gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '.files[].filename' | grep -qvE '^(scripts/simulation/|\.github/workflows/simulation\.yml)'; then
+            echo "later=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.built-here }}
+        with:
+          name: navi-windows
+          path: exe
       - name: The last program that was built
+        if: ${{ !inputs.built-here && steps.wait.outputs.later != 'true' }}
         shell: bash
         run: |
           run=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=navi-windows&per_page=100" --jq '.artifacts | sort_by(.created_at) | last | .workflow_run.id')
           echo "from run $run"
           gh run download "$run" -n navi-windows -D exe
-      - run: pip install --quiet uiautomation pillow imageio-ffmpeg
+      - name: What the person needs
+        if: ${{ steps.wait.outputs.later != 'true' }}
+        run: pip install --quiet uiautomation pillow imageio-ffmpeg
       - name: A larger screen
+        if: ${{ steps.wait.outputs.later != 'true' }}
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1440 -Height 900 -Force
       - name: Bia
+        if: ${{ steps.wait.outputs.later != 'true' }}
         run: python scripts/simulation/person.py exe/navi.exe
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && steps.wait.outputs.later != 'true' }}
         with:
           name: simulation
           path: simulation

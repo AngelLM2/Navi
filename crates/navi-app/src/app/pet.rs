@@ -338,7 +338,9 @@ impl App {
 
     fn run_what_is_due(self: &Rc<Self>) {
         let speaking = self.window.get_speech() != Speech::None;
-        if self.running.borrow().is_some() || speaking || !self.window.get_ready() && self.window.get_started() {
+        // What the person is writing now is not taken from under them.
+        let writing = self.is_in_front() && !self.window.get_question().is_empty();
+        if self.running.borrow().is_some() || speaking || writing {
             return;
         }
         let now = jiff::ZonedDateTime::now();

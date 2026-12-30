@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -141,3 +142,10 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  person:
+    needs: build
+    if: ${{ github.event_name == 'push' }}
+    uses: ./.github/workflows/simulation.yml
+    with:
+      built-here: true
