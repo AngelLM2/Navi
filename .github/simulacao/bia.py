@@ -164,6 +164,20 @@ def na_frente():
     time.sleep(0.8)
 
 
+def sossega():
+    """Se a cena de antes deixou algo no meio, ela recusa e para."""
+    for _ in range(4):
+        botoes = [item for item, _ in auto.WalkControl(navi(), maxDepth=40) if item.ControlTypeName == "ButtonControl"]
+        nomes = [item.Name for item in botoes]
+        if "Não" in nomes:
+            clica("Não")
+        elif "Parar" in nomes:
+            clica("Parar")
+        else:
+            return
+        time.sleep(0.8)
+
+
 def tudo():
     janela = navi()
     if not janela.Exists(0.5, 0.1):
@@ -185,6 +199,7 @@ def cena(titulo):
         inicio = time.time()
         try:
             na_frente()
+            sossega()
             faz()
             notas.append(f"ok    {titulo} ({time.time() - inicio:.0f} s)")
         except Exception as erro:
@@ -382,8 +397,9 @@ processo.kill()
 gravando = False
 camera.join()
 relatorio = "\n".join(notas) + "\n\nO que chegou na IA:\n" + "\n".join(cerebro.visto)
-relatorio += "\n\nMemoria guardada:\n" + (PASTA / "memoria.json").read_text(encoding="utf-8")
-relatorio += "\n\nRotinas:\n" + (PASTA / "rotinas.json").read_text(encoding="utf-8")
+for arquivo in ("memoria.json", "rotinas.json"):
+    if (PASTA / arquivo).exists():
+        relatorio += f"\n\n{arquivo}:\n" + (PASTA / arquivo).read_text(encoding="utf-8")
 (SAIDA / "relatorio.txt").write_text(relatorio, encoding="utf-8")
 sys.stdout.reconfigure(encoding="utf-8")
 print(relatorio)
