@@ -221,6 +221,10 @@ def abre_o_navi():
 
 PASTA.mkdir(parents=True, exist_ok=True)
 endereco = cerebro.abre()
+# O terminal da maquina de teste nao e do Navi: fora do video.
+for janela in auto.GetRootControl().GetChildren():
+    if janela.ControlTypeName == "WindowControl" and "hosted-compute-agent" in janela.Name:
+        ctypes.windll.user32.ShowWindow(janela.NativeWindowHandle, 6)
 camera = threading.Thread(target=filma)
 camera.start()
 time.sleep(1)
