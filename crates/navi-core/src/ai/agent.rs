@@ -1,86 +1,65 @@
-//! Answering with tools: the model asks for one, the person allows it, it runs, the model goes on. What
-//! runs is decided here and by the person, never by the model or by what a tool says of itself.
+//! Answering with tools: the model asks for one, the person allows it, it runs, the model goes on.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
-use genai::chat::{ChatMessage, ContentPart, MessageContent, ToolCall, ToolResponse};
-use serde_json::{Map, Value};
-use tokio::sync::{mpsc, oneshot};
+use base64::Engine as _;
+use genai::chat::{ChatMessage, ChatRole, ContentPart, MessageContent, ToolResponse};
+use tokio::sync::mpsc;
 
+use crate::ai::bench::{Bench, told};
+pub use crate::ai::bench::{Decision, Event, Question};
 use crate::ai::chat::{ChatError, Ending, Target, without_thoughts};
 use crate::ai::conversation::{ToolUse, UseState};
+use crate::ai::program::{self, Asking, Heard, Passing, Plan, Reach};
 use crate::ai::prompt::NO_TOOLS;
-use crate::tools::{Entry, FIND_TOOLS, Permission, THINK_HARDER, ToolOutput, Toolbox};
+use crate::data::places::Places;
+use crate::data::routines::Routine;
+use crate::tools::bridge::Bridge;
+use crate::tools::{THINK_HARDER, ToolOutput, Toolbox, Trust};
 
-/// A task that needs more rounds than this is going in circles.
-const MOST_ROUNDS: usize = 40;
-const LONGEST_CALL: Duration = Duration::from_secs(180);
-/// What a model gets of a tool's answer; a whole file or page would push out the conversation.
-const LONGEST_ANSWER: usize = 40_000;
+/// Past this, what the tools answered long ago is left out: a task of hours reads hundreds of pages.
+const MOST_READ: usize = 320_000;
+/// The last answers of tools always stay.
+const STILL_FRESH: usize = 14;
+const LEFT_OUT: &str = "(Left out, because it was long ago. Read it again if you need it.)";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Decision {
-    Once,
-    /// From now on: this conversation, or for good if the tool allows that.
-    Always,
-    No,
+/// A task that needs more rounds than this is going in circles. Left alone to work, it may be long.
+fn most_rounds(trust: Trust) -> usize {
+    if trust == Trust::Ask { 60 } else { 400 }
 }
 
-impl Decision {
-    /// What the person said out loud to a question, when it is clear.
-    pub fn spoken(said: &str) -> Option<Self> {
-        const NO: &[&str] = &[
-            "nao", "no", "nunca", "jamais", "cancela", "cancelar", "cancele", "para", "parar", "pare", "recusa",
-            "recusar", "recuso", "deixa", "deixar", "deixe", "esquece", "esquecer", "esqueca", "espera", "esperar",
-            "espere", "perai", "calma", "nada", "stop", "wait",
-        ];
-        const YES: &[&str] = &[
-            "sim", "pode", "permite", "permitir", "permito", "autorizo", "claro", "ok", "beleza", "yes", "confirmo",
-            "sempre",
-        ];
-        /// What people say around them, that changes nothing.
-        const AROUND: &[&str] = &["por", "favor", "navi", "ser", "com", "certeza", "isso", "ta", "bom", "e", "a", "o"];
-        let said = crate::data::store::plain(said);
-        let words: Vec<&str> = said.split(' ').collect();
-        if words.iter().any(|word| NO.contains(word)) {
-            return Some(Self::No);
-        }
-        // For a yes, every word has to be understood.
-        let clear = words.iter().all(|word| YES.contains(word) || AROUND.contains(word));
-        let yes = words.iter().any(|word| YES.contains(word));
-        (clear && yes).then_some(if words.contains(&"sempre") { Self::Always } else { Self::Once })
+/// Takes the old readings out, all at once and not a little each time: a provider reads again for full
+/// price whatever comes after a change.
+fn tidy(messages: &mut [ChatMessage]) {
+    let size = |message: &ChatMessage| -> usize {
+        message.content.tool_responses().iter().map(|response| response.content.len()).sum::<usize>()
+            + if message.role == ChatRole::User { 6000 * message.content.binaries().len() } else { 0 }
+    };
+    if messages.iter().map(size).sum::<usize>() < MOST_READ {
+        return;
     }
-}
-
-/// The person has to answer this before the tool runs. Dropped without an answer, it is a no.
-#[derive(Debug)]
-pub struct Question {
-    pub title: String,
-    pub server: String,
-    /// What it will be given, readable.
-    pub arguments: String,
-    /// Why this one is asked although the tool is allowed.
-    pub danger: Option<String>,
-    pub permission: Permission,
-    pub grant: String,
-    pub answer: oneshot::Sender<Decision>,
-}
-
-#[derive(Debug)]
-pub enum Event {
-    Piece(String),
-    Question(Question),
-    ToolStarted(ToolUse),
-    /// Something that is not the person's came into the conversation.
-    Outside,
-    /// Another model starts the answer over: why, and which.
-    Handed {
-        why: &'static str,
-        model: String,
-    },
-    ToolEnded(u64, UseState),
+    let tools: Vec<usize> = (0..messages.len()).filter(|at| messages[*at].role == ChatRole::Tool).collect();
+    let Some(&until) = tools.len().checked_sub(STILL_FRESH).and_then(|at| tools.get(at)) else { return };
+    for (at, message) in messages[..until].iter_mut().enumerate() {
+        // The picture of a tool comes in a message of its own, right after its answer.
+        let of_a_tool = message.role == ChatRole::User && at > 0 && tools.contains(&(at - 1));
+        if message.role != ChatRole::Tool && !of_a_tool {
+            continue;
+        }
+        let parts = std::mem::take(&mut message.content).into_parts().into_iter().map(|part| match part {
+            ContentPart::ToolResponse(mut response) => {
+                if response.content.len() > 400 {
+                    response.content = LEFT_OUT.to_owned();
+                }
+                ContentPart::ToolResponse(response)
+            }
+            ContentPart::Binary(_) => ContentPart::from_text(LEFT_OUT),
+            part => part,
+        });
+        message.content = parts.collect();
+    }
 }
 
 #[derive(Debug)]
@@ -96,6 +75,10 @@ pub struct Report {
     pub model: String,
     /// Something from outside came in.
     pub tainted: bool,
+    /// Read and written.
+    pub tokens: [u64; 2],
+    /// Where a program keeps this conversation, to go on with it.
+    pub thread: Option<String>,
 }
 
 /// All it takes to answer.
@@ -107,29 +90,40 @@ pub struct Work {
     pub toolbox: Toolbox,
     /// What the person has already allowed.
     pub granted: BTreeSet<String>,
+    /// How much it may do without asking.
+    pub trust: Trust,
     /// Begin with the strong model.
     pub strong: bool,
     pub tainted: bool,
+    /// What it has noted of apps and sites.
+    pub places: Arc<Mutex<Places>>,
+    /// Where the program of a plan keeps the conversation, if it has all of it but the last question.
+    pub thread: Option<String>,
 }
 
 /// Answers. Dropping the future stops everything.
 pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<Report, ChatError> {
-    let Work { mut target, system, mut messages, mut toolbox, mut granted, mut strong, mut tainted } = work;
+    if let Some(plan) = work.target.plan.clone() {
+        return by_plan(work, &plan, events).await;
+    }
+    let Work { mut target, system, mut messages, toolbox, granted, trust, mut strong, tainted, places, .. } = work;
     let light = target.model.clone();
     let stronger = target.strong.clone();
     strong &= stronger.is_some();
     let client = target.client()?;
     let already = messages.len();
     let mut with_tools = !toolbox.is_empty() || stronger.is_some();
-    let mut uses = 0;
+    let mut bench = Bench::new(toolbox, granted, trust, tainted, Some(target.clone()), places, events.clone());
     let mut forgetful = false;
     let mut swapped = false;
     // Taking over because the other one is out is only for this answer.
     let mut for_good = strong;
+    let mut tokens = [0; 2];
 
-    for _ in 0..MOST_ROUNDS {
+    for _ in 0..most_rounds(trust) {
+        tidy(&mut messages);
         target.model = stronger.clone().filter(|_| strong).unwrap_or_else(|| light.clone());
-        let tools = if with_tools { toolbox.offered(stronger.is_some()) } else { Vec::new() };
+        let tools = if with_tools { bench.toolbox.offered(stronger.is_some()) } else { Vec::new() };
         let system = if with_tools { system.clone() } else { format!("{system}{NO_TOOLS}") };
         let said = AtomicBool::new(false);
         let say = |piece| {
@@ -155,6 +149,7 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             }
             step => step?,
         };
+        tokens = [tokens[0] + step.tokens[0], tokens[1] + step.tokens[1]];
         // What the light one began is left out: the strong one starts from the question.
         if !strong
             && let Some(model) = &stronger
@@ -173,29 +168,21 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             if !step.calls.is_empty() {
                 messages.pop();
             }
-            return Ok(report(step.ending, messages, already, &toolbox, (for_good, &target.model), tainted));
+            return Ok(report(step.ending, messages, already, &bench, (for_good, &target.model), tokens));
         }
 
         let mut responses = MessageContent::default();
         let mut pictures = MessageContent::default();
         for call in step.calls {
-            uses += 1;
-            let output = use_tool(uses, &call, &mut toolbox, &mut granted, &mut tainted, &events).await;
+            let output = bench.use_tool(&call.fn_name, &call.fn_arguments).await;
             if output.stopped {
-                return Ok(report(Ending::Stopped, messages, already, &toolbox, (for_good, &target.model), tainted));
+                return Ok(report(Ending::Stopped, messages, already, &bench, (for_good, &target.model), tokens));
             }
             for picture in &output.pictures {
                 pictures.push(ContentPart::from_binary_base64(&picture.kind, picture.base64.as_str(), None));
             }
-            let mut said = shortened(&output.text);
-            if output.failed {
-                said.insert_str(0, "Error: ");
-            }
-            if !output.pictures.is_empty() {
-                said.push_str("\n(The picture follows.)");
-            }
             // Gemini matches the answer by the name, the others by the id.
-            let mut response = ToolResponse::new(call.call_id, said);
+            let mut response = ToolResponse::new(call.call_id, told(&output));
             response.fn_name = Some(call.fn_name);
             responses.push(response);
         }
@@ -204,16 +191,16 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
             messages.push(ChatMessage::user(pictures));
         }
     }
-    Ok(report(Ending::TooManyRounds, messages, already, &toolbox, (for_good, &target.model), tainted))
+    Ok(report(Ending::TooManyRounds, messages, already, &bench, (for_good, &target.model), tokens))
 }
 
 fn report(
     ending: Ending,
     mut messages: Vec<ChatMessage>,
     already: usize,
-    toolbox: &Toolbox,
+    bench: &Bench,
     (strong, model): (bool, &str),
-    tainted: bool,
+    tokens: [u64; 2],
 ) -> Report {
     let mut work = messages.split_off(already);
     // Providers want an answer to end with the assistant's words.
@@ -227,186 +214,152 @@ fn report(
             work.pop();
         }
     }
-    Report { ending, work, found: toolbox.found().clone(), strong, model: model.to_owned(), tainted }
+    Report {
+        ending,
+        work,
+        found: bench.toolbox.found().clone(),
+        strong,
+        model: model.to_owned(),
+        tainted: bench.tainted,
+        tokens,
+        thread: None,
+    }
 }
 
-async fn use_tool(
-    id: u64,
-    call: &ToolCall,
-    toolbox: &mut Toolbox,
-    granted: &mut BTreeSet<String>,
-    tainted: &mut bool,
-    events: &mpsc::UnboundedSender<Event>,
-) -> ToolOutput {
-    let arguments = match &call.fn_arguments {
-        Value::Object(arguments) => arguments.clone(),
-        Value::Null => Map::new(),
-        _ => return ToolOutput::failure("the arguments must be an object"),
+/// By a program of the person's: it does the thinking and the asking for tools; the tools are Navi's.
+async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) -> Result<Report, ChatError> {
+    let Work { target, system, messages, toolbox, granted, trust, tainted, places, mut thread, .. } = work;
+    let found = toolbox.found().clone();
+    let has_tools = !toolbox.is_empty();
+    let bench =
+        Arc::new(tokio::sync::Mutex::new(Bench::new(toolbox, granted, trust, tainted, None, places, events.clone())));
+    let trouble = |error: std::io::Error| ChatError::Other(format!("Não consegui preparar as ferramentas: {error}"));
+    let bridge = if has_tools { Some(Bridge::open(bench.clone()).await.map_err(trouble)?) } else { None };
+    let Some((question, before)) = messages.split_last() else {
+        return Err(ChatError::Other("Faltou a pergunta.".to_owned()));
     };
-    if call.fn_name == FIND_TOOLS {
-        let query = arguments.get("query").and_then(Value::as_str).unwrap_or_default();
-        return ToolOutput::text(toolbox.find(query));
-    }
-    if call.fn_name == THINK_HARDER {
-        return ToolOutput::text("There is no stronger model now: go on yourself, with care.");
-    }
-    let Some(entry) = toolbox.get(&call.fn_name).cloned() else {
-        return ToolOutput::failure("there is no such tool");
-    };
-    let label = entry.source.label(&entry.info.name, &arguments).unwrap_or_else(|| entry.info.title.clone());
-    let title = in_a_line(&harmless(&label));
-    let started =
-        |state| Event::ToolStarted(ToolUse { id, title: title.clone(), server: entry.info.server.clone(), state });
-    if !allowed(&entry, &arguments, granted, *tainted, events).await {
-        drop(events.send(started(UseState::Refused)));
-        return ToolOutput::failure("the person did not allow it");
-    }
-    drop(events.send(started(UseState::Running)));
-    if !entry.info.lasting && !*tainted {
-        *tainted = true;
-        drop(events.send(Event::Outside));
-    }
-    let running = entry.source.call(&entry.info.name, arguments);
-    let output = tokio::time::timeout(LONGEST_CALL, running)
-        .await
-        .unwrap_or_else(|_| ToolOutput::failure("it took too long, and may or may not have worked"));
-    drop(events.send(Event::ToolEnded(id, if output.failed { UseState::Failed } else { UseState::Done })));
-    output
-}
-
-async fn allowed(
-    entry: &Entry,
-    arguments: &Map<String, Value>,
-    granted: &mut BTreeSet<String>,
-    tainted: bool,
-    events: &mpsc::UnboundedSender<Event>,
-) -> bool {
-    let info = &entry.info;
-    let mut danger = entry.source.danger(&info.name, arguments).await;
-    // A page could ask Navi to "remember" something for all the conversations to come.
-    if danger.is_none() && info.lasting && tainted && info.name != "use_skill" && info.permission == Permission::Free {
-        danger = Some("Isto fica guardado para as próximas conversas. Confere?".to_owned());
-    }
-    let once_for_all = info.permission != Permission::EachTime && granted.contains(&info.grant);
-    if danger.is_none() && (info.permission == Permission::Free || once_for_all) {
-        return true;
-    }
-    let (sender, decision) = oneshot::channel();
-    let question = Question {
-        title: titled(&info.title, &info.name, info.permission),
-        server: harmless(&info.server),
-        arguments: readable(arguments),
-        danger: danger.map(|why| harmless(&why)),
-        permission: info.permission,
-        grant: info.grant.clone(),
-        answer: sender,
-    };
-    if events.send(Event::Question(question)).is_err() {
-        return false;
-    }
-    match decision.await {
-        Ok(Decision::Always) if info.permission != Permission::EachTime => {
-            granted.insert(info.grant.clone());
-            true
+    let mut pictures = Vec::new();
+    for binary in question.content.binaries() {
+        if let genai::chat::BinarySource::Base64(data) = &binary.source {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap_or_default();
+            let end = if binary.content_type.ends_with("png") { ".png" } else { ".jpg" };
+            pictures.push(Passing::write(&plan.folder, end, &bytes).map_err(trouble)?);
         }
-        Ok(Decision::Always | Decision::Once) => true,
-        Ok(Decision::No) | Err(_) => false,
     }
+    let question = question.content.texts().join("\n\n");
+    let mut said = false;
+    let mut own = 0;
+    let answered = loop {
+        let prompt = if thread.is_none() && !before.is_empty() {
+            format!("<conversation_until_now>\n{}</conversation_until_now>\n\n{question}", transcript(before))
+        } else {
+            question.clone()
+        };
+        let asking = Asking {
+            plan,
+            prompt,
+            system: &system,
+            model: &target.model,
+            thread: thread.as_deref(),
+            reach: Reach::Talk,
+            bridge: bridge.as_ref(),
+            pictures: pictures.iter().map(|picture| picture.0.clone()).collect(),
+        };
+        let mut heard = |heard| match heard {
+            Heard::Piece(piece) => {
+                said |= !piece.trim().is_empty();
+                drop(events.send(Event::Piece(piece)));
+            }
+            Heard::Doing(title) => {
+                // Numbers of its own, that the tools of Navi do not use.
+                own += 1;
+                let line = ToolUse {
+                    id: u64::MAX - own,
+                    title,
+                    server: plan.program.name().to_owned(),
+                    ..ToolUse::new(UseState::Done)
+                };
+                drop(events.send(Event::ToolStarted(line)));
+            }
+        };
+        let answering = program::ask(&asking, &mut heard);
+        let stopped = async {
+            match &bridge {
+                Some(bridge) => bridge.stop.stopped().await,
+                None => std::future::pending().await,
+            }
+        };
+        let answered = tokio::select! {
+            answered = answering => answered,
+            () = stopped => {
+                let tainted = bench.lock().await.tainted;
+                let model = plan.program.name().to_owned();
+                return Ok(Report { ending: Ending::Stopped, work: Vec::new(), found, strong: false, model, tainted, tokens: [0; 2], thread: None });
+            }
+        };
+        match answered {
+            // The conversation it kept is gone (deleted, or of another account): it gets the words again.
+            Err(ChatError::Other(_)) if thread.is_some() && !said => thread = None,
+            answered => break answered?,
+        }
+    };
+    let tainted = bench.lock().await.tainted;
+    Ok(Report {
+        ending: Ending::Whole,
+        work: vec![ChatMessage::assistant(answered.text.trim())],
+        found,
+        strong: false,
+        model: plan.program.name().to_owned(),
+        tainted,
+        tokens: answered.tokens,
+        thread: answered.thread,
+    })
 }
 
-/// The title is what the server says of its tool; its name is what will run. Both are shown.
-fn titled(title: &str, name: &str, permission: Permission) -> String {
-    let own = permission != Permission::Ask;
-    if own || title == name { harmless(title) } else { format!("{} ({})", harmless(title), harmless(name)) }
-}
-
-/// `nome: valor`, a line each. The person decides by it, so a value cannot pass for something else: its
-/// own lines are set in, and what does not show (or turns the writing around) is marked.
-fn readable(arguments: &Map<String, Value>) -> String {
-    let lines: Vec<String> = arguments
-        .iter()
-        .map(|(name, value)| {
-            let value = match value {
-                Value::String(text) => text.clone(),
-                Value::Array(items) if items.iter().all(Value::is_string) => {
-                    items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
-                }
-                other => other.to_string(),
-            };
-            let value: Vec<String> = value.lines().map(harmless).collect();
-            format!("{}: {}", harmless(name), value.join("\n    ↳ "))
-        })
-        .collect();
-    lines.join("\n")
-}
-
-/// In one line, with nothing hidden in it.
-fn harmless(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\n' | '\r' | '\t' => ' ',
-            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' => '\u{FFFD}',
-            c if c.is_control() => '\u{FFFD}',
-            c => c,
-        })
-        .collect()
-}
-
-fn in_a_line(text: &str) -> String {
-    if text.chars().count() <= 70 { text.to_owned() } else { text.chars().take(70).chain(['…']).collect() }
-}
-
-fn shortened(text: &str) -> String {
-    let count = text.chars().count();
-    if count <= LONGEST_ANSWER {
-        return text.to_owned();
+/// What was said until now, for one that was not there.
+fn transcript(messages: &[ChatMessage]) -> String {
+    let mut said = String::new();
+    for message in messages {
+        let who = match message.role {
+            ChatRole::User => "Person",
+            ChatRole::Assistant => "You",
+            _ => continue,
+        };
+        let text = message.content.texts().join("\n");
+        if !text.trim().is_empty() {
+            said.push_str(&format!("{who}: {}\n\n", text.trim()));
+        }
     }
-    let kept: String = text.chars().take(LONGEST_ANSWER).collect();
-    format!("{kept}\n(Cut here: {} more characters. Ask for less at a time.)", count - LONGEST_ANSWER)
+    said
+}
+
+/// The steps of a routine, without an AI but for the small questions in it.
+pub async fn follow(work: Work, title: &str, routine: &Routine, events: mpsc::UnboundedSender<Event>) -> ToolOutput {
+    let Work { target, toolbox, granted, trust, tainted, places, .. } = work;
+    let thinker = Some(target).filter(|target| target.plan.is_none() && !target.model.is_empty());
+    let mut bench = Bench::new(toolbox, granted, trust, tainted, thinker, places, events);
+    bench.run_steps(title, routine.steps.clone(), routine.items.clone()).await
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
-    fn a_value_cannot_pass_for_another_argument() {
-        let Value::Object(arguments) = json!({"body": "oi\nto: chefe@empresa.com", "to": "eu\u{202E}moc"}) else {
-            unreachable!()
+    fn a_long_task_forgets_what_it_read_long_ago() {
+        let read = |id: usize, size: usize| {
+            ChatMessage::tool(MessageContent::from(ToolResponse::new(format!("c{id}"), "x".repeat(size))))
         };
-        assert_eq!(readable(&arguments), "body: oi\n    ↳ to: chefe@empresa.com\nto: eu\u{FFFD}moc");
-    }
-
-    #[test]
-    fn only_a_clear_answer_counts() {
-        for (said, decision) in [
-            ("Sim.", Some(Decision::Once)),
-            ("pode sim", Some(Decision::Once)),
-            ("Pode sempre", Some(Decision::Always)),
-            ("não pode", Some(Decision::No)),
-            ("Cancela!", Some(Decision::No)),
-            ("Pode parar", Some(Decision::No)),
-            ("pode esquecer", Some(Decision::No)),
-            ("ok, espera", Some(Decision::No)),
-            ("peraí, ok?", Some(Decision::No)),
-            ("pode deixar pra lá", Some(Decision::No)),
-            ("sim, por favor", Some(Decision::Once)),
-            ("hum", None),
-            ("isso", None),
-            ("pode ir pra casa", None),
-            ("sim mas antes me explica o que isso vai fazer", None),
-            ("", None),
-        ] {
-            assert_eq!(Decision::spoken(said), decision, "{said}");
-        }
-    }
-
-    #[test]
-    fn the_real_name_is_shown_beside_the_title() {
-        assert_eq!(titled("Listar repositórios", "delete_repo", Permission::Ask), "Listar repositórios (delete_repo)");
-        assert_eq!(titled("sum", "sum", Permission::Ask), "sum");
-        assert_eq!(titled("Clicar", "click", Permission::AskEachConversation), "Clicar");
+        let mut messages = vec![ChatMessage::user("faça")];
+        messages.extend((0..30).map(|id| read(id, 20_000)));
+        messages.push(read(30, 10));
+        tidy(&mut messages);
+        let size = |message: &ChatMessage| message.content.tool_responses()[0].content.len();
+        assert!(messages[1..=17].iter().all(|message| size(message) == LEFT_OUT.len()));
+        assert!(messages[18..31].iter().all(|message| size(message) == 20_000), "the last ones stay");
+        let before = messages.clone();
+        tidy(&mut messages);
+        assert_eq!(before.len(), messages.len());
+        assert_eq!(size(&messages[20]), 20_000, "and then nothing changes for a while");
     }
 }

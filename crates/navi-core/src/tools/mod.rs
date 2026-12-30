@@ -1,15 +1,19 @@
 //! The tools a model may use, wherever they come from, and finding the right few among thousands.
 
+pub(crate) mod bridge;
 pub mod internet;
 pub mod login;
 pub mod mcp;
 pub mod own;
+pub(crate) mod process;
 pub mod risk;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Up to this many, the model sees them all. Beyond it a model starts to pick wrong, and the
@@ -22,6 +26,27 @@ const LONGEST_NAME: usize = 64;
 
 pub const FIND_TOOLS: &str = "find_tools";
 pub const THINK_HARDER: &str = "think_harder";
+pub const REPEAT: &str = "repeat";
+
+/// How long a tool may take, unless it says otherwise.
+const LONGEST: Duration = Duration::from_secs(180);
+
+/// How much Navi may do by itself, as the person chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trust {
+    /// It asks before a new tool, and always before what is serious.
+    #[default]
+    Ask,
+    /// It asks only before what is serious: sending, paying, deleting.
+    Serious,
+    /// It asks nothing at all.
+    Full,
+}
+
+impl Trust {
+    pub const ALL: [Self; 3] = [Self::Ask, Self::Serious, Self::Full];
+}
 
 /// What the person is asked before a tool runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +78,7 @@ pub struct ToolInfo {
     pub pictures: bool,
     /// What it does is there in the next conversations.
     pub lasting: bool,
+    pub longest: Duration,
 }
 
 impl ToolInfo {
@@ -69,6 +95,7 @@ impl ToolInfo {
             grant: format!("{server}/{name}#{version:016x}"),
             pictures: false,
             lasting: false,
+            longest: LONGEST,
         }
     }
 }
@@ -92,6 +119,8 @@ pub struct ToolOutput {
     pub failed: bool,
     /// The person made a sign to stop: nothing else is done.
     pub stopped: bool,
+    /// Where this was seen: an app's name, a site's. Navi may have notes about it.
+    pub place: Option<String>,
 }
 
 impl ToolOutput {
@@ -104,11 +133,49 @@ impl ToolOutput {
     }
 }
 
+/// What a tool that takes long tells while it works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Note {
+    Doing(String),
+    /// Another AI said something, for the person to read.
+    Said {
+        who: String,
+        text: String,
+    },
+}
+
+#[derive(Clone)]
+pub struct Progress(Arc<dyn Fn(Note) + Send + Sync>);
+
+impl Progress {
+    pub fn new(tell: impl Fn(Note) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(tell))
+    }
+
+    pub fn doing(&self, what: impl Into<String>) {
+        (self.0)(Note::Doing(what.into()));
+    }
+
+    pub fn said(&self, who: impl Into<String>, text: impl Into<String>) {
+        (self.0)(Note::Said { who: who.into(), text: text.into() });
+    }
+}
+
 /// Something that has tools: an MCP server, or this computer.
 pub trait ToolSource: Send + Sync {
     fn tools(&self) -> Vec<ToolInfo>;
 
     fn call(&self, name: &str, arguments: Map<String, Value>) -> BoxFuture<'_, ToolOutput>;
+
+    /// The same, for the ones that have something to tell before the end.
+    fn call_telling(
+        &self,
+        name: &str,
+        arguments: Map<String, Value>,
+        _progress: Progress,
+    ) -> BoxFuture<'_, ToolOutput> {
+        self.call(name, arguments)
+    }
 
     /// This very use in a few words, for the person to follow; the title when there is nothing better.
     fn label(&self, _name: &str, _arguments: &Map<String, Value>) -> Option<String> {
@@ -133,6 +200,93 @@ pub struct Entry {
     length: f64,
 }
 
+/// Which of the things on a window or a page is called `wanted`: the one with that very name, or else the
+/// ones that have it in theirs. `nth`, from 0, picks among several alike. `all` has the kind and the name
+/// of each; an empty `kind` is any.
+pub fn called(all: &[(&str, &str)], wanted: &str, kind: &str, nth: Option<usize>) -> Result<usize, String> {
+    use crate::data::store::plain;
+    let (name, kind) = (plain(wanted), kind.to_lowercase());
+    if name.is_empty() {
+        return Err("“name” is empty".to_owned());
+    }
+    let of_kind = |of: &str| kind.is_empty() || of.to_lowercase() == kind;
+    let with = |fits: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        let found = all.iter().enumerate().filter(|(_, (of, is))| of_kind(of) && fits(&plain(is)));
+        found.map(|(at, _)| at).collect()
+    };
+    let exact = with(&|is| is == name);
+    let found = if exact.is_empty() { with(&|is| is.contains(&name)) } else { exact };
+    match (found.as_slice(), nth) {
+        ([], _) => Err(format!("there is nothing called “{wanted}” there now")),
+        (found, Some(nth)) => {
+            found.get(nth).copied().ok_or_else(|| format!("there are only {} called “{wanted}”", found.len()))
+        }
+        ([one], None) => Ok(*one),
+        (several, None) => {
+            let names = several.iter().take(6).map(|at| format!("{} “{}”", all[*at].0, all[*at].1));
+            let names = names.collect::<Vec<_>>().join(", ");
+            Err(format!(
+                "{} things are called “{wanted}” ({names}): say its whole name, its kind, or which with “nth”, from 0",
+                several.len()
+            ))
+        }
+    }
+}
+
+/// A tool as another program lists it.
+pub(crate) struct Listed {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub schema: Value,
+}
+
+/// One step of something that repeats.
+pub(crate) fn step_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "tool": {"type": "string", "description": "One of your tools, by the name you call it"},
+            "arguments": {"type": "object", "description": "What it gets. {name} is filled with the item's value"},
+            "keep": {"type": "string", "description": "Keeps what it answers under this name, for the steps after it and for you at the end"},
+            "may_fail": {"type": "boolean", "description": "Go on even if it does not work"},
+        },
+    })
+}
+
+/// `thinks`: there is a model to answer the small questions between the steps.
+fn repeat_tool(thinks: bool) -> (String, Value) {
+    let mut step = step_schema();
+    let mut description = "Does the same steps for each of many items, by itself and fast, without coming back to you at each one. \
+        First do one item yourself, a tool at a time, to learn the way and see that it works; then call this for all the others. \
+        In apps and on pages point at things by \"name\", never by number or place: the numbers change. \
+        It stops at the first thing that does not work and tells you where, for you to put it right and go on from there."
+        .to_owned();
+    if thinks {
+        step["properties"]["think"] = json!({
+            "type": "string",
+            "description": "In place of a tool: a small question a model answers for each item, like \"Is this review good or bad? One word. {review}\". Use with keep",
+        });
+        description.push_str(
+            " When an item needs a little judgement (to sort, to summarize, to choose a word), use a step with think.",
+        );
+    }
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "What is being done, short, in the person's language"},
+            "steps": {"type": "array", "items": step},
+            "items": {
+                "type": "array", "items": {"type": "object"},
+                "description": "The values of each one: [{\"name\": \"Ana\", \"phone\": \"99\"}]",
+            },
+            "from": {"type": "integer", "description": "The first item to do, counting from 0: to go on after a stop"},
+        },
+        "required": ["title", "steps", "items"],
+    });
+    (description, schema)
+}
+
 /// Every tool there is, and which of them the model has in sight.
 #[derive(Clone, Default)]
 pub struct Toolbox {
@@ -143,7 +297,7 @@ pub struct Toolbox {
 impl Toolbox {
     /// `own`: Navi's own tools. `found`: what searches brought earlier in this conversation.
     pub fn new(own: &[Arc<dyn ToolSource>], others: &[Arc<dyn ToolSource>], found: BTreeSet<String>) -> Self {
-        let mut taken = BTreeSet::from([FIND_TOOLS.to_owned(), THINK_HARDER.to_owned()]);
+        let mut taken = BTreeSet::from([FIND_TOOLS, THINK_HARDER, REPEAT].map(str::to_owned));
         let mut entries = Vec::new();
         for (sources, own) in [(own, true), (others, false)] {
             for source in sources {
@@ -181,6 +335,25 @@ impl Toolbox {
         self.entries.iter().filter(|entry| !entry.own).count() > ALL_AT_ONCE
     }
 
+    /// Everything there is, for an AI that does its own searching among tools.
+    pub(crate) fn listed(&self) -> Vec<Listed> {
+        let mut listed: Vec<Listed> = self
+            .entries
+            .iter()
+            .map(|Entry { id, info, .. }| Listed {
+                id: id.clone(),
+                title: info.title.clone(),
+                description: info.description.clone(),
+                schema: info.schema.clone(),
+            })
+            .collect();
+        if !listed.is_empty() {
+            let (description, schema) = repeat_tool(false);
+            listed.push(Listed { id: REPEAT.to_owned(), title: "Repetir".to_owned(), description, schema });
+        }
+        listed
+    }
+
     /// What the model has in sight now. `helped`: there is a stronger model to hand over to.
     pub(crate) fn offered(&self, helped: bool) -> Vec<genai::chat::Tool> {
         let searches = self.searches();
@@ -212,6 +385,10 @@ impl Toolbox {
                         "required": ["query"],
                     })),
             );
+        }
+        if !self.entries.is_empty() {
+            let (description, schema) = repeat_tool(true);
+            offered.push(genai::chat::Tool::new(REPEAT).with_description(description).with_schema(schema));
         }
         if helped {
             offered.push(
@@ -407,12 +584,34 @@ pub(crate) mod tests {
     #[test]
     fn with_many_tools_the_model_sees_the_search_and_what_it_found() {
         let mut toolbox = many();
-        assert_eq!(toolbox.offered(false).len(), 1);
+        assert_eq!(toolbox.offered(false).len(), 2, "the search and repeat");
         let said = toolbox.find("create issue");
         assert!(said.contains("github__create_issue"), "{said}");
-        assert_eq!(toolbox.offered(false).len(), 1 + toolbox.found().len());
+        assert_eq!(toolbox.offered(false).len(), 2 + toolbox.found().len());
         let next = Toolbox { entries: toolbox.entries.clone(), found: toolbox.found().clone() };
         assert!(next.found().contains("github__create_issue"), "the next question still has it");
+    }
+
+    #[test]
+    fn a_thing_is_found_by_its_name() {
+        let all = [
+            ("Button", "Salvar"),
+            ("Edit", "Nome"),
+            ("Button", "Salvar como"),
+            ("Button", "Editar"),
+            ("Button", "Editar"),
+            ("Text", "Nome"),
+        ];
+        let find = |name: &str, kind: &str, nth| called(&all, name, kind, nth);
+        assert_eq!(find("salvar", "", None), Ok(0), "the very name comes first");
+        assert_eq!(find("salvar c", "", None), Ok(2));
+        assert_eq!(find("Nome", "edit", None), Ok(1));
+        assert_eq!(find("Editar", "", Some(1)), Ok(4));
+        for (name, kind, nth) in
+            [("Nome", "", None), ("Editar", "", None), ("Editar", "", Some(2)), ("Sair", "", None), (" ", "", None)]
+        {
+            assert!(find(name, kind, nth).is_err(), "{name}");
+        }
     }
 
     #[test]
@@ -427,7 +626,9 @@ pub(crate) mod tests {
     fn with_few_tools_it_sees_them_all() {
         let tools = vec![ToolInfo::new("a", "um", "", json!({})), ToolInfo::new("a", "dois", "", json!({}))];
         let toolbox = Toolbox::new(&[], &[Arc::new(Fake(tools))], BTreeSet::new());
-        assert_eq!(toolbox.offered(false).len(), 2);
+        assert_eq!(toolbox.offered(false).len(), 3, "both and repeat");
+        assert_eq!(toolbox.listed().len(), 3);
+        assert!(Toolbox::default().offered(false).is_empty());
     }
 
     #[test]

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ai::provider::Provider;
 use crate::data::store;
 use crate::theme::RICES;
+use crate::tools::Trust;
 use crate::tools::mcp::Server;
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Space";
@@ -22,10 +23,22 @@ pub struct Settings {
     pub rice: String,
     /// The model the person picked in each provider; without one, Navi chooses by what is asked.
     pub models: BTreeMap<Provider, String>,
+    /// The providers used by the person's plan, in the program for it, and not by a key.
+    pub by_plan: BTreeSet<Provider>,
+    /// The model picked for each of those; without one, the plan's own.
+    pub plan_models: BTreeMap<Provider, String>,
+    /// The other AIs Navi may talk to: "gemini", "codex".
+    pub team: BTreeSet<String>,
+    /// When one is over its limit, another of the team goes on.
+    pub relay: bool,
+    /// Where the AIs that work with files may do it.
+    pub work_folder: Option<PathBuf>,
     /// Another address for a provider: LM Studio, OpenRouter, a proxy, Ollama on another computer.
     pub endpoints: BTreeMap<Provider, String>,
     /// The MCP servers, by name.
     pub servers: BTreeMap<String, Server>,
+    /// How much it does without asking.
+    pub trust: Trust,
     /// The tools that run without asking: "server/tool".
     pub allowed: BTreeSet<String>,
     /// May the model see and use this computer? Off until the person turns it on.
@@ -41,6 +54,58 @@ pub struct Settings {
     /// The person has asked something already: the examples are not shown any more.
     pub started: bool,
     pub voice: Voice,
+    pub pet: Pet,
+}
+
+/// What Navi is when nobody is using it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rest {
+    /// The character, in a corner of the screen.
+    #[default]
+    Pet,
+    /// Its window stays, as any other program's.
+    Window,
+    /// Nothing is seen until it is called.
+    Hidden,
+}
+
+impl Rest {
+    pub const ALL: [Self; 3] = [Self::Pet, Self::Window, Self::Hidden];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pet {
+    pub rest: Rest,
+    /// Over the other windows.
+    pub on_top: bool,
+    /// How wide it is.
+    pub size: u32,
+    /// After so many minutes without use it sleeps; 0 is never.
+    pub sleeps_after: u32,
+    /// It says in a balloon what it is doing and what it answered.
+    pub talks: bool,
+    /// Where the person left it, in the screen's pixels.
+    pub place: Option<[i32; 2]>,
+}
+
+impl Pet {
+    pub const SIZES: [u32; 3] = [64, 92, 128];
+    pub const SLEEPS: [u32; 4] = [2, 10, 30, 0];
+}
+
+impl Default for Pet {
+    fn default() -> Self {
+        Self {
+            rest: Rest::Pet,
+            on_top: true,
+            size: Self::SIZES[1],
+            sleeps_after: Self::SLEEPS[1],
+            talks: true,
+            place: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,8 +132,14 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.to_owned(),
             rice: RICES[0].id.to_owned(),
             models: BTreeMap::new(),
+            by_plan: BTreeSet::new(),
+            plan_models: BTreeMap::new(),
+            team: BTreeSet::new(),
+            relay: false,
+            work_folder: None,
             endpoints: BTreeMap::new(),
             servers: BTreeMap::new(),
+            trust: Trust::Ask,
             allowed: BTreeSet::new(),
             computer: false,
             internet: true,
@@ -77,6 +148,7 @@ impl Default for Settings {
             history: true,
             started: false,
             voice: Voice::default(),
+            pet: Pet::default(),
         }
     }
 }
@@ -114,14 +186,20 @@ impl Settings {
             .map_err(|cause| SettingsError::Write { path: path.to_owned(), cause })
     }
 
+    pub fn uses_plan(&self) -> bool {
+        self.by_plan.contains(&self.provider)
+    }
+
     /// The one the person picked; nothing when the choice is Navi's.
     pub fn model(&self) -> Option<&str> {
-        self.models.get(&self.provider).map(String::as_str).filter(|model| !model.is_empty())
+        let models = if self.uses_plan() { &self.plan_models } else { &self.models };
+        models.get(&self.provider).map(String::as_str).filter(|model| !model.is_empty())
     }
 
     /// Empty gives the choice back to Navi.
     pub fn set_model(&mut self, model: &str) {
-        self.models.insert(self.provider, model.trim().to_owned());
+        let models = if self.uses_plan() { &mut self.plan_models } else { &mut self.models };
+        models.insert(self.provider, model.trim().to_owned());
     }
 
     /// The server and all that was allowed to it: another with the same name starts from nothing.
@@ -150,9 +228,15 @@ mod tests {
         assert_eq!(Settings::load(&path).expect("read"), settings);
         assert_eq!(settings.model(), Some("some-model"));
 
+        settings.by_plan.insert(Provider::OpenAi);
+        assert_eq!(settings.model(), None, "the plan has its own");
+        settings.trust = Trust::Full;
+        settings.pet = Pet { rest: Rest::Window, place: Some([-5, 9]), ..Pet::default() };
         settings.provider = Provider::Claude;
         settings.save(&path).expect("saved over the old one");
-        assert_eq!(Settings::load(&path).expect("read").model(), None, "Navi chooses");
+        let read = Settings::load(&path).expect("read");
+        assert_eq!(read, settings);
+        assert_eq!(read.model(), None, "Navi chooses");
     }
 
     #[test]

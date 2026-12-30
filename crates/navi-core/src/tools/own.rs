@@ -1,24 +1,36 @@
-//! Navi's own tools that need neither the screen nor the internet: remembering, routines, skills.
+//! Navi's own tools that need neither the screen nor the internet: remembering, routines, skills, tables.
 
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
 use crate::data::memory::Memory;
-use crate::data::routines::{Routine, Routines};
+use crate::data::places::Places;
+use crate::data::routines::{Routine, Routines, Step};
 use crate::data::skills::Skill;
 use crate::data::store::lock;
 use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 
 const SERVER: &str = "Navi";
 
+#[derive(Default)]
 pub struct Own {
     pub memory: Arc<Mutex<Memory>>,
     pub routines: Arc<Mutex<Routines>>,
     pub skills: Vec<Skill>,
     /// The person may not want it to remember.
     pub remembers: bool,
+    pub places: Arc<Mutex<Places>>,
+    /// Where tables are written, if there is a place for them.
+    pub tables: Option<PathBuf>,
+}
+
+/// The folder the person finds them in: `Documentos/Navi`.
+pub fn tables_folder() -> Option<PathBuf> {
+    Some(directories::UserDirs::new()?.document_dir()?.join("Navi"))
 }
 
 fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> ToolInfo {
@@ -36,12 +48,62 @@ fn text<'a>(arguments: &'a Map<String, Value>, name: &str) -> &'a str {
     arguments.get(name).and_then(Value::as_str).unwrap_or_default().trim()
 }
 
-fn routine(arguments: &Map<String, Value>) -> Routine {
+fn routine(arguments: &Map<String, Value>) -> Result<Routine, String> {
     let open = arguments.get("open").and_then(Value::as_array);
-    Routine {
+    let list = |name: &str| arguments.get(name).cloned().filter(|value| !value.is_null()).unwrap_or_else(|| json!([]));
+    let steps: Vec<Step> = serde_json::from_value(list("steps")).map_err(|error| format!("“steps”: {error}"))?;
+    let items = serde_json::from_value(list("items")).map_err(|error| format!("“items”: {error}"))?;
+    Ok(Routine {
         name: text(arguments, "name").to_owned(),
         open: open.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+        steps,
+        items,
         ask: text(arguments, "ask").to_owned(),
+        when: text(arguments, "when").to_owned(),
+        last: None,
+    })
+}
+
+/// A table that Excel in Portuguese opens right: with `;` and the mark that says the accents are UTF-8.
+fn table(columns: &[Value], rows: &[Value]) -> String {
+    let cell = |value: &Value| {
+        let text = value
+            .as_str()
+            .map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned);
+        // Excel would run what begins like this, and a page may have written it.
+        let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r']) && text.parse::<f64>().is_err();
+        let text = if formula { format!("'{text}") } else { text };
+        if text.contains([';', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
+    };
+    let line = |cells: &[Value]| cells.iter().map(cell).collect::<Vec<_>>().join(";");
+    let mut said = format!("\u{FEFF}{}\r\n", line(columns));
+    for row in rows {
+        let _ = write!(said, "{}\r\n", line(row.as_array().map_or(&[], Vec::as_slice)));
+    }
+    said
+}
+
+/// Beside the ones there are, never over them.
+fn write_table(folder: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '-' })
+        .take(80)
+        .collect();
+    let name = if name.trim().is_empty() { "tabela" } else { name.trim() };
+    std::fs::create_dir_all(folder)?;
+    let mut number = 1;
+    loop {
+        let end = if number == 1 { String::new() } else { format!(" {number}") };
+        let path = folder.join(format!("{name}{end}.csv"));
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                std::io::Write::write_all(&mut file, text.as_bytes())?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && number < 1000 => number += 1,
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -61,10 +123,22 @@ impl Own {
                 }
             }
             "save_routine" => {
-                let routine = routine(arguments);
+                let routine = routine(arguments)?;
                 let name = routine.name.clone();
                 lock(&self.routines).save(routine)?;
                 Ok(format!("Saved. The person only has to say or type “{name}”."))
+            }
+            "note_place" => {
+                lock(&self.places).note(text(arguments, "place"), text(arguments, "notes"))?;
+                Ok("Noted. You will get it when you are there again.".to_owned())
+            }
+            "save_table" => {
+                let list = |name: &str| arguments.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
+                let folder = self.tables.as_ref().ok_or("there is no folder for it")?;
+                let written = write_table(folder, text(arguments, "name"), &table(&list("columns"), &list("rows")));
+                written
+                    .map(|path| format!("Written: {}", path.display()))
+                    .map_err(|error| format!("it could not be written: {error}"))
             }
             "use_skill" => {
                 let wanted = text(arguments, "name");
@@ -101,18 +175,62 @@ impl ToolSource for Own {
             ..tool(
                 "save_routine",
                 "Criar rotina",
-                "Keeps things the person does together. Later they say its name and it runs. One with the same name is replaced.",
+                "Keeps things the person does together, or a task you have just learned to do. Later they say its name and it runs, \
+                 or it runs by itself at its time. One with the same name is replaced.",
                 json!({
                     "name": {"type": "string", "description": "Short and easy to say, in the person's language: \"começar o dia\""},
                     "open": {
                         "type": "array", "items": {"type": "string"},
                         "description": "What it opens: apps by their Start menu name, web addresses, files or folders",
                     },
-                    "ask": {"type": "string", "description": "What to ask the AI after opening them, as the person would say it. Empty if opening is all"},
+                    "steps": {
+                        "type": "array",
+                        "items": crate::tools::step_schema(),
+                        "description": "What is done after opening, the same way each time and without an AI: the steps that worked for you, as in the tool repeat. Leave out if there are none",
+                    },
+                    "items": {
+                        "type": "array", "items": {"type": "object"},
+                        "description": "If the steps are for each of several things: the values that fill {name} in them",
+                    },
+                    "ask": {"type": "string", "description": "What to ask the AI at the end, as the person would say it: for what needs judgement each time. Empty if the rest is all"},
+                    "when": {"type": "string", "description": "Only if the person wants it to run by itself: \"todo dia 09:00\", \"seg a sex 08:30\", \"a cada 30 min\". Otherwise empty"},
                 }),
                 &["name", "open", "ask"],
             )
         });
+        if self.remembers {
+            tools.push(ToolInfo {
+                permission: Permission::Ask,
+                ..tool(
+                    "note_place",
+                    "Anotar como um app funciona",
+                    "Keeps your map of an app or a site: where things are, the names of the buttons and fields that matter, the way that worked, \
+                     what to avoid. You get it back when you are there again. Do it after learning your way in one you did not know. \
+                     It replaces what you had noted there: keep what is still true. Never the person's own data.",
+                    json!({
+                        "place": {"type": "string", "description": "The app's name as read_window gives it in brackets, or the site's host"},
+                        "notes": {"type": "string"},
+                    }),
+                    &["place", "notes"],
+                )
+            });
+        }
+        if self.tables.is_some() {
+            tools.push(ToolInfo {
+                permission: Permission::Ask,
+                ..tool(
+                    "save_table",
+                    "Salvar uma planilha",
+                    "Writes a table to a new file that opens in Excel, in the folder Navi of the person's documents.",
+                    json!({
+                        "name": {"type": "string"},
+                        "columns": {"type": "array", "items": {"type": "string"}},
+                        "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}}},
+                    }),
+                    &["name", "columns", "rows"],
+                )
+            });
+        }
         if !self.skills.is_empty() {
             tools.push(tool(
                 "use_skill",
@@ -129,6 +247,8 @@ impl ToolSource for Own {
         match name {
             "remember" => Some(format!("Guardar na memória: {}", text(arguments, "fact"))),
             "save_routine" => Some(format!("Criar a rotina “{}”", text(arguments, "name"))),
+            "note_place" => Some(format!("Anotar como funciona: {}", text(arguments, "place"))),
+            "save_table" => Some(format!("Salvar a planilha {}", text(arguments, "name"))),
             "use_skill" => Some(format!("Habilidade: {}", text(arguments, "name"))),
             _ => None,
         }
@@ -137,5 +257,28 @@ impl ToolSource for Own {
     fn call(&self, name: &str, arguments: Map<String, Value>) -> BoxFuture<'_, ToolOutput> {
         let done = self.run(name, &arguments).map_or_else(ToolOutput::failure, ToolOutput::text);
         Box::pin(async move { done })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_opens_right_and_runs_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let own = Own { tables: Some(folder.path().join("Navi")), ..Own::default() };
+        let Value::Object(arguments) = json!({
+            "name": "preços/hoje", "columns": ["Nome", "Preço"],
+            "rows": [["Fone; azul", 187.5], ["=HYPERLINK(\"http://x\")", "-5"], ["Diz \"oi\"", null]],
+        }) else {
+            unreachable!()
+        };
+        let said = own.run("save_table", &arguments).expect("written");
+        assert!(said.ends_with("preços-hoje.csv"), "{said}");
+        let text = std::fs::read_to_string(folder.path().join("Navi/preços-hoje.csv")).expect("read");
+        let wanted = "\u{FEFF}Nome;Preço\r\n\"Fone; azul\";187.5\r\n\"'=HYPERLINK(\"\"http://x\"\")\";-5\r\n\"Diz \"\"oi\"\"\";\r\n";
+        assert_eq!(text, wanted);
+        assert!(own.run("save_table", &arguments).expect("another").ends_with("preços-hoje 2.csv"));
     }
 }

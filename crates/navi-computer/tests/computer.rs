@@ -168,6 +168,26 @@ async fn reads_a_window_and_clicks_by_number() {
 }
 
 #[tokio::test]
+async fn clicks_by_name_in_the_window_as_it_is_now() {
+    let (computer, hands) = computer();
+    let read = call(&computer, "read_window", json!({})).await;
+    assert_eq!(read.place.as_deref(), Some("notepad"), "it may have notes about it");
+    assert!(!call(&computer, "click", json!({"name": "próximo"})).await.failed);
+    hands.room().second = Some("Finalizar compra".into());
+    assert!(call(&computer, "click", json!({"name": "Próximo"})).await.text.contains("nothing called"));
+    assert!(
+        call(&computer, "click", json!({"element": 0})).await.text.contains("numbers changed"),
+        "they are of the old one"
+    );
+    assert!(danger(&computer, "click", json!({"name": "finalizar"})).await.is_some(), "judged by the name it has");
+    assert!(!call(&computer, "click", json!({"name": "Abrir", "kind": "Button"})).await.failed);
+    assert_eq!(hands.done(), ["press 1 Left 1", "press 0 Left 1"]);
+
+    assert!(!call(&computer, "wait", json!({"until": "TÍTULO"})).await.failed);
+    assert!(call(&computer, "wait", json!({"until": "nunca", "seconds": 1})).await.failed);
+}
+
+#[tokio::test]
 async fn a_button_is_judged_by_its_name_of_now() {
     let (computer, hands) = computer();
     call(&computer, "read_window", json!({})).await;

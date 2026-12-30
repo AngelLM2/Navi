@@ -36,6 +36,15 @@ pub struct ToolUse {
     pub title: String,
     pub server: String,
     pub state: UseState,
+    /// How far something long has gone: "3 de 20".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doing: String,
+}
+
+impl ToolUse {
+    pub fn new(state: UseState) -> Self {
+        Self { id: 0, title: String::new(), server: String::new(), state, doing: String::new() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +52,11 @@ pub struct ToolUse {
 pub enum Part {
     Text(String),
     Tool(ToolUse),
+    /// Another AI of the person's spoke.
+    Said {
+        who: String,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,7 +78,7 @@ impl Exchange {
             .iter()
             .filter_map(|part| match part {
                 Part::Text(text) => Some(text.trim()),
-                Part::Tool(_) => None,
+                Part::Tool(_) | Part::Said { .. } => None,
             })
             .filter(|text| !text.is_empty())
             .collect();
@@ -152,7 +166,23 @@ impl Conversation {
         if let Some(exchange) = self.exchanges.last_mut() {
             exchange.answer.pop_if(|part| matches!(part, Part::Text(_)));
             let (title, server) = (why.to_owned(), model.to_owned());
-            exchange.answer.push(Part::Tool(ToolUse { id: 0, title, server, state: UseState::Done }));
+            exchange.answer.push(Part::Tool(ToolUse { title, server, ..ToolUse::new(UseState::Done) }));
+        }
+    }
+
+    pub fn tool_doing(&mut self, which: u64, what: String) {
+        for part in self.exchanges.last_mut().into_iter().flat_map(|exchange| &mut exchange.answer) {
+            if let Part::Tool(tool) = part
+                && tool.id == which
+            {
+                what.clone_into(&mut tool.doing);
+            }
+        }
+    }
+
+    pub fn said(&mut self, who: String, text: String) {
+        if let Some(exchange) = self.exchanges.last_mut() {
+            exchange.answer.push(Part::Said { who, text });
         }
     }
 
@@ -266,7 +296,7 @@ mod tests {
     }
 
     fn tool(id: u64) -> ToolUse {
-        ToolUse { id, title: "Buscar".into(), server: "s".into(), state: UseState::Running }
+        ToolUse { id, title: "Buscar".into(), server: "s".into(), ..ToolUse::new(UseState::Running) }
     }
 
     #[test]
@@ -305,7 +335,7 @@ mod tests {
             .iter()
             .filter_map(|part| match part {
                 Part::Tool(tool) => Some(tool.state),
-                Part::Text(_) => None,
+                Part::Text(_) | Part::Said { .. } => None,
             })
             .collect();
         assert_eq!(states, [UseState::Done, UseState::Failed]);

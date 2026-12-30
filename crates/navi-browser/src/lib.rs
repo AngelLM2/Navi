@@ -9,21 +9,24 @@ mod wire;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use navi_core::tools::internet::{self, Internet};
 use navi_core::tools::risk;
-use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource};
+use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, called};
 use serde_json::{Map, Value, json};
 
 use browser::{Browser, Now};
 pub use find::{Found, find};
+use page::Element;
 
 pub const SERVER: &str = "Navegador";
 const CHANGED: &str = "the page changed meanwhile, and nothing was done: read it again";
 const GRANT: &str = "Navi/navegador";
 /// What a model gets of a page at a time.
 const LONGEST: usize = 14_000;
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// Words that in a button do something, and in a longer link only lead somewhere ("Continuar lendo",
 /// "Read the post").
 const LEADS: &[&str] = &["continuar", "continue", "post"];
@@ -56,6 +59,19 @@ fn number(arguments: &Map<String, Value>, name: &str) -> Option<usize> {
     let value = arguments.get(name)?;
     // Some models write numbers as words.
     value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()).and_then(|number| usize::try_from(number).ok())
+}
+
+/// By its number in the last reading, or by its name.
+fn pick(browser: &Browser, arguments: &Map<String, Value>) -> Result<Element, String> {
+    let name = text(arguments, "name");
+    if name.trim().is_empty() {
+        let number = number(arguments, "element").ok_or("say which with “element” or “name”")?;
+        return browser.element(number).cloned();
+    }
+    let elements = browser.elements();
+    let all: Vec<(&str, &str)> =
+        elements.iter().map(|element| (element.role.as_str(), element.name.as_str())).collect();
+    called(&all, name, text(arguments, "role"), number(arguments, "nth")).map(|at| elements[at].clone())
 }
 
 fn is_on(arguments: &Map<String, Value>, name: &str) -> bool {
@@ -120,8 +136,7 @@ impl Pages {
             return (text(arguments, "action") == "accept")
                 .then(|| format!("A página pergunta “{}” e o Navi vai dizer que sim.", risk::short(&asks)));
         }
-        let element = browser.element(number(arguments, "element")?).ok()?;
-        let now = browser.now(element).await.ok()?;
+        let now = browser.now(&pick(browser, arguments).ok()?).await.ok()?;
         match name {
             "click_on_page" => of_click(&now),
             "write_on_page" => self.of_write(browser, &now, arguments).await,
@@ -161,10 +176,7 @@ impl Pages {
             return Ok(ToolOutput::text(browser.told(0, LONGEST).await));
         }
         let tabs = browser.count();
-        let element = || {
-            let number = number(arguments, "element").ok_or("“element” is missing")?;
-            browser.element(number).cloned()
-        };
+        let element = || pick(browser, arguments);
         match name {
             "open_page" => {
                 let address = text(arguments, "address").trim();
@@ -175,8 +187,18 @@ impl Pages {
                 browser.go(address).await?;
             }
             "read_page" => {
-                if browser.dialog().is_none() {
+                let until = text(arguments, "until").to_lowercase();
+                let begun = Instant::now();
+                while browser.dialog().is_none() {
                     browser.settle(tabs).await?;
+                    if until.is_empty() || browser.has(&until) {
+                        break;
+                    }
+                    if begun.elapsed() > LONGEST_WAIT {
+                        let page = self.told(browser, 0).await.text;
+                        return Err(format!("“{until}” did not show up. The page now:\n{page}"));
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
                 }
                 return Ok(self.told(browser, number(arguments, "from").unwrap_or(0)).await);
             }
@@ -221,7 +243,8 @@ impl Pages {
     }
 
     async fn told(&self, browser: &Browser, from: usize) -> ToolOutput {
-        ToolOutput::text(browser.told(from, LONGEST).await)
+        let place = internet::host(&browser.address().await).to_owned();
+        ToolOutput { place: Some(place), ..ToolOutput::text(browser.told(from, LONGEST).await) }
     }
 }
 
@@ -259,7 +282,18 @@ impl ToolSource for Pages {
                 json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}),
             )
         };
-        let element = json!({"type": "integer", "description": "Its number in the last reading of the page"});
+        let which = |more: Value| {
+            let mut properties = json!({
+                "element": {"type": "integer", "description": "Its number in the last reading of the page"},
+                "name": {"type": "string", "description": "In place of the number, for steps that repeat: what it is called"},
+                "role": {"type": "string", "description": "With name, if several share it: button, link, textbox..."},
+                "nth": {"type": "integer", "description": "With name, which of the ones alike, from 0"},
+            });
+            for (name, value) in more.as_object().into_iter().flatten() {
+                properties[name] = value.clone();
+            }
+            properties
+        };
         vec![
             tool(
                 "open_page",
@@ -274,30 +308,30 @@ impl ToolSource for Pages {
             tool(
                 "read_page",
                 "Ler a página",
-                "Reads the page again, or goes on from a letter of it.",
-                json!({"from": {"type": "integer"}}),
+                "Reads the page again, or goes on from a letter of it. With until, waits for a text to show up first.",
+                json!({"from": {"type": "integer"}, "until": {"type": "string"}}),
                 &[],
             ),
             tool(
                 "click_on_page",
                 "Clicar na página",
-                "Clicks something by its number.",
-                json!({"element": element}),
-                &["element"],
+                "Clicks something by its number, or by its name.",
+                which(json!({})),
+                &[],
             ),
             tool(
                 "write_on_page",
                 "Escrever na página",
                 "Writes in a field, in place of what was there. With enter, presses Enter after it.",
-                json!({"element": element, "text": {"type": "string"}, "enter": {"type": "boolean"}}),
-                &["element", "text"],
+                which(json!({"text": {"type": "string"}, "enter": {"type": "boolean"}})),
+                &["text"],
             ),
             tool(
                 "choose_on_page",
                 "Escolher na página",
                 "Picks an option of a list (combobox with options).",
-                json!({"element": element, "option": {"type": "string"}}),
-                &["element", "option"],
+                which(json!({"option": {"type": "string"}})),
+                &["option"],
             ),
             tool(
                 "move_on_page",
@@ -325,6 +359,9 @@ impl ToolSource for Pages {
 
     fn label(&self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         match name {
+            "click_on_page" if !text(arguments, "name").is_empty() => {
+                Some(format!("Clicar em “{}”", text(arguments, "name")))
+            }
             "open_page" => Some(format!("Abrir {}", navi_core::tools::internet::host(text(arguments, "address")))),
             "write_on_page" => Some(format!("Escrever na página: {}", text(arguments, "text"))),
             "choose_on_page" => Some(format!("Escolher na página: {}", text(arguments, "option"))),

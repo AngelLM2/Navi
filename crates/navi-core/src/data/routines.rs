@@ -5,10 +5,31 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
+use crate::data::schedule::{Moment, When};
 use crate::data::store::{self, plain};
 
 const MOST: usize = 60;
+
+/// One use of a tool, or one small question to the AI, in something that repeats.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Step {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tool: String,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub arguments: Map<String, Value>,
+    /// Asked of the AI, in place of a tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think: Option<String>,
+    /// The name its answer gets, for the steps after it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep: Option<String>,
+    /// It goes on even if this does not work.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub may_fail: bool,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,8 +37,43 @@ pub struct Routine {
     pub name: String,
     /// Apps by their Start menu name, pages, files or folders.
     pub open: Vec<String>,
-    /// What is asked after that; empty when opening is all.
+    /// What is done after that, always the same way and without an AI...
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+    /// ...for each of these, if there are any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Map<String, Value>>,
+    /// What is asked at the end; empty when the rest is all.
     pub ask: String,
+    /// When it runs by itself, in the person's words; empty when it only runs if called.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub when: String,
+    /// The minute (since 1970) it last ran by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<i64>,
+}
+
+impl Routine {
+    /// What it does, for the person.
+    pub fn in_words(&self) -> String {
+        let mut said = Vec::new();
+        if !self.when.is_empty() {
+            said.push(format!("Roda sozinha: {}.", self.when));
+        }
+        if !self.open.is_empty() {
+            said.push(format!("Abre {}.", self.open.join(", ")));
+        }
+        match (self.steps.len(), self.items.len()) {
+            (0, _) => {}
+            (1, 0 | 1) => said.push("Faz 1 passo.".to_owned()),
+            (steps, 0 | 1) => said.push(format!("Faz {steps} passos.")),
+            (steps, items) => said.push(format!("Repete {steps} passos para {items} itens.")),
+        }
+        if !self.ask.is_empty() {
+            said.push(format!("Pergunta “{}”.", self.ask));
+        }
+        said.join(" ")
+    }
 }
 
 #[derive(Debug, Default)]
@@ -51,12 +107,20 @@ impl Routines {
             name: routine.name.split_whitespace().collect::<Vec<_>>().join(" "),
             open: routine.open.iter().map(|what| what.trim().to_owned()).filter(|what| !what.is_empty()).collect(),
             ask: routine.ask.trim().to_owned(),
+            when: routine.when.trim().to_owned(),
+            ..routine
         };
         if plain(&routine.name).is_empty() {
             return Err("Falta o nome da rotina.".to_owned());
         }
-        if routine.open.is_empty() && routine.ask.is_empty() {
+        if routine.open.is_empty() && routine.ask.is_empty() && routine.steps.is_empty() {
             return Err("Diga o que a rotina abre ou pede.".to_owned());
+        }
+        if !routine.when.is_empty() && When::read(&routine.when).is_none() {
+            return Err(format!(
+                "Não entendi quando: “{}”. Tente “todo dia 09:00”, “seg a sex 08:30” ou “a cada 30 min”.",
+                routine.when
+            ));
         }
         match self.list.iter().position(|other| plain(&other.name) == plain(&routine.name)) {
             Some(same) => self.list[same] = routine,
@@ -73,6 +137,19 @@ impl Routines {
 
     fn write(&self) -> io::Result<()> {
         self.path.as_deref().map_or(Ok(()), |path| store::save(path, &self.list))
+    }
+
+    /// The next one that should run by itself now. It counts as run from here on.
+    pub fn due(&mut self, now: Moment) -> Option<Routine> {
+        let (at, moment) = self
+            .list
+            .iter()
+            .enumerate()
+            .find_map(|(at, routine)| Some((at, When::read(&routine.when)?.due(routine.last, now)?)))?;
+        self.list[at].last = Some(moment);
+        // If it cannot be written, at worst it runs again when Navi is opened within the same minutes.
+        let _ = self.write();
+        Some(self.list[at].clone())
     }
 
     /// The one that `said` calls: its name and nothing else, but for what people say around it.
@@ -108,13 +185,7 @@ impl Routines {
 
     /// For the beginning of a conversation; empty when there is none.
     pub fn told(&self) -> String {
-        self.list
-            .iter()
-            .map(|routine| {
-                let then = if routine.ask.is_empty() { String::new() } else { format!("; then: {}", routine.ask) };
-                format!("- “{}”: opens {}{then}\n", routine.name, routine.open.join(", "))
-            })
-            .collect()
+        self.list.iter().map(|routine| format!("- “{}”: {}\n", routine.name, routine.in_words())).collect()
     }
 }
 
@@ -123,7 +194,7 @@ mod tests {
     use super::*;
 
     fn routine(name: &str) -> Routine {
-        Routine { name: name.into(), open: vec!["Spotify".into()], ask: String::new() }
+        Routine { name: name.into(), open: vec!["Spotify".into()], ..Routine::default() }
     }
 
     #[test]
@@ -160,6 +231,12 @@ mod tests {
         routines.save(Routine { ask: "o que tenho hoje?".into(), ..routine("foco") }).expect("saved");
         let again = Routines::open(Some(path));
         assert_eq!(again.list().len(), 1);
-        assert_eq!(again.told(), "- “foco”: opens Spotify; then: o que tenho hoje?\n");
+        assert!(routines.save(Routine { when: "um dia desses".into(), ..routine("x") }).is_err());
+        routines.save(Routine { when: "a cada 30 min".into(), ..routine("Checar") }).expect("saved");
+        let now = |absolute| Moment { day: 0, minute: 0, absolute };
+        assert_eq!(routines.due(now(100)).map(|routine| routine.name), Some("Checar".into()));
+        assert_eq!(routines.due(now(120)), None);
+        assert!(routines.due(now(130)).is_some());
+        assert_eq!(again.told(), "- “foco”: Abre Spotify. Pergunta “o que tenho hoje?”.\n");
     }
 }

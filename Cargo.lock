@@ -3642,10 +3642,13 @@ name = "navi-core"
 version = "3.0.0-alpha.1"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "directories",
  "futures",
  "genai",
+ "getrandom 0.4.4",
  "http",
+ "jiff 1.1.1",
  "keyring",
  "open",
  "reqwest",

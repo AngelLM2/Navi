@@ -1,0 +1,387 @@
+//! Where the tools run: what an AI asks for comes here, whoever it is, and the person allows it or not.
+//! What runs is decided here and by the person, never by the model or by what a tool says of itself.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::ai::chat::Target;
+use crate::ai::conversation::{ToolUse, UseState};
+use crate::data::places::Places;
+use crate::data::store::lock;
+use crate::tools::{Entry, FIND_TOOLS, Note, Permission, Progress, REPEAT, THINK_HARDER, ToolOutput, Toolbox, Trust};
+
+/// What a model gets of a tool's answer; a whole file or page would push out the conversation.
+const LONGEST_ANSWER: usize = 40_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Once,
+    /// From now on: this conversation, or for good if the tool allows that.
+    Always,
+    No,
+}
+
+impl Decision {
+    /// What the person said out loud to a question, when it is clear.
+    pub fn spoken(said: &str) -> Option<Self> {
+        const NO: &[&str] = &[
+            "nao", "no", "nunca", "jamais", "cancela", "cancelar", "cancele", "para", "parar", "pare", "recusa",
+            "recusar", "recuso", "deixa", "deixar", "deixe", "esquece", "esquecer", "esqueca", "espera", "esperar",
+            "espere", "perai", "calma", "nada", "stop", "wait",
+        ];
+        const YES: &[&str] = &[
+            "sim", "pode", "permite", "permitir", "permito", "autorizo", "claro", "ok", "beleza", "yes", "confirmo",
+            "sempre",
+        ];
+        /// What people say around them, that changes nothing.
+        const AROUND: &[&str] = &["por", "favor", "navi", "ser", "com", "certeza", "isso", "ta", "bom", "e", "a", "o"];
+        let said = crate::data::store::plain(said);
+        let words: Vec<&str> = said.split(' ').collect();
+        if words.iter().any(|word| NO.contains(word)) {
+            return Some(Self::No);
+        }
+        // For a yes, every word has to be understood.
+        let clear = words.iter().all(|word| YES.contains(word) || AROUND.contains(word));
+        let yes = words.iter().any(|word| YES.contains(word));
+        (clear && yes).then_some(if words.contains(&"sempre") { Self::Always } else { Self::Once })
+    }
+}
+
+/// The person has to answer this before the tool runs. Dropped without an answer, it is a no.
+#[derive(Debug)]
+pub struct Question {
+    pub title: String,
+    pub server: String,
+    /// What it will be given, readable.
+    pub arguments: String,
+    /// Why this one is asked although the tool is allowed.
+    pub danger: Option<String>,
+    pub permission: Permission,
+    pub grant: String,
+    /// In something that repeats: how many more like this one there are, which `Always` allows.
+    pub more: usize,
+    pub answer: oneshot::Sender<Decision>,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Piece(String),
+    Question(Question),
+    ToolStarted(ToolUse),
+    /// What a tool that takes long is doing now.
+    ToolDoing(u64, String),
+    ToolEnded(u64, UseState),
+    /// Something that is not the person's came into the conversation.
+    Outside,
+    /// Another model starts the answer over: why, and which.
+    Handed {
+        why: &'static str,
+        model: String,
+    },
+    /// Another AI of the person's said something.
+    Said {
+        who: String,
+        text: String,
+    },
+}
+
+pub(crate) type Events = mpsc::UnboundedSender<Event>;
+
+/// The tools of one answer, and what the person has allowed in it.
+pub(crate) struct Bench {
+    pub toolbox: Toolbox,
+    pub tainted: bool,
+    pub trust: Trust,
+    pub(super) granted: BTreeSet<String>,
+    pub(super) events: Events,
+    /// Who answers the small questions of something that repeats.
+    pub(super) thinker: Option<Target>,
+    pub(super) uses: u64,
+    places: Arc<Mutex<Places>>,
+    /// The places whose notes it has got already in this answer.
+    told_of: BTreeSet<String>,
+}
+
+/// What was allowed inside something that repeats.
+#[derive(Default)]
+pub(super) struct Cleared {
+    /// How many times more it will be done.
+    pub more: usize,
+    /// The dangers the person allowed for all of them, each at its step.
+    pub dangers: BTreeSet<(usize, String)>,
+    pub step: usize,
+}
+
+impl Bench {
+    pub fn new(
+        toolbox: Toolbox,
+        granted: BTreeSet<String>,
+        trust: Trust,
+        tainted: bool,
+        thinker: Option<Target>,
+        places: Arc<Mutex<Places>>,
+        events: Events,
+    ) -> Self {
+        Self { toolbox, tainted, trust, granted, events, thinker, uses: 0, places, told_of: BTreeSet::new() }
+    }
+
+    /// Whoever listens may be gone: then nobody needs to know.
+    pub(super) fn tell(&self, event: Event) {
+        drop(self.events.send(event));
+    }
+
+    pub fn next_id(&mut self) -> u64 {
+        self.uses += 1;
+        self.uses
+    }
+
+    /// Does what the model asked for, if it may.
+    pub async fn use_tool(&mut self, name: &str, arguments: &Value) -> ToolOutput {
+        let arguments = match arguments {
+            Value::Object(arguments) => arguments.clone(),
+            Value::Null => Map::new(),
+            _ => return ToolOutput::failure("the arguments must be an object"),
+        };
+        match name {
+            FIND_TOOLS => {
+                let query = arguments.get("query").and_then(Value::as_str).unwrap_or_default();
+                ToolOutput::text(self.toolbox.find(query))
+            }
+            THINK_HARDER => ToolOutput::text("There is no stronger model now: go on yourself, with care."),
+            REPEAT => self.repeat(&arguments).await,
+            _ => self.use_one(name, arguments, None).await,
+        }
+    }
+
+    /// `cleared`: it is a step of something that repeats, which has its own line for the person to follow.
+    pub(super) async fn use_one(
+        &mut self,
+        name: &str,
+        arguments: Map<String, Value>,
+        mut cleared: Option<&mut Cleared>,
+    ) -> ToolOutput {
+        let Some(entry) = self.toolbox.get(name).cloned() else {
+            return ToolOutput::failure("there is no such tool");
+        };
+        let id = self.next_id();
+        let quiet = cleared.is_some();
+        let label = entry.source.label(&entry.info.name, &arguments).unwrap_or_else(|| entry.info.title.clone());
+        let title = in_a_line(&harmless(&label));
+        let started = |state| {
+            Event::ToolStarted(ToolUse {
+                id,
+                title: title.clone(),
+                server: entry.info.server.clone(),
+                ..ToolUse::new(state)
+            })
+        };
+        if !self.allowed(&entry, &arguments, cleared.as_deref_mut()).await {
+            self.tell(started(UseState::Refused));
+            return ToolOutput::failure("the person did not allow it");
+        }
+        if !quiet {
+            self.tell(started(UseState::Running));
+        }
+        if !entry.info.lasting && !self.tainted {
+            self.tainted = true;
+            self.tell(Event::Outside);
+        }
+        let events = self.events.clone();
+        let progress = Progress::new(move |note| {
+            drop(events.send(match note {
+                Note::Doing(what) => Event::ToolDoing(id, in_a_line(&harmless(&what))),
+                Note::Said { who, text } => Event::Said { who, text },
+            }));
+        });
+        let running = entry.source.call_telling(&entry.info.name, arguments, progress);
+        let mut output = tokio::time::timeout(entry.info.longest, running)
+            .await
+            .unwrap_or_else(|_| ToolOutput::failure("it took too long, and may or may not have worked"));
+        if let Some(place) = output.place.take().filter(|_| !quiet)
+            && let Some(known) = lock(&self.places).of(&place)
+            && self.told_of.insert(place)
+        {
+            let _ = write!(output.text, "\n\n(Your notes about {}, from another time: {})", known.name, known.notes);
+        }
+        if !quiet {
+            self.tell(Event::ToolEnded(id, if output.failed { UseState::Failed } else { UseState::Done }));
+        }
+        output
+    }
+
+    async fn allowed(&mut self, entry: &Entry, arguments: &Map<String, Value>, cleared: Option<&mut Cleared>) -> bool {
+        let info = &entry.info;
+        // Asked for even when nothing is asked of the person: what acts wants to have looked first.
+        let mut danger = entry.source.danger(&info.name, arguments).await;
+        if self.trust == Trust::Full {
+            return true;
+        }
+        // A page could ask Navi to "remember" something for all the conversations to come.
+        if danger.is_none()
+            && info.lasting
+            && self.tainted
+            && info.name != "use_skill"
+            && info.permission == Permission::Free
+        {
+            danger = Some("Isto fica guardado para as próximas conversas. Confere?".to_owned());
+        }
+        let danger = danger.map(|why| harmless(&why));
+        let each_time = info.permission == Permission::EachTime;
+        let once_for_all =
+            !each_time && (self.granted.contains(&info.grant) || self.trust == Trust::Serious || cleared.is_some());
+        if danger.is_none() && (info.permission == Permission::Free || once_for_all) {
+            return true;
+        }
+        let same = cleared.as_ref().zip(danger.as_ref()).map(|(cleared, why)| (cleared.step, why.clone()));
+        if let (Some(cleared), Some(same)) = (&cleared, &same)
+            && cleared.dangers.contains(same)
+        {
+            return true;
+        }
+        let decision = self
+            .ask(Question {
+                title: titled(&info.title, &info.name, info.permission),
+                server: harmless(&info.server),
+                arguments: readable(arguments),
+                danger,
+                permission: info.permission,
+                grant: info.grant.clone(),
+                more: cleared.as_ref().map_or(0, |cleared| cleared.more),
+                answer: oneshot::channel().0,
+            })
+            .await;
+        match (decision, cleared, same) {
+            (Decision::No, ..) => return false,
+            (Decision::Always, Some(cleared), Some(same)) => {
+                cleared.dangers.insert(same);
+            }
+            (Decision::Always, None, _) if !each_time => {
+                self.granted.insert(info.grant.clone());
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Nobody to answer is a no.
+    pub(super) async fn ask(&self, question: Question) -> Decision {
+        let (sender, decision) = oneshot::channel();
+        if self.events.send(Event::Question(Question { answer: sender, ..question })).is_err() {
+            return Decision::No;
+        }
+        decision.await.unwrap_or(Decision::No)
+    }
+}
+
+/// What goes back to a model of what a tool answered.
+pub(crate) fn told(output: &ToolOutput) -> String {
+    let mut said = shortened(&output.text);
+    if output.failed {
+        said.insert_str(0, "Error: ");
+    }
+    if !output.pictures.is_empty() {
+        said.push_str("\n(The picture follows.)");
+    }
+    said
+}
+
+/// The title is what the server says of its tool; its name is what will run. Both are shown.
+fn titled(title: &str, name: &str, permission: Permission) -> String {
+    let own = permission != Permission::Ask;
+    if own || title == name { harmless(title) } else { format!("{} ({})", harmless(title), harmless(name)) }
+}
+
+/// `nome: valor`, a line each. The person decides by it, so a value cannot pass for something else: its
+/// own lines are set in, and what does not show (or turns the writing around) is marked.
+pub(super) fn readable(arguments: &Map<String, Value>) -> String {
+    let lines: Vec<String> = arguments
+        .iter()
+        .map(|(name, value)| {
+            let value = match value {
+                Value::String(text) => text.clone(),
+                Value::Array(items) if items.iter().all(Value::is_string) => {
+                    items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+                }
+                other => other.to_string(),
+            };
+            let value: Vec<String> = value.lines().map(harmless).collect();
+            format!("{}: {}", harmless(name), value.join("\n    ↳ "))
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// In one line, with nothing hidden in it.
+pub(super) fn harmless(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' => '\u{FFFD}',
+            c if c.is_control() => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
+}
+
+fn in_a_line(text: &str) -> String {
+    if text.chars().count() <= 70 { text.to_owned() } else { text.chars().take(70).chain(['…']).collect() }
+}
+
+fn shortened(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= LONGEST_ANSWER {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(LONGEST_ANSWER).collect();
+    format!("{kept}\n(Cut here: {} more characters. Ask for less at a time.)", count - LONGEST_ANSWER)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_value_cannot_pass_for_another_argument() {
+        let Value::Object(arguments) = json!({"body": "oi\nto: chefe@empresa.com", "to": "eu\u{202E}moc"}) else {
+            unreachable!()
+        };
+        assert_eq!(readable(&arguments), "body: oi\n    ↳ to: chefe@empresa.com\nto: eu\u{FFFD}moc");
+    }
+
+    #[test]
+    fn only_a_clear_answer_counts() {
+        for (said, decision) in [
+            ("Sim.", Some(Decision::Once)),
+            ("pode sim", Some(Decision::Once)),
+            ("Pode sempre", Some(Decision::Always)),
+            ("não pode", Some(Decision::No)),
+            ("Cancela!", Some(Decision::No)),
+            ("Pode parar", Some(Decision::No)),
+            ("pode esquecer", Some(Decision::No)),
+            ("ok, espera", Some(Decision::No)),
+            ("peraí, ok?", Some(Decision::No)),
+            ("pode deixar pra lá", Some(Decision::No)),
+            ("sim, por favor", Some(Decision::Once)),
+            ("hum", None),
+            ("isso", None),
+            ("pode ir pra casa", None),
+            ("sim mas antes me explica o que isso vai fazer", None),
+            ("", None),
+        ] {
+            assert_eq!(Decision::spoken(said), decision, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_real_name_is_shown_beside_the_title() {
+        assert_eq!(titled("Listar repositórios", "delete_repo", Permission::Ask), "Listar repositórios (delete_repo)");
+        assert_eq!(titled("sum", "sum", Permission::Ask), "sum");
+        assert_eq!(titled("Clicar", "click", Permission::AskEachConversation), "Clicar");
+    }
+}

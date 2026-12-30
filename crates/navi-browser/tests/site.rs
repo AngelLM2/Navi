@@ -170,7 +170,7 @@ async fn does_things_on_a_site() {
     let (_, read) = does(&pages, "open_page", json!({"address": covered})).await;
     let (_, blocked) = does(&pages, "click_on_page", json!({"element": number(&read, "Por baixo")})).await;
     assert!(blocked.failed && blocked.text.contains("Aceita cookies?"), "{}", blocked.text);
-    let (_, clear) = does(&pages, "click_on_page", json!({"element": number(&read, "Recusar")})).await;
+    let (_, clear) = does(&pages, "click_on_page", json!({"name": "Recusar", "role": "button"})).await;
     let (_, done) = does(&pages, "click_on_page", json!({"element": number(&clear, "Por baixo")})).await;
     assert!(done.text.contains("Page: passou"), "{}", done.text);
 

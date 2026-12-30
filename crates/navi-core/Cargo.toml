@@ -9,11 +9,14 @@ repository.workspace = true
 
 [dependencies]
 async-trait = "0.1"
+base64 = "0.22"
 directories = "6"
 futures = "0.3"
+getrandom = "0.4"
 http = "1"
 # native-tls: Windows' own TLS (schannel), no C compiler needed.
 genai = { version = "0.7.7", default-features = false, features = ["native-tls", "system-proxy"] }
+jiff = "1"
 keyring = "4.2"
 open = "5"
 # The official MCP library, over programs of this computer and over the web.
@@ -36,6 +39,11 @@ tempfile = "3"
 # Its own main: run with "serve", it is the MCP server the tests talk to.
 [[test]]
 name = "mcp"
+harness = false
+
+# The same: started again, it stands in for Claude Code and Codex.
+[[test]]
+name = "plans"
 harness = false
 
 [lints]

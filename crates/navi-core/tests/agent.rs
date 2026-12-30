@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
-use navi_core::ai::agent::{Decision, Event, Report, Work, answer};
+use navi_core::ai::agent::{Decision, Event, Report, Work, answer, follow};
 use navi_core::ai::chat::{ChatError, Ending, Target};
 use navi_core::ai::conversation::{Conversation, UseState};
 use navi_core::ai::provider::Provider;
 use navi_core::data::memory::Memory;
+use navi_core::data::routines::{Routine, Step};
 use navi_core::tools::own::Own;
-use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, Toolbox};
+use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, Toolbox, Trust};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -119,9 +120,10 @@ impl ToolSource for House {
         let picture = Picture { kind: "image/png".into(), base64: "QUJD".into() };
         let look = name == "olhar";
         let stopped = arguments.contains_key("pare");
+        let failed = arguments.get("porta").and_then(Value::as_str) == Some("emperrada");
         Box::pin(async move {
             let pictures = if look { vec![picture] } else { Vec::new() };
-            ToolOutput { text: "feito".into(), pictures, stopped, ..ToolOutput::default() }
+            ToolOutput { text: "feito".into(), pictures, stopped, failed, ..ToolOutput::default() }
         })
     }
 
@@ -145,6 +147,16 @@ async fn run(answers: Vec<(u16, String)>, granted: &[&str], decisions: Vec<Decis
 }
 
 async fn run_with(who: Provider, answers: Vec<(u16, String)>, granted: &[&str], decisions: Vec<Decision>) -> Seen {
+    run_trusting(Trust::Ask, who, answers, granted, decisions).await
+}
+
+async fn run_trusting(
+    trust: Trust,
+    who: Provider,
+    answers: Vec<(u16, String)>,
+    granted: &[&str],
+    decisions: Vec<Decision>,
+) -> Seen {
     let (target, asked) = provider(answers).await;
     let target = Target { provider: who, ..target };
     let house = Arc::new(House::default());
@@ -159,7 +171,7 @@ async fn run_with(who: Provider, answers: Vec<(u16, String)>, granted: &[&str], 
         .map(|tool| tool.grant)
         .filter(|grant| granted.iter().any(|allowed| grant.starts_with(&format!("{allowed}#"))))
         .collect();
-    let work = Work { target, messages: conversation.messages("m"), toolbox, granted, ..Work::default() };
+    let work = Work { target, messages: conversation.messages("m"), toolbox, granted, trust, ..Work::default() };
     let answering = tokio::spawn(answer(work, events));
     let (mut questions, mut states, mut text) = (Vec::new(), Vec::new(), String::new());
     let mut decisions = decisions.into_iter();
@@ -175,7 +187,7 @@ async fn run_with(who: Provider, answers: Vec<(u16, String)>, granted: &[&str], 
             Event::ToolStarted(tool) => states.push(tool.state),
             Event::ToolEnded(_, state) => states.push(state),
             Event::Handed { why, model } => questions.push(format!("{why}: {model}")),
-            Event::Outside => {}
+            Event::Outside | Event::ToolDoing(..) | Event::Said { .. } => {}
         }
     }
     let result = answering.await.expect("no panic");
@@ -199,7 +211,7 @@ async fn an_allowed_tool_runs_and_its_answer_goes_back() {
     assert_eq!(seen.ran, ["abrir {\"porta\":\"sala\"}"]);
     assert_eq!(seen.questions, ["abrir | porta: sala | None"]);
     assert_eq!(seen.states, [UseState::Running, UseState::Done]);
-    assert_eq!(seen.asked[0]["tools"].as_array().map(Vec::len), Some(2));
+    assert_eq!(seen.asked[0]["tools"].as_array().map(Vec::len), Some(3), "both and repeat");
     let back = last_message(&seen.asked[1]);
     assert_eq!((back["role"].as_str(), back["tool_call_id"].as_str()), (Some("tool"), Some("c0")));
     assert!(back["content"].to_string().contains("feito"), "{back}");
@@ -256,12 +268,12 @@ async fn a_model_without_tools_still_talks() {
 
 #[tokio::test]
 async fn going_in_circles_ends() {
-    let answers = vec![calls(&[("casa__abrir", json!({}))]); 40];
+    let answers = vec![calls(&[("casa__abrir", json!({}))]); 60];
     let seen = run(answers, &["casa/abrir"], Vec::new()).await;
     let report = seen.result.expect("an end");
     assert_eq!(report.ending, Ending::TooManyRounds);
-    assert_eq!(seen.ran.len(), 40);
-    assert_eq!(report.work.len(), 81, "all it did, so it can go on, and words to end with");
+    assert_eq!(seen.ran.len(), 60);
+    assert_eq!(report.work.len(), 121, "all it did, so it can go on, and words to end with");
 }
 
 #[tokio::test]
@@ -336,7 +348,7 @@ async fn with_two(answers: Vec<(u16, String)>, decisions: Vec<Decision>) -> (See
     let (target, asked) = provider(answers).await;
     let target = Target { model: "leve".into(), strong: Some("forte".into()), ..target };
     let memory = Arc::new(Mutex::new(Memory::default()));
-    let own = Own { memory: memory.clone(), routines: Arc::default(), skills: Vec::new(), remembers: true };
+    let own = Own { memory: memory.clone(), remembers: true, ..Own::default() };
     let house = Arc::new(House::default());
     let sources: [Arc<dyn ToolSource>; 1] = [house.clone()];
     let toolbox = Toolbox::new(&[Arc::new(own)], &sources, BTreeSet::new());
@@ -360,7 +372,7 @@ async fn with_two(answers: Vec<(u16, String)>, decisions: Vec<Decision>) -> (See
             }
             Event::ToolEnded(_, state) => states.push(state),
             Event::Handed { why, model } => questions.push(format!("{why}: {model}")),
-            Event::Outside => {}
+            Event::Outside | Event::ToolDoing(..) | Event::Said { .. } => {}
         }
     }
     let result = answering.await.expect("no panic");
@@ -481,4 +493,102 @@ async fn gemini_uses_tools_and_thinks_harder() {
 
 async fn answer_all(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<Report, ChatError> {
     answer(work, events).await
+}
+
+#[tokio::test]
+async fn the_person_chooses_how_much_it_asks() {
+    let open = |door: &str| ("casa__abrir", json!({"porta": door}));
+    let answers = || vec![calls(&[open("sala"), open("cofre")]), says("Abri.")];
+    let seen = run_trusting(Trust::Serious, Provider::OpenAi, answers(), &[], vec![Decision::No]).await;
+    assert_eq!(seen.questions.len(), 1, "only the safe: {:?}", seen.questions);
+    assert_eq!(seen.ran, [r#"abrir {"porta":"sala"}"#]);
+
+    let seen = run_trusting(Trust::Full, Provider::OpenAi, answers(), &[], Vec::new()).await;
+    assert!(seen.questions.is_empty(), "nothing: {:?}", seen.questions);
+    assert_eq!(seen.ran.len(), 2);
+    assert_eq!(
+        seen.states,
+        [UseState::Running, UseState::Done, UseState::Running, UseState::Done],
+        "all of it is shown"
+    );
+}
+
+fn repeat(doors: &[&str], from: usize) -> (&'static str, Value) {
+    let items: Vec<Value> = doors.iter().map(|door| json!({"porta": door})).collect();
+    let steps = json!([{"tool": "casa__abrir", "arguments": {"porta": "{porta}"}, "keep": "disse"}]);
+    ("repeat", json!({"title": "Abrir portas", "steps": steps, "items": items, "from": from}))
+}
+
+#[tokio::test]
+async fn it_repeats_by_itself_and_asks_once() {
+    let answers = vec![calls(&[repeat(&["a", "b", "c"], 0)]), says("Todas.")];
+    let seen = run(answers, &[], vec![Decision::Once]).await;
+    assert_eq!(seen.ran, [r#"abrir {"porta":"a"}"#, r#"abrir {"porta":"b"}"#, r#"abrir {"porta":"c"}"#]);
+    assert_eq!(seen.questions.len(), 1);
+    assert!(
+        seen.questions[0].starts_with("Repetir 3 vezes: Abrir portas | 1. abrir: porta: {porta}"),
+        "{:?}",
+        seen.questions
+    );
+    assert_eq!(seen.states, [UseState::Running, UseState::Done], "one line for all of it");
+    let last = last_message(&seen.asked[1])["content"].to_string();
+    assert!(last.contains("Done: 3 of 3") && last.contains("feito"), "{last}");
+    assert_eq!(seen.asked.len(), 2, "the model is asked only before and after");
+
+    let seen = run(vec![calls(&[repeat(&["a"], 0)]), says("Não deu.")], &[], vec![Decision::No]).await;
+    assert!(seen.ran.is_empty());
+}
+
+#[tokio::test]
+async fn what_is_serious_in_it_is_allowed_for_all_at_once_or_one_by_one() {
+    let doors = ["cofre", "cofre", "cofre"];
+    let seen = run(vec![calls(&[repeat(&doors, 0)]), says("Ok.")], &[], vec![Decision::Once, Decision::Always]).await;
+    assert_eq!((seen.questions.len(), seen.ran.len()), (2, 3), "the whole, and the safe once: {:?}", seen.questions);
+    let one_by_one = vec![Decision::Once; 4];
+    let seen = run(vec![calls(&[repeat(&doors, 0)]), says("Ok.")], &[], one_by_one).await;
+    assert_eq!((seen.questions.len(), seen.ran.len()), (4, 3));
+    let seen = run(vec![calls(&[repeat(&doors, 0)]), says("Ok.")], &[], vec![Decision::Once, Decision::No]).await;
+    assert_eq!(seen.ran.len(), 0, "a no stops all of it");
+}
+
+#[tokio::test]
+async fn it_stops_where_it_fails_and_goes_on_from_there() {
+    let doors = ["a", "emperrada", "c"];
+    let answers = vec![calls(&[repeat(&doors, 0)]), calls(&[repeat(&["a", "b", "c"], 1)]), says("Pronto.")];
+    let seen = run_trusting(Trust::Full, Provider::OpenAi, answers, &[], Vec::new()).await;
+    let told = last_message(&seen.asked[1])["content"].to_string();
+    assert!(told.contains("stopped at item 1") && told.contains("\\\"from\\\": 1"), "{told}");
+    assert_eq!(seen.ran.len(), 4, "{:?}", seen.ran);
+}
+
+#[tokio::test]
+async fn a_small_question_is_answered_for_each_item() {
+    let steps = json!([
+        {"think": "A porta {porta} é grande? sim ou não", "keep": "grande"},
+        {"tool": "casa__abrir", "arguments": {"porta": "{porta} {grande}"}},
+    ]);
+    let call = ("repeat", json!({"title": "t", "steps": steps, "items": [{"porta": "a"}, {"porta": "b"}]}));
+    let answers = vec![calls(&[call]), says("sim"), says(" não\n"), says("Fim.")];
+    let seen = run_trusting(Trust::Full, Provider::OpenAi, answers, &[], Vec::new()).await;
+    assert_eq!(seen.ran, [r#"abrir {"porta":"a sim"}"#, r#"abrir {"porta":"b não"}"#]);
+    assert_eq!(seen.text, "Vou ver. Fim.", "what it thinks is not said");
+    assert!(seen.asked[1]["tools"].is_null() && seen.asked[1].to_string().contains("A porta a é grande?"));
+}
+
+#[tokio::test]
+async fn a_routine_with_steps_needs_no_ai() {
+    let house = Arc::new(House::default());
+    let sources: [Arc<dyn ToolSource>; 1] = [house.clone()];
+    let step = |door: &str| Step {
+        tool: "casa__abrir".into(),
+        arguments: json!({"porta": door}).as_object().cloned().unwrap_or_default(),
+        ..Step::default()
+    };
+    let routine = Routine { name: "abrir tudo".into(), steps: vec![step("a"), step("b")], ..Routine::default() };
+    let toolbox = Toolbox::new(&[], &sources, BTreeSet::new());
+    let (events, _news) = mpsc::unbounded_channel();
+    let work = Work { toolbox, trust: Trust::Full, ..Work::default() };
+    let output = follow(work, "abrir tudo", &routine, events).await;
+    assert!(!output.failed, "{}", output.text);
+    assert_eq!(house.ran.lock().expect("ran").len(), 2);
 }

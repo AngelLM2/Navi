@@ -26,13 +26,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pair = provider.pair(&[]).ok_or("only the ones in the cloud")?;
     let endpoint = std::env::var("NAVI_ENDPOINT").ok();
     let key = provider.key_variable().and_then(|variable| std::env::var(variable).ok());
-    let target = Target { provider, model: pair.light, strong: Some(pair.strong), key, endpoint };
+    let target = Target { provider, model: pair.light, strong: Some(pair.strong), key, endpoint, plan: None };
 
     let internet = Arc::new(Internet::default());
     internet.heard(&question);
     let skills = skills::all(None);
     let system = prompt::system(&Told { skills: skills::told(&skills), ..Told::default() });
-    let own = Own { memory: Arc::default(), routines: Arc::default(), skills, remembers: true };
+    let own = Own { skills, remembers: true, ..Own::default() };
     let sources: [Arc<dyn ToolSource>; 2] = [Arc::new(own), internet];
     let toolbox = Toolbox::new(&sources, &[], BTreeSet::new());
     let mut conversation = Conversation::default();
@@ -52,7 +52,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("\n  ? {}: refused", question.title);
                 question.answer.send(Decision::No).map_err(|_| "nobody waits for it")?;
             }
-            Event::ToolEnded(..) | Event::Outside => {}
+            Event::ToolEnded(..) | Event::Outside | Event::ToolDoing(..) => {}
+            Event::Said { who, text } => println!("\n[{who}] {text}"),
         }
     }
     let report = answering.await??;

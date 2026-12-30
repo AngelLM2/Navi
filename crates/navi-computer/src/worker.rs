@@ -7,7 +7,7 @@ use base64::Engine as _;
 use image::RgbaImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use navi_core::tools::{Picture, ToolOutput};
+use navi_core::tools::{Picture, ToolOutput, called};
 use serde_json::{Map, Value};
 
 use crate::keys::Key;
@@ -20,6 +20,8 @@ const MOST_LETTERS: usize = 300;
 const LONGEST_SELECTION: usize = 20_000;
 /// For the window to follow what was done to it, before it is looked at again.
 const SETTLE: u64 = 350;
+/// The longest it waits for something to show up.
+const LONGEST_WAIT: u32 = 60;
 /// Letters typed between one look at the person and the next.
 const BITE: usize = 20;
 const PASSWORD: &str = "this is a password field: only the person types there. Ask them to";
@@ -113,6 +115,8 @@ struct Desk<H> {
     /// The window the model knows: it read it, looked at it or went to it.
     known: Option<WindowInfo>,
     judged: Option<Judged>,
+    /// The window was read again by Navi itself, and the numbers the model has are of another reading.
+    renumbered: bool,
     /// The person pressed Esc since the question was asked.
     stopped: bool,
 }
@@ -128,7 +132,7 @@ fn acts(name: &str) -> bool {
 
 impl<H: Hands> Desk<H> {
     fn new(hands: H) -> Self {
-        Self { hands, elements: Vec::new(), view: None, known: None, judged: None, stopped: false }
+        Self { hands, elements: Vec::new(), view: None, known: None, judged: None, renumbered: false, stopped: false }
     }
 
     fn begin(&mut self) {
@@ -257,12 +261,28 @@ impl<H: Hands> Desk<H> {
             "read_window" => Ok(self.read()?),
             "look_at_screen" => Ok(self.look(flag(arguments, "whole_screen"))?),
             "wait" => {
-                let seconds = arguments.get("seconds").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.1, 10.0);
-                for _ in 0..(seconds * 10.0).round() as u32 {
+                let until = text(arguments, "until").ok().map(str::to_lowercase);
+                let longest = if until.is_some() { f64::from(LONGEST_WAIT) } else { 10.0 };
+                let seconds = arguments.get("seconds").and_then(Value::as_f64);
+                let seconds = seconds.unwrap_or(if until.is_some() { 20.0 } else { 1.0 }).clamp(0.1, longest);
+                for tenth in 0..(seconds * 10.0).round() as u32 {
                     if given_up() || self.hands.stopped() {
                         return Err(Halt::Stopped);
                     }
+                    if let Some(until) = until.as_ref().filter(|_| tenth % 5 == 0) {
+                        // While something loads it may not be readable for a moment.
+                        let elements = self.hands.elements().unwrap_or_default();
+                        let has = |text: &String| text.to_lowercase().contains(until);
+                        if elements.iter().any(|element| has(&element.name) || has(&element.value)) {
+                            self.known = self.hands.window().ok();
+                            self.renumbered = true;
+                            return done("It is there.");
+                        }
+                    }
                     self.hands.wait(100);
+                }
+                if until.is_some() {
+                    return Err("it did not show up in that time: look at what is there".into());
                 }
                 done("Waited.")
             }
@@ -390,6 +410,7 @@ impl<H: Hands> Desk<H> {
     fn read(&mut self) -> Result<ToolOutput, String> {
         let window = self.hands.window()?;
         self.elements = self.hands.elements()?;
+        self.renumbered = false;
         self.known = Some(window.clone());
         let mut said = format!("Window: {} ({})\n", window.title, window.app);
         for (index, element) in self.elements.iter().enumerate().take(MOST_ELEMENTS) {
@@ -406,7 +427,7 @@ impl<H: Hands> Desk<H> {
             }
             _ => {}
         }
-        Ok(ToolOutput::text(said))
+        Ok(ToolOutput { place: Some(window.app), ..ToolOutput::text(said) })
     }
 
     fn look(&mut self, whole_screen: bool) -> Result<ToolOutput, String> {
@@ -452,9 +473,23 @@ impl<H: Hands> Desk<H> {
         Ok(ToolOutput::text(format!("Opened {name}. It may still be loading: look before going on.")))
     }
 
-    fn target(&self, arguments: &Map<String, Value>) -> Result<Option<Target>, String> {
+    /// By its name it is looked for in the window as it is now.
+    fn target(&mut self, arguments: &Map<String, Value>) -> Result<Option<Target>, String> {
         let number = |name: &str| arguments.get(name).and_then(Value::as_f64);
+        if let Ok(name) = text(arguments, "name") {
+            let elements = self.hands.elements()?;
+            self.renumbered |= elements != self.elements;
+            self.elements = elements;
+            let kind = text(arguments, "kind").unwrap_or_default();
+            let all: Vec<(&str, &str)> =
+                self.elements.iter().map(|element| (element.kind.as_str(), element.name.as_str())).collect();
+            let nth = arguments.get("nth").and_then(Value::as_u64).and_then(|nth| usize::try_from(nth).ok());
+            return called(&all, name, kind, nth).map(|index| Some(Target::Element(index)));
+        }
         if let Some(index) = number("element") {
+            if self.renumbered {
+                return Err("the numbers changed: use read_window again".to_owned());
+            }
             let index = index as usize;
             return if index < self.elements.len() {
                 Ok(Some(Target::Element(index)))

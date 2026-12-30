@@ -261,6 +261,16 @@ impl Browser {
         Ok(())
     }
 
+    /// Of the last reading.
+    pub fn elements(&self) -> &[Element] {
+        &self.page.elements
+    }
+
+    /// `text` is in small letters.
+    pub fn has(&self, text: &str) -> bool {
+        self.page.text.to_lowercase().contains(text)
+    }
+
     pub fn element(&self, number: usize) -> Result<&Element, String> {
         self.page.elements.get(number).ok_or_else(|| "there is no such element: read the page again".to_owned())
     }

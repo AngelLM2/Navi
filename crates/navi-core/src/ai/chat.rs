@@ -12,6 +12,7 @@ use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver}
 use genai::{Client, Headers, ServiceTarget};
 use serde_json::json;
 
+use crate::ai::program::{Plan, Program};
 use crate::ai::provider::Provider;
 
 /// No sign of life for this long is a lost connection (a model may think for a while, but not in silence
@@ -32,6 +33,8 @@ pub struct Target {
     pub key: Option<String>,
     /// Another address for the provider, up to its version (`http://localhost:1234/v1/`).
     pub endpoint: Option<String>,
+    /// By the person's plan, in the program for it, and not by a key.
+    pub plan: Option<Plan>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub(crate) struct Step {
     /// All of it, as the provider needs it back.
     pub message: ChatMessage,
     pub calls: Vec<ToolCall>,
+    /// What it cost, in tokens: read and written.
+    pub tokens: [u64; 2],
 }
 
 /// What went wrong, in what the person can do about it.
@@ -80,11 +85,22 @@ pub enum ChatError {
     Offline(Provider),
     #[error("O Ollama não está rodando neste computador.")]
     OllamaOff,
+    #[error("O limite do seu {} acabou: {said}", .program.plan())]
+    PlanOver { program: Program, said: String },
+    #[error("Entre na sua conta no {}: abra um terminal e rode “{}”. Depois tente de novo.", .0.name(), .0.sign_in())]
+    SignedOut(Program),
+    #[error("Não achei o {} neste computador. Instale e entre na sua conta nele, e o Navi usa o seu {}.", .0.name(), .0.plan())]
+    NoProgram(Program),
     #[error("{0}")]
     Other(String),
 }
 
 impl ChatError {
+    /// It is out of use for now, but another AI is not.
+    pub fn is_a_limit(&self) -> bool {
+        matches!(self, Self::Busy | Self::FreeDayOver | Self::FreeMinuteOver | Self::PlanOver { .. })
+    }
+
     /// Another model of the same provider may still answer.
     pub(crate) fn is_of_the_model(&self) -> bool {
         matches!(
@@ -201,7 +217,8 @@ impl Target {
         let mut options = ChatOptions::default()
             .with_capture_content(true)
             .with_capture_tool_calls(true)
-            .with_capture_reasoning_content(true);
+            .with_capture_reasoning_content(true)
+            .with_capture_usage(true);
         if self.adapter() == AdapterKind::OpenAIResp {
             options = for_openai(options);
         }
@@ -225,7 +242,11 @@ impl Target {
                     };
                     let content = end.captured_content.unwrap_or_else(|| MessageContent::from_text(""));
                     let calls = content.tool_calls().into_iter().cloned().collect();
-                    return Ok(Step { ending, message: ChatMessage::assistant(content), calls });
+                    let tokens = |count: Option<i32>| count.and_then(|count| u64::try_from(count).ok()).unwrap_or(0);
+                    let tokens = end
+                        .captured_usage
+                        .map_or([0; 2], |usage| [tokens(usage.prompt_tokens), tokens(usage.completion_tokens)]);
+                    return Ok(Step { ending, message: ChatMessage::assistant(content), calls, tokens });
                 }
                 _ => {}
             }

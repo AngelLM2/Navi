@@ -254,9 +254,13 @@ impl ToolSource for Computer {
                 "click",
                 "Clicar",
                 ACT,
-                "Clicks an element by its number in the last read_window, or a place in the last picture.",
+                "Clicks an element by its number in the last read_window, by its name (looked for in the window as it is then: \
+                 the way for steps that repeat), or a place in the last picture.",
                 json!({
-                    "element": {"type": "integer"}, "x": place, "y": place,
+                    "element": {"type": "integer"}, "name": {"type": "string"},
+                    "kind": {"type": "string", "description": "With name, if several share it: Button, Edit, MenuItem..."},
+                    "nth": {"type": "integer", "description": "With name, which of the ones alike, from 0"},
+                    "x": place, "y": place,
                     "button": {"type": "string", "enum": ["left", "right"]}, "double": {"type": "boolean"},
                 }),
                 &[],
@@ -295,12 +299,28 @@ impl ToolSource for Computer {
                     "wait",
                     "Esperar",
                     SEE,
-                    "Waits for something to load.",
-                    json!({"seconds": {"type": "number", "minimum": 0.1, "maximum": 10}}),
-                    &["seconds"],
+                    "Waits for something to load: some seconds, or until a text shows up in the active window.",
+                    json!({
+                        "until": {"type": "string"},
+                        "seconds": {"type": "number", "minimum": 0.1, "maximum": 60, "description": "At most; without until, 10"},
+                    }),
+                    &[],
                 )
             },
         ]
+    }
+
+    fn label(&self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
+        let text =
+            |name: &str| arguments.get(name).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
+        match name {
+            "open" => Some(format!("Abrir {}", text("what")?)),
+            "click" => Some(format!("Clicar em “{}”", text("name")?)),
+            "press_keys" => Some(format!("Apertar {}", text("keys")?)),
+            "switch_to_window" => Some(format!("Ir para {}", text("window")?)),
+            "wait" => Some(format!("Esperar aparecer “{}”", text("until")?)),
+            _ => None,
+        }
     }
 
     fn call(&self, name: &str, arguments: Map<String, Value>) -> BoxFuture<'_, ToolOutput> {

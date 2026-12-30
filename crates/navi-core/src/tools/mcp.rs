@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::ai::provider::Provider;
 use crate::tools::login;
+use crate::tools::process::quiet;
 use crate::tools::{Picture, ToolInfo, ToolOutput, ToolSource};
 
 /// The first time, `npx` and `uvx` download the server before it answers.
@@ -437,19 +437,8 @@ async fn as_program(
         };
         ConnectError::Failed(format!("Não achei o programa “{command}” neste computador.{hint}"))
     })?;
-    let mut process = tokio::process::Command::new(program);
-    // The keys of the providers are Navi's: a server has only what was given to it.
-    for provider in Provider::ALL {
-        if let Some(variable) = provider.key_variable() {
-            process.env_remove(variable);
-        }
-    }
-    process.args(args).envs(environment).kill_on_drop(true);
-    #[cfg(windows)]
-    {
-        const NO_CONSOLE_WINDOW: u32 = 0x0800_0000;
-        process.creation_flags(NO_CONSOLE_WINDOW);
-    }
+    let mut process = quiet(&program);
+    process.args(args).envs(environment);
     let (transport, errors) = TokioChildProcess::builder(process)
         .stderr(Stdio::piped())
         .spawn()
