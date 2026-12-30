@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::login;
+use crate::provider::Provider;
 use crate::tools::{Picture, ToolInfo, ToolOutput, ToolSource};
 
 /// The first time, `npx` and `uvx` download the server before it answers.
@@ -59,6 +60,94 @@ fn quoted(part: &str) -> String {
     if part.is_empty() || part.contains(char::is_whitespace) { format!("\"{part}\"") } else { part.to_owned() }
 }
 
+/// In the place of a secret, in a command or an address. The safe has the value under this very name.
+fn hidden(number: usize) -> String {
+    format!("<segredo {number}>")
+}
+
+/// Takes what looks like a secret out of the command's arguments and the address, into `values`. When in
+/// doubt it is one: hiding too much only makes the settings less readable.
+fn hide_secrets(server: &mut Server, values: &mut BTreeMap<String, String>) {
+    let mut hide = |secret: &str| {
+        let name = hidden(values.len() + 1);
+        values.insert(name.clone(), secret.to_owned());
+        name
+    };
+    let mut after_secret_flag = false;
+    for arg in &mut server.args {
+        let is_flag = arg.starts_with('-');
+        let (before, value) = match arg.split_once(['=', ':']) {
+            Some((name, value)) if !name.contains("//") && !value.starts_with("//") && name.len() > 1 => (name, value),
+            _ => ("", arg.as_str()),
+        };
+        if after_secret_flag && !is_flag {
+            // `-e NAME=value`, `--header "Name: value"`: the name is no secret.
+            let kept = if before.is_empty() { "" } else { &arg[..=before.len()] };
+            *arg = format!("{kept}{}", hide(value.trim_start()));
+            after_secret_flag = false;
+            continue;
+        }
+        after_secret_flag =
+            is_flag && !arg.contains('=') && (names_a_secret(arg) || matches!(arg.as_str(), "-e" | "--env" | "-H"));
+        if after_secret_flag {
+            continue;
+        }
+        if !before.is_empty() && !value.is_empty() && (names_a_secret(before) || looks_secret(value)) {
+            *arg = format!("{}{}", &arg[..=before.len()], hide(value.trim_start()));
+        } else if looks_secret(arg) {
+            *arg = hide(arg);
+        }
+    }
+    if let Some(url) = &mut server.url {
+        let (address, query) = match url.split_once('?') {
+            Some((address, query)) => (address.to_owned(), Some(query.to_owned())),
+            None => (url.clone(), None),
+        };
+        let mut parts: Vec<String> = address.split('/').map(str::to_owned).collect();
+        // Some addresses carry the key as one of their folders.
+        for part in parts.iter_mut().skip(3).filter(|part| looks_secret(part)) {
+            *part = hide(part);
+        }
+        *url = parts.join("/");
+        if let Some(query) = query.filter(|query| !query.is_empty()) {
+            *url = format!("{url}?{}", hide(&query));
+        }
+    }
+}
+
+fn names_a_secret(name: &str) -> bool {
+    const ANYWHERE: [&str; 9] =
+        ["token", "secret", "senha", "password", "passwd", "credential", "cookie", "bearer", "apikey"];
+    // Too short to look for inside other words: "path" has "pat".
+    const WHOLE: [&str; 8] = ["key", "keys", "auth", "authorization", "pat", "pwd", "header", "headers"];
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| WHOLE.contains(&word) || ANYWHERE.iter().any(|sign| word.contains(sign)))
+}
+
+/// A password inside an address, or a long run of letters and numbers that is no word nor package.
+fn looks_secret(text: &str) -> bool {
+    let has_password =
+        text.split_once("://").is_some_and(|(_, rest)| rest.split('/').next().is_some_and(|host| host.contains('@')));
+    let long = text.len() >= 20
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '~' | '+' | '='));
+    let mixed = text.chars().any(|c| c.is_ascii_digit()) && text.chars().any(|c| c.is_ascii_alphabetic());
+    has_password
+        || text.to_lowercase().contains("bearer ")
+        || (long && mixed && !text.starts_with('-') && !text.contains("--"))
+}
+
+/// The way to the server with its secrets back in place.
+fn with_secrets(server: &Server, values: &BTreeMap<String, String>) -> Server {
+    let fill = |text: &String| {
+        values
+            .iter()
+            .filter(|(name, _)| name.starts_with('<'))
+            .fold(text.clone(), |text, (name, value)| text.replace(name, value))
+    };
+    Server { args: server.args.iter().map(fill).collect(), url: server.url.as_ref().map(fill), ..server.clone() }
+}
+
 /// A server as pasted, with its secrets still in hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pasted {
@@ -70,6 +159,15 @@ pub struct Pasted {
 /// Takes what a server's page gives: an address, a command, or the JSON of Claude Desktop, Cursor and
 /// VS Code.
 pub fn read_pasted(text: &str) -> Result<Vec<Pasted>, String> {
+    let mut found = read(text)?;
+    for pasted in &mut found {
+        hide_secrets(&mut pasted.server, &mut pasted.values);
+        pasted.server.secrets = pasted.values.keys().cloned().collect();
+    }
+    Ok(found)
+}
+
+fn read(text: &str) -> Result<Vec<Pasted>, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("Cole o endereço, o comando ou o JSON do servidor.".to_owned());
@@ -263,10 +361,16 @@ impl Connected {
     }
 }
 
-pub async fn connect(name: &str, server: &Server, values: BTreeMap<String, String>) -> Result<Connected, ConnectError> {
+pub async fn connect(
+    name: &str,
+    server: &Server,
+    mut values: BTreeMap<String, String>,
+) -> Result<Connected, ConnectError> {
     if is_reserved(name) || name.contains('/') {
         return Err(ConnectError::Failed(format!("Um servidor não pode se chamar “{name}”.")));
     }
+    let server = with_secrets(server, &values);
+    values.retain(|name, _| !name.starts_with('<'));
     let starting = async {
         let service = match (&server.url, &server.command) {
             (Some(url), _) => over_the_web(name, url, &values).await?,
@@ -334,6 +438,12 @@ async fn as_program(
         ConnectError::Failed(format!("Não achei o programa “{command}” neste computador.{hint}"))
     })?;
     let mut process = tokio::process::Command::new(program);
+    // The keys of the providers are Navi's: a server has only what was given to it.
+    for provider in Provider::ALL {
+        if let Some(variable) = provider.key_variable() {
+            process.env_remove(variable);
+        }
+    }
     process.args(args).envs(environment).kill_on_drop(true);
     #[cfg(windows)]
     {
@@ -440,6 +550,44 @@ mod tests {
         let mut pasted = read_pasted(text).unwrap_or_else(|error| panic!("{text}: {error}"));
         assert_eq!(pasted.len(), 1);
         pasted.remove(0)
+    }
+
+    #[test]
+    fn secrets_in_a_command_or_an_address_are_set_apart() {
+        for (text, secret, shown) in [
+            (
+                r#"npx mcp-remote https://x.com/mcp --header "Authorization: Bearer abc""#,
+                "Bearer abc",
+                r#"npx mcp-remote https://x.com/mcp --header "Authorization:<segredo 1>""#,
+            ),
+            ("https://mcp.exa.ai/mcp?exaApiKey=abc", "exaApiKey=abc", "https://mcp.exa.ai/mcp?<segredo 1>"),
+            ("docker run -i -e GITHUB_TOKEN=ghp_1 img", "ghp_1", r#"docker run -i -e "GITHUB_TOKEN=<segredo 1>" img"#),
+            ("uvx x --api-key=abc", "abc", r#"uvx x "--api-key=<segredo 1>""#),
+            ("uvx x --token abc --port 80", "abc", r#"uvx x --token "<segredo 1>" --port 80"#),
+            ("npx pg postgresql://eu:senha@host/db", "postgresql://eu:senha@host/db", r#"npx pg "<segredo 1>""#),
+            (
+                "https://mcp.zapier.com/api/mcp/s/Zm9vYmFyMTIzNDU2Nzg5MA/mcp",
+                "Zm9vYmFyMTIzNDU2Nzg5MA",
+                "https://mcp.zapier.com/api/mcp/s/<segredo 1>/mcp",
+            ),
+        ] {
+            let pasted = one(text);
+            let kept = toml::to_string(&pasted.server).expect("toml");
+            assert!(!kept.contains(secret), "{kept}");
+            assert_eq!(pasted.values.values().collect::<Vec<_>>(), [secret], "{text}");
+            assert_eq!(pasted.server.summary(), shown);
+            let whole = with_secrets(&pasted.server, &pasted.values);
+            assert!(whole.summary().contains(secret), "{}", whole.summary());
+        }
+        for text in [
+            r"npx -y @modelcontextprotocol/server-filesystem C:\Users\eu\Documentos",
+            "uvx mcp-server-sqlite --db-path dados.db",
+            "https://mcp.notion.com/mcp",
+        ] {
+            let pasted = one(text);
+            assert!(pasted.values.is_empty(), "{:?}", pasted.values);
+            assert_eq!(pasted.server.summary(), text);
+        }
     }
 
     #[test]

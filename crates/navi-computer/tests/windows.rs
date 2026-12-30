@@ -11,7 +11,11 @@ use serde_json::{Value, json};
 
 async fn call(computer: &Computer, name: &str, arguments: Value) -> ToolOutput {
     let Value::Object(arguments) = arguments else { panic!("an object") };
+    let danger = computer.danger(name, &arguments).await;
     let output = computer.call(name, arguments).await;
+    if let Some(danger) = danger {
+        println!("(asked: {danger})");
+    }
     println!("--- {name}\n{}", output.text.chars().take(1500).collect::<String>());
     output
 }

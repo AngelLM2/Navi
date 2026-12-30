@@ -29,16 +29,20 @@ pub struct WindowInfo {
     pub title: String,
     /// The program's file, without `.exe`.
     pub app: String,
+    pub process: u32,
 }
 
 /// What has the keyboard.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Focus {
+    /// Its window's title, and its program.
     pub window: String,
+    pub app: String,
     pub name: String,
-    pub id: String,
     pub takes_text: bool,
     pub password: bool,
+    /// Could the system tell? If not, the rest is empty.
+    pub known: bool,
 }
 
 /// Something in a window.
@@ -69,15 +73,20 @@ pub trait Hands {
     fn window(&mut self) -> Result<WindowInfo, String>;
     fn windows(&mut self) -> Result<Vec<WindowInfo>, String>;
     fn switch_to(&mut self, window: isize) -> Result<(), String>;
+    /// Is this window the one in front, right now?
+    fn is_there(&mut self, window: isize) -> bool;
     /// What is in the window; [`Hands::press`] takes the place in this list.
     fn elements(&mut self) -> Result<Vec<Element>, String>;
+    /// What the element is called now, which may not be what the list says. Nothing if it is gone.
+    fn name_of(&mut self, element: usize) -> Option<String>;
     fn press(&mut self, element: usize, button: Button, times: u32) -> Result<(), String>;
     fn shot(&mut self, whole_screen: bool) -> Result<Shot, String>;
-    fn name_at(&mut self, x: i32, y: i32) -> String;
+    /// What would be pressed at a place. Nothing if the system cannot tell.
+    fn name_at(&mut self, x: i32, y: i32) -> Option<String>;
     fn click(&mut self, x: i32, y: i32, button: Button, times: u32) -> Result<(), String>;
     fn scroll(&mut self, at: Option<(i32, i32)>, right: i32, down: i32) -> Result<(), String>;
     fn focus(&mut self) -> Focus;
-    /// A new line is Shift+Enter: in a chat, Enter alone would send.
+    /// A few letters, all of one line.
     fn write(&mut self, text: &str) -> Result<(), String>;
     fn keys(&mut self, keys: &[Key]) -> Result<(), String>;
     /// The apps of the Start menu: name, and how to open it.
@@ -98,8 +107,18 @@ pub struct Context {
 }
 
 pub(crate) enum Job {
-    Call { name: String, arguments: Map<String, Value>, answer: oneshot::Sender<ToolOutput> },
-    Danger { name: String, arguments: Map<String, Value>, answer: oneshot::Sender<Option<String>> },
+    /// A new question: what was seen and pressed for the last one is over.
+    Begin,
+    Call {
+        name: String,
+        arguments: Map<String, Value>,
+        answer: oneshot::Sender<ToolOutput>,
+    },
+    Danger {
+        name: String,
+        arguments: Map<String, Value>,
+        answer: oneshot::Sender<Option<String>>,
+    },
     Context(oneshot::Sender<Option<Context>>),
     Picture(oneshot::Sender<ToolOutput>),
 }
@@ -123,6 +142,12 @@ impl Computer {
         let (jobs, inbox) = mpsc::channel();
         std::thread::spawn(move || worker::work(&inbox, hands()));
         Self { jobs }
+    }
+
+    /// To be called when a question is asked: an Esc from before is not about it.
+    pub fn begin(&self) {
+        // Without its thread, every use says so.
+        let _ = self.jobs.send(Job::Begin);
     }
 
     /// Where the person is. Asked when Navi is called, before its window comes to the front.
@@ -216,7 +241,7 @@ impl ToolSource for Computer {
                 "type_text",
                 "Digitar",
                 ACT,
-                "Types into what has the focus; click the field first. It never presses Enter: use press_keys to send.",
+                "Types into what has the focus; click the field first. A line at a time runs without asking; more than one asks the person. To send, use press_keys.",
                 json!({"text": {"type": "string"}}),
                 &["text"],
             ),

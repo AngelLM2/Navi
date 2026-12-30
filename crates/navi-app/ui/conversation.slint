@@ -204,7 +204,7 @@ export component PermissionCard inherits Rectangle {
         }
 
         if root.view.arguments != "": Rectangle {
-            height: min(110px, arguments.preferred-height + 20px);
+            height: min(150px, arguments.preferred-height + 20px);
             border-radius: Metrics.radius;
             background: Theme.bg;
             clip: true;
@@ -221,6 +221,24 @@ export component PermissionCard inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
+        }
+
+        // What is not in sight is said to be there: the person decides by all of it.
+        if root.view.arguments != "" && arguments-size.preferred-height > 130px: Text {
+            text: "Tem mais abaixo. Role para ler tudo antes de decidir.";
+            color: Theme.alert;
+            font-size: Metrics.small-text;
+            font-weight: 600;
+        }
+
+        arguments-size := Text {
+            visible: false;
+            height: 0px;
+            width: root.width - 72px;
+            text: root.view.arguments;
+            font-family: Theme.mono-font;
+            font-size: 12.5px;
+            wrap: word-wrap;
         }
 
         HorizontalLayout {
@@ -279,6 +297,7 @@ component Waiting inherits Rectangle {
 
 export component ExchangeView inherits VerticalLayout {
     in property <Exchange> exchange;
+    in property <bool> is-last;             // only the last question can be asked again
     callback copy(string);
     callback open-link(string);
     callback remedy(Remedy);
@@ -364,7 +383,7 @@ export component ExchangeView inherits VerticalLayout {
             vertical-alignment: center;
         }
 
-        if root.exchange.remedy != Remedy.none: Button {
+        if root.exchange.remedy == Remedy.settings || (root.exchange.remedy == Remedy.retry && root.is-last): Button {
             text: root.exchange.remedy == Remedy.retry ? "Tentar de novo" : "Abrir ajustes";
             clicked => {
                 root.remedy(root.exchange.remedy);

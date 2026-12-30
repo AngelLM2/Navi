@@ -204,7 +204,7 @@ struct Empty;
 
 impl navi_computer::Hands for Empty {
     fn window(&mut self) -> Result<navi_computer::WindowInfo, String> {
-        Ok(navi_computer::WindowInfo { id: 1, title: "Nota".into(), app: "notepad".into() })
+        Ok(navi_computer::WindowInfo { id: 1, title: "Nota".into(), app: "notepad".into(), process: 1 })
     }
     fn windows(&mut self) -> Result<Vec<navi_computer::WindowInfo>, String> {
         Ok(Vec::new())
@@ -220,14 +220,20 @@ impl navi_computer::Hands for Empty {
             ..Default::default()
         }])
     }
+    fn is_there(&mut self, _: isize) -> bool {
+        true
+    }
+    fn name_of(&mut self, _: usize) -> Option<String> {
+        Some("Enviar".into())
+    }
     fn press(&mut self, _: usize, _: navi_computer::Button, _: u32) -> Result<(), String> {
         panic!("it was refused")
     }
     fn shot(&mut self, _: bool) -> Result<navi_computer::Shot, String> {
         Err("no picture".into())
     }
-    fn name_at(&mut self, _: i32, _: i32) -> String {
-        String::new()
+    fn name_at(&mut self, _: i32, _: i32) -> Option<String> {
+        None
     }
     fn click(&mut self, _: i32, _: i32, _: navi_computer::Button, _: u32) -> Result<(), String> {
         Ok(())
@@ -301,6 +307,9 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     piece(&mut socket, "Vi.", true);
     until("the end", || window.get_phase() == Phase::Done).await;
     window.invoke_ask("envie".into());
+    // Each question looks for itself.
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Navi__read_window", "{}");
     let (_, mut socket) = provider.next();
     uses(&mut socket, "Navi__click", "{\"element\":0}");
     until("the warning", || window.get_asking_permission()).await;
@@ -314,8 +323,19 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     window.invoke_stop();
     assert!(!window.get_asking_permission());
     assert_eq!(window.get_phase(), Phase::Rest);
-    assert_eq!(states(&app), [ToolState::Refused]);
+    assert_eq!(states(&app), [ToolState::Done, ToolState::Refused]);
     assert!(app.settings.borrow().allowed.is_empty(), "this computer is never allowed for good");
+
+    // Taking the computer away stops what was using it.
+    window.invoke_ask("de novo".into());
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Navi__read_window", "{}");
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Navi__click", "{\"element\":0}");
+    until("the warning once more", || window.get_asking_permission()).await;
+    window.invoke_set_computer(false);
+    assert!(app.running.borrow().is_none() && !window.get_asking_permission());
+    window.invoke_set_computer(true);
 
     // The next conversation asks again.
     window.invoke_new_conversation();
@@ -347,6 +367,16 @@ async fn sends_what_was_chosen(app: Rc<App>, provider: FakeProvider) {
     until("the failure", || window.get_phase() == Phase::Rest).await;
     assert_eq!(window.get_question(), "o que é isso?");
     assert!(window.get_notice().contains("no picture"));
+    window.set_question("".into());
+
+    // Esc while it listens: what was said is thrown away, and the keyboard is still there.
+    window.set_speech(Speech::Listening);
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: slint::platform::Key::Escape.into() });
+    assert_eq!(window.get_speech(), Speech::None);
+    window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: "z".into() });
+    assert_eq!(window.get_question(), "z");
     window.set_question("".into());
 
     // What was said is asked, or left to be read.

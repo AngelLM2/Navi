@@ -442,6 +442,9 @@ impl App {
         let target = self.target();
         let messages = self.conversation.borrow().messages();
         let toolbox = self.toolbox();
+        if let Some(computer) = &self.computer {
+            computer.begin();
+        }
         let granted = {
             let conversation = self.conversation.borrow();
             self.settings.borrow().allowed.union(&conversation.granted).cloned().collect()

@@ -10,7 +10,8 @@ use image::imageops::FilterType;
 use navi_core::tools::{Picture, ToolOutput};
 use serde_json::{Map, Value};
 
-use crate::{Button, Context, Element, Focus, Hands, Job, Shot, keys, risk};
+use crate::keys::Key;
+use crate::{Button, Context, Element, Focus, Hands, Job, Shot, WindowInfo, keys, risk};
 
 /// Larger pictures are made smaller by the providers anyway, and then the places in them move.
 const LONGEST_SIDE: u32 = 1568;
@@ -19,16 +20,22 @@ const MOST_LETTERS: usize = 300;
 const LONGEST_SELECTION: usize = 20_000;
 /// For the window to follow what was done to it, before it is looked at again.
 const SETTLE: u64 = 350;
+/// Letters typed between one look at the person and the next.
+const BITE: usize = 20;
+const PASSWORD: &str = "this is a password field: only the person types there. Ask them to";
 
 pub(crate) fn work<H: Hands>(inbox: &mpsc::Receiver<Job>, hands: Result<H, String>) {
-    let mut desk = hands.map(|hands| Desk { hands, elements: Vec::new(), view: None });
+    let mut desk = hands.map(Desk::new);
     while let Ok(job) = inbox.recv() {
         // Whoever asked may have given up: then nobody gets the answer.
         match (job, &mut desk) {
+            (Job::Begin, Ok(desk)) => desk.begin(),
+            (Job::Begin, Err(_)) => {}
             (Job::Call { name, arguments, answer }, Ok(desk)) => {
                 // Stopped while it waited for its turn: it is not done any more.
                 if !answer.is_closed() {
-                    let _ = answer.send(desk.call(&name, &arguments));
+                    let output = desk.call(&name, &arguments, &|| answer.is_closed());
+                    let _ = answer.send(output);
                 }
             }
             (Job::Call { answer, .. } | Job::Picture(answer), Err(why)) => {
@@ -63,10 +70,42 @@ struct View {
     height: u32,
 }
 
+/// What was judged, and may have been shown to the person: only this is done, and only there.
+struct Judged {
+    name: String,
+    arguments: Map<String, Value>,
+    window: Option<isize>,
+    danger: Option<String>,
+}
+
+enum Halt {
+    /// It could not be done.
+    Why(String),
+    /// The person wants it to stop.
+    Stopped,
+}
+
+impl From<String> for Halt {
+    fn from(why: String) -> Self {
+        Self::Why(why)
+    }
+}
+
+impl From<&str> for Halt {
+    fn from(why: &str) -> Self {
+        Self::Why(why.to_owned())
+    }
+}
+
 struct Desk<H> {
     hands: H,
     elements: Vec<Element>,
     view: Option<View>,
+    /// The window the model knows: it read it, looked at it or went to it.
+    known: Option<WindowInfo>,
+    judged: Option<Judged>,
+    /// The person pressed Esc since the question was asked.
+    stopped: bool,
 }
 
 enum Target {
@@ -74,20 +113,131 @@ enum Target {
     Place(i32, i32),
 }
 
+fn acts(name: &str) -> bool {
+    !matches!(name, "list_windows" | "read_window" | "look_at_screen" | "wait")
+}
+
 impl<H: Hands> Desk<H> {
-    fn call(&mut self, name: &str, arguments: &Map<String, Value>) -> ToolOutput {
-        let acts = !matches!(name, "list_windows" | "read_window" | "look_at_screen" | "wait");
-        if acts && self.hands.stopped() {
-            return ToolOutput { stopped: true, ..ToolOutput::failure("the person pressed Esc") };
-        }
-        let done = self.do_it(name, arguments).unwrap_or_else(ToolOutput::failure);
-        if acts && !done.failed {
-            self.hands.wait(SETTLE);
-        }
-        done
+    fn new(hands: H) -> Self {
+        Self { hands, elements: Vec::new(), view: None, known: None, judged: None, stopped: false }
     }
 
-    fn do_it(&mut self, name: &str, arguments: &Map<String, Value>) -> Result<ToolOutput, String> {
+    fn begin(&mut self) {
+        self.forget();
+        self.judged = None;
+        self.hands.stopped();
+        self.stopped = false;
+    }
+
+    /// Another window: what was seen is no longer there.
+    fn forget(&mut self) {
+        self.elements.clear();
+        self.view = None;
+        self.known = None;
+    }
+
+    /// Called right before each call. What it finds here has to be the same when the call comes: in
+    /// between, the person may have been asked, and the world did not wait.
+    fn danger(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
+        self.stopped |= self.hands.stopped();
+        let window = if acts(name) { self.hands.window().ok().map(|window| window.id) } else { None };
+        let danger = self.judge(name, arguments);
+        self.judged =
+            Some(Judged { name: name.to_owned(), arguments: arguments.clone(), window, danger: danger.clone() });
+        danger
+    }
+
+    /// Judged by what is there now, not by what the model says.
+    fn judge(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
+        match name {
+            "click" => match self.target(arguments).ok()?? {
+                Target::Element(index) => risk::of_press(self.hands.name_of(index).as_deref()),
+                Target::Place(x, y) => risk::of_press(self.hands.name_at(x, y).as_deref()),
+            },
+            "press_keys" => risk::of_keys(&keys::parse(text(arguments, "keys").ok()?).ok()?, &self.hands.focus()),
+            "type_text" => risk::of_text(text(arguments, "text").ok()?, &self.hands.focus()),
+            "open" => risk::of_open(text(arguments, "what").ok()?),
+            _ => None,
+        }
+    }
+
+    fn call(&mut self, name: &str, arguments: &Map<String, Value>, given_up: &dyn Fn() -> bool) -> ToolOutput {
+        let judged = self.judged.take();
+        // An Esc while the person was being asked was about something else: they said yes after it.
+        self.hands.stopped();
+        if std::mem::take(&mut self.stopped) {
+            return stopped();
+        }
+        let done = match self.check(name, arguments, judged) {
+            Ok(()) => self.do_it(name, arguments, given_up),
+            Err(why) => Err(Halt::Why(why)),
+        };
+        match done {
+            Ok(output) => {
+                if acts(name) {
+                    self.hands.wait(SETTLE);
+                    // Where it led is known too: a dialog, another window.
+                    self.known = self.hands.window().ok();
+                }
+                output
+            }
+            Err(Halt::Why(why)) => ToolOutput::failure(why),
+            Err(Halt::Stopped) => stopped(),
+        }
+    }
+
+    /// Is this what was judged, in the window it was judged in, and as harmless as it was?
+    fn check(&mut self, name: &str, arguments: &Map<String, Value>, judged: Option<Judged>) -> Result<(), String> {
+        if !acts(name) {
+            return Ok(());
+        }
+        let judged = judged.filter(|judged| judged.name == name && judged.arguments == *arguments);
+        let judged = judged.ok_or("it was not checked first: try again")?;
+        if matches!(name, "open" | "switch_to_window") {
+            return Ok(());
+        }
+        let window = self.hands.window()?;
+        if judged.window != Some(window.id) {
+            return Err(format!(
+                "the person went to another window ({}), so it was not done there. Look before going on",
+                window.title
+            ));
+        }
+        match &self.known {
+            None => return Err("look before acting: use read_window or look_at_screen".to_owned()),
+            // A dialog or a menu of the same program is still the same place.
+            Some(known) if known.id != window.id && known.process != window.process => {
+                return Err(format!(
+                    "the person is in another window now ({}). Look at it, or use switch_to_window",
+                    window.title
+                ));
+            }
+            Some(_) => {}
+        }
+        let now = self.judge(name, arguments);
+        if now.is_some() && now != judged.danger {
+            return Err("what is there changed in the meantime, so it was not done. Look again".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Between the pieces of something long: may it go on?
+    fn go_on(&mut self, window: isize, given_up: &dyn Fn() -> bool) -> Result<(), Halt> {
+        if given_up() || self.hands.stopped() {
+            return Err(Halt::Stopped);
+        }
+        if !self.hands.is_there(window) {
+            return Err("the person went to another window, so it stopped halfway. Look before going on".into());
+        }
+        Ok(())
+    }
+
+    fn do_it(
+        &mut self,
+        name: &str,
+        arguments: &Map<String, Value>,
+        given_up: &dyn Fn() -> bool,
+    ) -> Result<ToolOutput, Halt> {
         let done = |text: &str| Ok(ToolOutput::text(text));
         match name {
             "list_windows" => {
@@ -95,14 +245,19 @@ impl<H: Hands> Desk<H> {
                     self.hands.windows()?.iter().map(|window| format!("- {} ({})", window.title, window.app)).collect();
                 done(if lines.is_empty() { "No window is open.".to_owned() } else { lines.join("\n") }.as_str())
             }
-            "read_window" => self.read(),
-            "look_at_screen" => self.look(flag(arguments, "whole_screen")),
+            "read_window" => Ok(self.read()?),
+            "look_at_screen" => Ok(self.look(flag(arguments, "whole_screen"))?),
             "wait" => {
                 let seconds = arguments.get("seconds").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.1, 10.0);
-                self.hands.wait((seconds * 1000.0) as u64);
+                for _ in 0..(seconds * 10.0).round() as u32 {
+                    if given_up() || self.hands.stopped() {
+                        return Err(Halt::Stopped);
+                    }
+                    self.hands.wait(100);
+                }
                 done("Waited.")
             }
-            "open" => self.open(text(arguments, "what")?),
+            "open" => Ok(self.open(text(arguments, "what")?)?),
             "switch_to_window" => {
                 let wanted = text(arguments, "window")?;
                 let windows = self.hands.windows()?;
@@ -121,8 +276,12 @@ impl<H: Hands> Desk<H> {
                 let times = if flag(arguments, "double") { 2 } else { 1 };
                 match self.target(arguments)?.ok_or("say which element, or x and y")? {
                     Target::Element(index) => {
-                        if !self.elements[index].enabled {
-                            return Err("that element is disabled now".to_owned());
+                        let element = &self.elements[index];
+                        if !element.enabled {
+                            return Err("that element is disabled now".into());
+                        }
+                        if self.hands.name_of(index).is_none_or(|name| name != element.name) {
+                            return Err("that element is not what it was: use read_window again".into());
                         }
                         self.hands.press(index, button, times)?;
                     }
@@ -131,52 +290,86 @@ impl<H: Hands> Desk<H> {
                 done("Clicked. Look again to see what changed.")
             }
             "type_text" => {
+                let window = self.hands.window()?.id;
                 let focus = self.hands.focus();
                 if focus.password {
-                    return Err("this is a password field: only the person types there. Ask them to".to_owned());
+                    return Err(PASSWORD.into());
                 }
-                self.hands.write(text(arguments, "text")?)?;
+                self.write(text(arguments, "text")?, window, given_up)?;
                 done(&format!("Typed into {}.", place_of(&focus)))
             }
             "press_keys" => {
+                let window = self.hands.window()?.id;
                 let keys = keys::parse(text(arguments, "keys")?)?;
+                let writes = matches!(keys.last(), Some(Key::Letter(_) | Key::Space | Key::Insert));
+                if writes && self.hands.focus().password {
+                    return Err(PASSWORD.into());
+                }
+                // These are to go somewhere else.
+                let leaves = keys.iter().any(|key| matches!(key, Key::Alt | Key::Win));
                 let times = arguments.get("times").and_then(Value::as_u64).unwrap_or(1).clamp(1, 50);
-                for _ in 0..times {
+                for time in 0..times {
+                    if time > 0 && !leaves {
+                        self.go_on(window, given_up)?;
+                    }
                     self.hands.keys(&keys)?;
                 }
                 done("Pressed. Look again to see what changed.")
             }
             "scroll" => {
-                let amount = arguments.get("amount").and_then(Value::as_i64).unwrap_or(5).clamp(1, 30) as i32;
+                let window = self.hands.window()?.id;
+                let amount = arguments.get("amount").and_then(Value::as_i64).unwrap_or(5).clamp(1, 30);
                 let (right, down) = match text(arguments, "direction")? {
-                    "up" => (0, -amount),
-                    "down" => (0, amount),
-                    "left" => (-amount, 0),
-                    "right" => (amount, 0),
-                    other => return Err(format!("“{other}” is not a direction")),
+                    "up" => (0, -1),
+                    "down" => (0, 1),
+                    "left" => (-1, 0),
+                    "right" => (1, 0),
+                    other => return Err(format!("“{other}” is not a direction").into()),
                 };
                 let at = match self.target(arguments)? {
                     Some(Target::Place(x, y)) => Some((x, y)),
                     _ => None,
                 };
-                self.hands.scroll(at, right, down)?;
+                for notch in 0..amount {
+                    if notch > 0 {
+                        self.go_on(window, given_up)?;
+                    }
+                    self.hands.scroll(at, right, down)?;
+                }
                 done("Scrolled.")
             }
-            _ => Err("there is no such tool".to_owned()),
+            _ => Err("there is no such tool".into()),
         }
     }
 
-    /// Judged by what is there now, not by what the model says.
-    fn danger(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
-        match name {
-            "click" => match self.target(arguments).ok()?? {
-                Target::Element(index) => risk::of_press(&self.elements[index].name),
-                Target::Place(x, y) => risk::of_press(&self.hands.name_at(x, y)),
-            },
-            "press_keys" => risk::of_keys(&keys::parse(text(arguments, "keys").ok()?).ok()?, &self.hands.focus()),
-            "open" => risk::of_open(text(arguments, "what").ok()?),
-            _ => None,
+    /// In small bites, each only if the person still wants it and is still there.
+    fn write(&mut self, text: &str, window: isize, given_up: &dyn Fn() -> bool) -> Result<(), Halt> {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if let Some(odd) = text.chars().find(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+            return Err(format!("the text has a character that cannot be typed (U+{:04X})", u32::from(odd)).into());
         }
+        let mut first = true;
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                self.go_on(window, given_up)?;
+                // In a chat, Enter alone would send.
+                self.hands.keys(&[Key::Shift, Key::Enter])?;
+            }
+            for (index, words) in line.split('\t').enumerate() {
+                if index > 0 {
+                    self.go_on(window, given_up)?;
+                    self.hands.keys(&[Key::Tab])?;
+                }
+                let letters: Vec<char> = words.chars().collect();
+                for bite in letters.chunks(BITE) {
+                    if !std::mem::take(&mut first) {
+                        self.go_on(window, given_up)?;
+                    }
+                    self.hands.write(&bite.iter().collect::<String>())?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn context(&mut self) -> Option<Context> {
@@ -188,6 +381,7 @@ impl<H: Hands> Desk<H> {
     fn read(&mut self) -> Result<ToolOutput, String> {
         let window = self.hands.window()?;
         self.elements = self.hands.elements()?;
+        self.known = Some(window.clone());
         let mut said = format!("Window: {} ({})\n", window.title, window.app);
         for (index, element) in self.elements.iter().enumerate().take(MOST_ELEMENTS) {
             let _ = write!(said, "[{index}] {} \"{}\"", element.kind, cut(&element.name));
@@ -207,7 +401,7 @@ impl<H: Hands> Desk<H> {
     }
 
     fn look(&mut self, whole_screen: bool) -> Result<ToolOutput, String> {
-        let window = self.hands.window().unwrap_or_default();
+        let window = self.hands.window()?;
         let Shot { image, left, top } = self.hands.shot(whole_screen)?;
         let (wide, high) = image.dimensions();
         if wide == 0 || high == 0 {
@@ -219,6 +413,7 @@ impl<H: Hands> Desk<H> {
         let small =
             if scale > 1.0 { image::imageops::resize(&image, width, height, FilterType::Triangle) } else { image };
         self.view = Some(View { left, top, scale, width, height });
+        self.known = Some(window.clone());
         let what = if whole_screen {
             "The whole screen".to_owned()
         } else {
@@ -266,12 +461,10 @@ impl<H: Hands> Desk<H> {
         let place = |at: f64, corner: i32| corner + ((at + 0.5) * view.scale) as i32;
         Ok(Some(Target::Place(place(x, view.left), place(y, view.top))))
     }
+}
 
-    /// Another window: what was seen is no longer there.
-    fn forget(&mut self) {
-        self.elements.clear();
-        self.view = None;
-    }
+fn stopped() -> ToolOutput {
+    ToolOutput { stopped: true, ..ToolOutput::failure("the person stopped it") }
 }
 
 fn flag(arguments: &Map<String, Value>, name: &str) -> bool {

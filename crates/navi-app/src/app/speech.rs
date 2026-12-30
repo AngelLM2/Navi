@@ -62,6 +62,10 @@ impl App {
             Speech::Listening => app.stop_listening(),
             Speech::Writing => {}
         }));
+        window.on_forget_speech(self.then(|app| {
+            app.voice.turn.set(app.voice.turn.get() + 1);
+            app.close_microphone();
+        }));
         window.on_download_voice(self.with(|app, id: SharedString| app.download_voice(&id)));
         window.on_cancel_download(self.then(|app| {
             if let Some((_, task)) = app.voice.coming.take() {
@@ -140,6 +144,7 @@ impl App {
             return self.window.set_speech(Speech::None);
         };
         self.window.set_speech(Speech::Writing);
+        let turn = self.voice.turn.get();
         let transcriber = self.voice.transcriber.clone();
         let language = Some(self.settings.borrow().voice.language.clone()).filter(|code| !code.is_empty());
         let handle = self.runtime.handle().clone();
@@ -152,7 +157,8 @@ impl App {
                 Err(_) => Err("O microfone falhou.".to_owned()),
             }
         };
-        self.later(writing, |app, said| match said {
+        self.later(writing, move |app, said| match said {
+            _ if app.voice.turn.get() != turn => {}
             Ok(said) if said.is_empty() => app.speech_failed("Não ouvi nada."),
             Ok(said) => app.heard(&said),
             Err(why) => app.speech_failed(&why),
@@ -173,10 +179,16 @@ impl App {
         }
     }
 
-    fn speech_failed(&self, why: &str) {
+    fn close_microphone(&self) {
         self.voice.level.stop();
+        self.voice.hold.stop();
         self.voice.microphone.take();
         self.window.set_speech(Speech::None);
+        self.window.invoke_focus_question();
+    }
+
+    fn speech_failed(&self, why: &str) {
+        self.close_microphone();
         self.window.set_notice(why.into());
     }
 

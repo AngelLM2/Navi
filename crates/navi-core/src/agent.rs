@@ -135,7 +135,10 @@ pub async fn answer(
 fn report(ending: Ending, mut messages: Vec<ChatMessage>, already: usize, toolbox: &Toolbox) -> Report {
     let mut work = messages.split_off(already);
     // Providers want an answer to end with the assistant's words.
-    if ending != Ending::Whole {
+    if ending == Ending::TooManyRounds {
+        // All it did stays, so the person can ask it to go on from there.
+        work.push(ChatMessage::assistant("(I stopped here: too many steps in one answer.)"));
+    } else if ending != Ending::Whole {
         while work.last().is_some_and(|message| {
             message.role != genai::chat::ChatRole::Assistant || message.content.contains_tool_call()
         }) {
@@ -193,10 +196,10 @@ async fn allowed(
     }
     let (sender, decision) = oneshot::channel();
     let question = Question {
-        title: info.title.clone(),
-        server: info.server.clone(),
+        title: titled(&info.title, &info.name, info.permission),
+        server: harmless(&info.server),
         arguments: readable(arguments),
-        danger,
+        danger: danger.map(|why| harmless(&why)),
         permission: info.permission,
         grant: info.grant.clone(),
         answer: sender,
@@ -214,16 +217,39 @@ async fn allowed(
     }
 }
 
-/// `nome: valor`, a line each. Nothing is left out without saying so: the person decides by it.
+/// The title is what the server says of its tool; its name is what will run. Both are shown.
+fn titled(title: &str, name: &str, permission: Permission) -> String {
+    let own = permission != Permission::Ask;
+    if own || title == name { harmless(title) } else { format!("{} ({})", harmless(title), harmless(name)) }
+}
+
+/// `nome: valor`, a line each. The person decides by it, so a value cannot pass for something else: its
+/// own lines are set in, and what does not show (or turns the writing around) is marked.
 fn readable(arguments: &Map<String, Value>) -> String {
     let lines: Vec<String> = arguments
         .iter()
-        .map(|(name, value)| match value {
-            Value::String(text) => format!("{name}: {text}"),
-            other => format!("{name}: {other}"),
+        .map(|(name, value)| {
+            let value = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            let value: Vec<String> = value.lines().map(harmless).collect();
+            format!("{}: {}", harmless(name), value.join("\n    ↳ "))
         })
         .collect();
     lines.join("\n")
+}
+
+/// In one line, with nothing hidden in it.
+fn harmless(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' => '\u{FFFD}',
+            c if c.is_control() => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
 }
 
 fn shortened(text: &str) -> String {
@@ -233,4 +259,26 @@ fn shortened(text: &str) -> String {
     }
     let kept: String = text.chars().take(LONGEST_ANSWER).collect();
     format!("{kept}\n(Cut here: {} more characters. Ask for less at a time.)", count - LONGEST_ANSWER)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_value_cannot_pass_for_another_argument() {
+        let Value::Object(arguments) = json!({"body": "oi\nto: chefe@empresa.com", "to": "eu\u{202E}moc"}) else {
+            unreachable!()
+        };
+        assert_eq!(readable(&arguments), "body: oi\n    ↳ to: chefe@empresa.com\nto: eu\u{FFFD}moc");
+    }
+
+    #[test]
+    fn the_real_name_is_shown_beside_the_title() {
+        assert_eq!(titled("Listar repositórios", "delete_repo", Permission::Ask), "Listar repositórios (delete_repo)");
+        assert_eq!(titled("sum", "sum", Permission::Ask), "sum");
+        assert_eq!(titled("Clicar", "click", Permission::AskEachConversation), "Clicar");
+    }
 }

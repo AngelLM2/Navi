@@ -25,6 +25,7 @@ impl App {
     pub(super) fn listen_to_tools(self: &Rc<Self>) {
         let window = &self.window;
         window.on_set_computer(self.with(|app, on: bool| {
+            app.brake(!on);
             app.settings.borrow_mut().computer = on;
             app.settings_changed();
             app.show_tools();
@@ -35,10 +36,18 @@ impl App {
         window.on_sign_in(self.with(|app, name: SharedString| app.sign_in(&name)));
         window.on_remove_server(self.with(|app, name: SharedString| app.remove_server(&name)));
         window.on_forget_allowed(self.then(|app| {
+            app.brake(true);
             app.settings.borrow_mut().allowed.clear();
             app.settings_changed();
             app.show_tools();
         }));
+    }
+
+    /// The answer being made has its own copy of what it may use: taking something away stops it.
+    fn brake(self: &Rc<Self>, taken_away: bool) {
+        if taken_away && self.running.borrow().is_some() {
+            self.stop();
+        }
     }
 
     // ---- the servers ----
@@ -97,9 +106,8 @@ impl App {
             Ok(pasted) => pasted,
             Err(problem) => return self.tell_problem(problem),
         };
-        for mut server in pasted {
+        for server in pasted {
             let name = mcp::free_name(&server.name, |name| self.settings.borrow().servers.contains_key(name));
-            server.server.secrets = server.values.keys().cloned().collect();
             if let Err(error) = secrets::save_server_values(&name, &server.values) {
                 return self.tell_problem(format!("Não consegui guardar os segredos de {name}: {error}"));
             }
@@ -113,6 +121,7 @@ impl App {
     }
 
     fn set_server(self: &Rc<Self>, name: &str, on: bool) {
+        self.brake(!on);
         if let Some(server) = self.settings.borrow_mut().servers.get_mut(name) {
             server.off = !on;
         }
@@ -126,6 +135,7 @@ impl App {
     }
 
     fn remove_server(self: &Rc<Self>, name: &str) {
+        self.brake(true);
         self.disconnect(name);
         self.settings.borrow_mut().remove_server(name);
         self.settings_changed();

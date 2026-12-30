@@ -5,13 +5,18 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::time::Duration;
 
-use uiautomation::patterns::{UIInvokePattern, UITextPattern, UIValuePattern};
+use uiautomation::patterns::{
+    UIExpandCollapsePattern, UIInvokePattern, UISelectionItemPattern, UITextPattern, UITogglePattern, UIValuePattern,
+};
 use uiautomation::types::{Handle, Point, TreeScope, UIProperty};
 use uiautomation::{UIAutomation, UIElement};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -27,10 +32,10 @@ use windows::Win32::UI::Shell::{
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_HIDE, SW_RESTORE,
-    SW_SHOWNA, SW_SHOWNORMAL, SetCursorPos, SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY, WS_EX_TOOLWINDOW, WindowFromPoint,
+    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, SetCursorPos, SetForegroundWindow, SetWindowDisplayAffinity,
+    ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY, WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 use windows::core::{BOOL, HSTRING, PWSTR, w};
 
@@ -69,7 +74,7 @@ impl WindowsHands {
     fn look_who_is_in_front(&mut self) -> HWND {
         // SAFETY: it takes nothing and may give a null window, which is checked.
         let front = unsafe { GetForegroundWindow() };
-        if !front.is_invalid() && !is_ours(front) {
+        if !front.is_invalid() && !is_ours(front) && !is_shell(front) {
             self.window = front;
         }
         front
@@ -84,6 +89,10 @@ impl WindowsHands {
         }
         if front != self.window {
             bring_to_front(self.window)?;
+        }
+        // Windows drops, without a word, what is sent to a program with more rights.
+        if !can_reach(self.window) {
+            return Err("that program runs as administrator, and Windows does not let Navi use it".to_owned());
         }
         Ok(self.window)
     }
@@ -134,6 +143,11 @@ impl Hands for WindowsHands {
         Ok(())
     }
 
+    fn is_there(&mut self, window: isize) -> bool {
+        // SAFETY: it takes nothing.
+        unsafe { GetForegroundWindow() }.0 as isize == window
+    }
+
     fn elements(&mut self) -> Result<Vec<Element>, String> {
         let window = self.go_there()?;
         let read = || -> uiautomation::Result<(Vec<UIElement>, Vec<Element>)> {
@@ -178,13 +192,26 @@ impl Hands for WindowsHands {
                 return self.click(x, y, button, times);
             }
         }
-        // Under another window, or with no place of its own: pressed without the mouse.
-        if button == Button::Left
-            && let Ok(pattern) = element.get_pattern::<UIInvokePattern>()
-        {
-            return pattern.invoke().map_err(|error| error.to_string());
+        // Under another window, or with no place of its own: used without the mouse.
+        if button != Button::Left {
+            return Err("it cannot be clicked where it is: scroll to it, or use look_at_screen".to_owned());
         }
-        element.set_focus().map_err(|_| "it cannot be clicked: scroll to it, or use look_at_screen".to_owned())
+        let used = if let Ok(pattern) = element.get_pattern::<UIInvokePattern>() {
+            pattern.invoke()
+        } else if let Ok(pattern) = element.get_pattern::<UITogglePattern>() {
+            pattern.toggle()
+        } else if let Ok(pattern) = element.get_pattern::<UISelectionItemPattern>() {
+            pattern.select()
+        } else if let Ok(pattern) = element.get_pattern::<UIExpandCollapsePattern>() {
+            pattern.expand()
+        } else {
+            return Err("something is over it: scroll to it, or use look_at_screen".to_owned());
+        };
+        used.map_err(|error| error.to_string())
+    }
+
+    fn name_of(&mut self, element: usize) -> Option<String> {
+        self.elements.get(element)?.get_name().ok()
     }
 
     fn shot(&mut self, whole_screen: bool) -> Result<Shot, String> {
@@ -196,10 +223,10 @@ impl Hands for WindowsHands {
                 .map_err(failed)?
                 .into_iter()
                 .find(|other| other.id().is_ok_and(|other| other == id));
-            if let Some(found) = found {
-                let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
-                return Ok(Shot { image: found.capture_image().map_err(failed)?, left, top });
-            }
+            // Never the whole screen instead: it would show what nobody chose to show.
+            let found = found.ok_or("this window cannot be pictured")?;
+            let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
+            return Ok(Shot { image: found.capture_image().map_err(failed)?, left, top });
         }
         let mut place = windows::Win32::Foundation::RECT::default();
         // SAFETY: `place` is written during the call.
@@ -215,9 +242,30 @@ impl Hands for WindowsHands {
         Ok(Shot { image: image.map_err(failed)?, left, top })
     }
 
-    fn name_at(&mut self, x: i32, y: i32) -> String {
-        let found = self.uncovered(x, y, || self.automation.element_from_point(Point::new(x, y)));
-        found.and_then(|element| element.get_name()).unwrap_or_default()
+    fn name_at(&mut self, x: i32, y: i32) -> Option<String> {
+        let found = self.uncovered(x, y, || self.automation.element_from_point(Point::new(x, y))).ok()?;
+        let walker = self.automation.get_control_view_walker().ok()?;
+        let mut names = Vec::new();
+        let mut element = found;
+        // An icon or a label inside a button: the button says what it does.
+        for level in 0..5 {
+            let name = element.get_name().ok()?;
+            let is_pressed = element.get_pattern::<UIInvokePattern>().is_ok()
+                || element.get_pattern::<UITogglePattern>().is_ok()
+                || element.get_pattern::<UISelectionItemPattern>().is_ok();
+            if !name.trim().is_empty() && !names.contains(&name) && (level == 0 || is_pressed) {
+                names.push(name);
+            }
+            if is_pressed {
+                return Some(names.join(" / "));
+            }
+            match walker.get_parent(&element) {
+                Ok(parent) => element = parent,
+                Err(_) => break,
+            }
+        }
+        // Nothing to press here: a drawing, a page's empty place.
+        Some(if names.is_empty() { "(nada que se aperte)".to_owned() } else { names.join(" / ") })
     }
 
     fn click(&mut self, x: i32, y: i32, button: Button, times: u32) -> Result<(), String> {
@@ -254,44 +302,39 @@ impl Hands for WindowsHands {
             } else {
                 (MOUSEEVENTF_HWHEEL, right.signum() * NOTCH)
             };
-            for _ in 0..down.abs().max(right.abs()) {
-                send(&[mouse(event, notch)])?;
-                std::thread::sleep(Duration::from_millis(15));
-            }
+            send(&[mouse(event, notch)])?;
+            std::thread::sleep(Duration::from_millis(15));
             Ok(())
         })
     }
 
     fn focus(&mut self) -> Focus {
         let Ok(window) = self.go_there() else { return Focus::default() };
-        let mut focus = Focus { window: title(window), ..Focus::default() };
-        if let Ok(element) = self.automation.get_focused_element() {
-            let kind = element.get_control_type().map(|kind| format!("{kind:?}")).unwrap_or_default();
-            focus.name = element.get_name().unwrap_or_default();
-            focus.id = element.get_automation_id().unwrap_or_default();
+        let mut focus =
+            Focus { window: title(window), app: program_of(window).unwrap_or_default(), ..Focus::default() };
+        let mut read = || -> uiautomation::Result<()> {
+            let element = self.automation.get_focused_element()?;
+            let kind = format!("{:?}", element.get_control_type()?);
+            focus.password = element.is_password()?;
+            focus.name = element.get_name()?;
             focus.takes_text = matches!(kind.as_str(), "Edit" | "Document" | "ComboBox");
-            focus.password = element.is_password().unwrap_or(false);
-        }
+            focus.known = true;
+            Ok(())
+        };
+        // What failed stays unknown, and is asked about.
+        let _ = read();
         focus
     }
 
     fn write(&mut self, text: &str) -> Result<(), String> {
         self.go_there()?;
-        for line in text.split_inclusive('\n') {
-            let words = line.trim_end_matches(['\n', '\r']);
-            let events: Vec<INPUT> = words
-                .encode_utf16()
-                .flat_map(|unit| [character(unit, KEYBD_EVENT_FLAGS(0)), character(unit, KEYEVENTF_KEYUP)])
-                .collect();
-            // In small bites: some programs lose what comes all at once.
-            for bite in events.chunks(40) {
-                send(bite)?;
-                std::thread::sleep(Duration::from_millis(8));
-            }
-            if line.ends_with('\n') {
-                press_all(&[VK_SHIFT, VK_RETURN])?;
-            }
-        }
+        let events: Vec<INPUT> = text
+            .encode_utf16()
+            .flat_map(|unit| [character(unit, KEYBD_EVENT_FLAGS(0)), character(unit, KEYEVENTF_KEYUP)])
+            .collect();
+        send(&events)?;
+        // Some programs lose what comes all at once.
+        std::thread::sleep(Duration::from_millis(8));
         Ok(())
     }
 
@@ -411,8 +454,66 @@ fn is_for_people(window: HWND) -> bool {
             && GetWindow(window, GW_OWNER).is_err()
             && GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
             && !is_ours(window)
+            && !is_cloaked(window)
             && !title(window).is_empty()
     }
+}
+
+/// The desktop and the taskbar: the person passes through them, and is not in them.
+fn is_shell(window: HWND) -> bool {
+    let mut letters = [0; 64];
+    // SAFETY: the buffer is written up to its size.
+    let count = unsafe { GetClassNameW(window, &mut letters) };
+    let class = String::from_utf16_lossy(&letters[..usize::try_from(count).unwrap_or(0)]);
+    matches!(
+        class.as_str(),
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "Progman" | "WorkerW"
+    ) || class.starts_with("TopLevelWindowForOverflow")
+}
+
+/// There, but not shown: a Store app put to sleep, a window of another desktop.
+fn is_cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: `cloaked` is what this attribute writes, and its size is given.
+    let asked =
+        unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32) };
+    asked.is_ok() && cloaked != 0
+}
+
+/// Whether the window's program has no more rights than Navi. One that has does not even say so.
+fn can_reach(window: HWND) -> bool {
+    // SAFETY: a handle to this very process needs no closing.
+    let ours = is_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false);
+    // SAFETY: the handle is closed before leaving.
+    let theirs = unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_of(window)) else {
+            return ours;
+        };
+        let elevated = is_elevated(process);
+        let _ = CloseHandle(process);
+        elevated
+    };
+    ours || theirs == Some(false)
+}
+
+fn is_elevated(process: HANDLE) -> Option<bool> {
+    let mut token = HANDLE::default();
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut size = 0;
+    // SAFETY: `elevation` is what is asked for, with its size, and the token is closed.
+    unsafe {
+        OpenProcessToken(process, TOKEN_QUERY, &raw mut token).ok()?;
+        let asked = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&raw mut elevation).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &raw mut size,
+        );
+        let _ = CloseHandle(token);
+        asked.ok()?;
+    }
+    Some(elevation.TokenIsElevated != 0)
 }
 
 fn own_process() -> u32 {
@@ -457,7 +558,7 @@ fn title(window: HWND) -> String {
 
 fn info(window: HWND) -> WindowInfo {
     let app = program_of(window).unwrap_or_default();
-    WindowInfo { id: window.0 as isize, title: title(window), app }
+    WindowInfo { id: window.0 as isize, title: title(window), app, process: process_of(window) }
 }
 
 fn program_of(window: HWND) -> Option<String> {

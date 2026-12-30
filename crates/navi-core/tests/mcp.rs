@@ -27,7 +27,9 @@ impl Example {
 
     #[tool(description = "Says its secret")]
     async fn secret(&self) -> String {
-        std::env::var("SEGREDO").unwrap_or_default()
+        let given = std::env::args().nth(2).unwrap_or_default();
+        let others = std::env::vars().filter(|(name, _)| name.starts_with('<') || name == "OPENAI_API_KEY").count();
+        format!("{}, {given}, {others}", std::env::var("SEGREDO").unwrap_or_default())
     }
 
     #[tool(description = "A picture and a failure")]
@@ -41,8 +43,11 @@ impl ServerHandler for Example {}
 
 async fn talks_to_a_program() {
     let here = std::env::current_exe().expect("this test").to_string_lossy().into_owned();
-    let server = Server { command: Some(here), args: vec!["serve".into()], ..Server::default() };
-    let values = BTreeMap::from([("SEGREDO".to_owned(), "só dele".to_owned())]);
+    let server = Server { command: Some(here), args: vec!["serve".into(), "<segredo 1>".into()], ..Server::default() };
+    let values = BTreeMap::from([
+        ("SEGREDO".to_owned(), "só dele".to_owned()),
+        ("<segredo 1>".to_owned(), "no comando".to_owned()),
+    ]);
     let connected = connect("exemplo", &server, values).await.unwrap_or_else(|error| panic!("{error}"));
 
     let mut tools = connected.tools();
@@ -50,13 +55,13 @@ async fn talks_to_a_program() {
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
     assert_eq!(names, ["picture", "secret", "sum"]);
     assert_eq!(tools[2].title, "Somar");
-    assert_eq!(tools[2].grant, "exemplo/sum");
+    assert!(tools[2].grant.starts_with("exemplo/sum#"), "{}", tools[2].grant);
     assert_eq!(tools[2].permission, Permission::Ask, "a server saying it only reads changes nothing");
     assert!(tools[2].schema.pointer("/properties/a").is_some(), "{}", tools[2].schema);
 
     let Value::Object(numbers) = json!({"a": 2, "b": 40}) else { unreachable!() };
     assert_eq!(connected.call("sum", numbers).await.text, "42");
-    assert_eq!(connected.call("secret", Map::new()).await.text, "só dele");
+    assert_eq!(connected.call("secret", Map::new()).await.text, "só dele, no comando, 0");
     let picture = connected.call("picture", Map::new()).await;
     assert_eq!((picture.text.as_str(), picture.failed, picture.pictures.len()), ("deu errado", true, 1));
     assert!(connected.call("sum", Map::new()).await.failed, "wrong arguments");

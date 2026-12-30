@@ -18,12 +18,16 @@ Feito em Rust, com a IA que você escolher.
 
 ## Quem manda é você
 
-- Cada ferramenta pede antes de rodar. Você libera uma vez, ou sempre
+- Cada ferramenta pede antes de rodar. Você libera uma vez, ou sempre; se ela mudar numa atualização, pede de novo
 - Ver a tela e usar o mouse e o teclado pedem de novo a cada conversa
-- Enviar, apagar, pagar, confirmar e apertar Enter fora de uma busca perguntam **toda vez**, pelo nome real do botão, não
-  pelo que a IA diz. Um botão sem nome não dá para reconhecer: olhe a tela
-- `Esc` para na hora. Campo de senha, a IA não preenche
-- Chaves e segredos ficam no Gerenciador de Credenciais do Windows, nunca em arquivo
+- Enviar, apagar, pagar, confirmar, apertar Enter fora de uma busca e digitar várias linhas perguntam **toda vez**, pelo
+  nome real do botão, não pelo que a IA diz. O que não dá para reconhecer também pergunta
+- O que você aprova só vale naquela janela: se você trocar de janela, não é feito
+- `Esc` ou o atalho param na hora. Campo de senha, a IA não preenche
+- Chaves, variáveis e o que parece segredo num comando ou endereço ficam no Gerenciador de Credenciais do Windows
+
+Isso reduz o risco, não acaba com ele: a IA pode errar, e uma página pode tentar enganá-la. Fique olhando quando ela usar
+o computador.
 
 ## Compilar
 

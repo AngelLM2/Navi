@@ -119,7 +119,12 @@ async fn run(answers: Vec<(u16, String)>, granted: &[&str], decisions: Vec<Decis
     let mut conversation = Conversation::default();
     conversation.ask("abra", Vec::new());
     let (events, mut news) = mpsc::unbounded_channel();
-    let granted = granted.iter().map(|grant| (*grant).to_owned()).collect();
+    let granted = house
+        .tools()
+        .into_iter()
+        .map(|tool| tool.grant)
+        .filter(|grant| granted.iter().any(|allowed| grant.starts_with(&format!("{allowed}#"))))
+        .collect();
     let answering = tokio::spawn(answer(target, conversation.messages(), toolbox, granted, events));
     let (mut questions, mut states, mut text) = (Vec::new(), Vec::new(), String::new());
     let mut decisions = decisions.into_iter();
@@ -219,7 +224,7 @@ async fn going_in_circles_ends() {
     let report = seen.result.expect("an end");
     assert_eq!(report.ending, Ending::TooManyRounds);
     assert_eq!(seen.ran.len(), 40);
-    assert!(report.work.is_empty(), "no words to end with: only the text goes back");
+    assert_eq!(report.work.len(), 81, "all it did, so it can go on, and words to end with");
 }
 
 #[tokio::test]

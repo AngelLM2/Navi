@@ -133,6 +133,7 @@ export component AppWindow inherits Window {
     callback refuse;
     callback toggle-chip(int);
     callback speak;                         // the microphone's button: starts, and then ends
+    callback forget-speech;                 // Esc: what was said is thrown away
     callback settings-opened;
     callback pick-provider <=> settings-page.pick-provider;
     callback save-key <=> settings-page.save-key;
@@ -235,7 +236,9 @@ export component AppWindow inherits Window {
         focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (root.asking-permission) {
+                if (root.speech != Speech.none) {
+                    root.forget-speech();
+                } else if (root.asking-permission) {
                     root.refuse();
                 } else if (root.busy) {
                     root.stop();
@@ -327,7 +330,8 @@ export component AppWindow inherits Window {
                     y: max(min(0px, parent.height - self.height), self.shift);
                     width: parent.width;
                     height: max(30px, self.preferred-height);
-                    visible: root.speech != Speech.listening;
+                    // Unseen while it listens, but never hidden: hidden, it would lose the keyboard, and Esc with it.
+                    opacity: root.speech == Speech.listening ? 0 : 1;
                     read-only: root.speech != Speech.none;
                     single-line: false;
                     wrap: word-wrap;
@@ -517,8 +521,9 @@ export component AppWindow inherits Window {
                     padding-top: 20px;
                     spacing: 26px;
                     alignment: start;
-                    for exchange in root.exchanges: ExchangeView {
+                    for exchange[i] in root.exchanges: ExchangeView {
                         exchange: exchange;
+                        is-last: i == root.exchanges.length - 1;
                         copy(text) => {
                             root.copy(text);
                         }

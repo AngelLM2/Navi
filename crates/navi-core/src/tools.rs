@@ -44,6 +44,8 @@ pub struct ToolInfo {
 
 impl ToolInfo {
     pub fn new(server: &str, name: &str, description: &str, schema: Value) -> Self {
+        // What is allowed is this tool as it is now: an update that changes what it does asks again.
+        let version = fingerprint(&format!("{description}\n{schema}"));
         Self {
             server: server.to_owned(),
             name: name.to_owned(),
@@ -51,9 +53,14 @@ impl ToolInfo {
             description: description.to_owned(),
             schema,
             permission: Permission::Ask,
-            grant: format!("{server}/{name}"),
+            grant: format!("{server}/{name}#{version:016x}"),
         }
     }
+}
+
+/// FNV-1a: the same in every version of Navi, which the standard library's is not said to be.
+fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,6 +373,14 @@ pub(crate) mod tests {
         assert_eq!(toolbox.offered().len(), 1 + toolbox.found().len());
         let next = Toolbox { entries: toolbox.entries.clone(), found: toolbox.found().clone() };
         assert!(next.found().contains("github__create_issue"), "the next question still has it");
+    }
+
+    #[test]
+    fn a_tool_that_changed_is_not_the_one_that_was_allowed() {
+        let grant = |description: &str| ToolInfo::new("s", "t", description, json!({"type": "object"})).grant;
+        assert_eq!(grant("lists"), grant("lists"));
+        assert_ne!(grant("lists"), grant("deletes"));
+        assert!(grant("lists").starts_with("s/t#"));
     }
 
     #[test]
