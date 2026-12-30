@@ -429,3 +429,56 @@ async fn a_routine_is_asked_about_each_time() {
     assert_eq!(seen.questions.iter().filter(|asked| asked.starts_with("Criar rotina |")).count(), 2);
     assert_eq!(seen.states, [UseState::Running, UseState::Done, UseState::Refused]);
 }
+
+/// Gemini is how most people begin: it is free.
+#[tokio::test]
+async fn gemini_uses_tools_and_thinks_harder() {
+    let answer = |part: Value| {
+        let answer = json!({"candidates": [{"index": 0, "content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}]});
+        (200, format!("data: {answer}\r\n\r\n"))
+    };
+    let call = |name: &str| json!({"functionCall": {"name": name, "args": {}}, "thoughtSignature": "assinado"});
+    let answers =
+        vec![answer(call("think_harder")), answer(call("casa__olhar")), answer(json!({"text": "Vi um gato."}))];
+    let (target, asked) = provider(answers).await;
+    let target = Target {
+        provider: Provider::Gemini,
+        model: "gemini-3.5-flash-lite".into(),
+        strong: Some("gemini-helium".into()),
+        ..target
+    };
+    let house: Arc<dyn ToolSource> = Arc::new(House::default());
+    let toolbox = Toolbox::new(&[], &[house], BTreeSet::new());
+    let mut conversation = Conversation::default();
+    conversation.ask("o que tem na sala?", Vec::new());
+    let (events, mut news) = mpsc::unbounded_channel();
+    let work = Work {
+        target,
+        system: "Você é o Navi".into(),
+        messages: conversation.messages("m"),
+        toolbox,
+        ..Work::default()
+    };
+    let report = answer_all(work, events).await.expect("an answer");
+    let mut text = String::new();
+    while let Ok(event) = news.try_recv() {
+        if let Event::Piece(piece) = event {
+            text.push_str(&piece);
+        }
+    }
+    assert_eq!((text.as_str(), report.strong, report.model.as_str()), ("Vi um gato.", true, "gemini-helium"));
+
+    let asked = asked.lock().expect("asked").clone();
+    let places: Vec<String> =
+        asked.iter().filter_map(|asked| asked["head"].as_str()?.split(' ').nth(1).map(str::to_owned)).collect();
+    assert!(places[0].contains("gemini-3.5-flash-lite:streamgeneratecontent"), "{places:?}");
+    assert!(places[1..].iter().all(|place| place.contains("gemini-helium:streamgeneratecontent")), "{places:?}");
+    let last = asked[2].to_string();
+    for part in ["functionResponse", "feito", "assinado", "inline_data", "Você é o Navi", "parametersJsonSchema"] {
+        assert!(last.contains(part), "{part}: {last}");
+    }
+}
+
+async fn answer_all(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<Report, ChatError> {
+    answer(work, events).await
+}
