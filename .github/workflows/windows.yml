@@ -1,0 +1,56 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, navi-3]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component clippy --component rustfmt
+          rustup default 1.101.0
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+      - name: Test
+        run: cargo test --workspace --release
+      - name: Build
+        run: cargo build --release
+      - name: Open it
+        shell: pwsh
+        run: ./.github/open-navi.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: navi-windows
+          path: target/release/navi.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: prints
+          path: prints
+          if-no-files-found: ignore
