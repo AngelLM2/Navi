@@ -19,15 +19,16 @@ export component RoutinesPage inherits VerticalLayout {
     in property <RoutinesView> view;
     callback run(string);
     callback remove(string);
-    callback save(string, string, string);
+    callback save(string, string, string, string);
     // Emptied by the app once the routine is in.
     in-out property <string> name <=> name-box.text;
     in-out property <string> opens <=> opens-box.text;
     in-out property <string> asks <=> asks-box.text;
+    in-out property <string> when <=> when-box.text;
     spacing: 14px;
 
     Quiet {
-        text: "Uma rotina abre várias coisas de uma vez, só dizendo o nome dela. Crie aqui, ou peça: “crie a rotina começar o dia, que abre o Gmail e o Spotify”.";
+        text: "Diga o nome da rotina e ela roda. Crie aqui, ou faça uma tarefa com o Navi e peça: “guarda isso como rotina e roda todo dia às 9h”.";
         font-size: Metrics.body-text;
     }
 
@@ -92,11 +93,19 @@ export component RoutinesPage inherits VerticalLayout {
 
     Row {
         label: "Pergunta";
+        asks-box := LineEdit {
+            placeholder-text: "Opcional: quais as notícias de hoje?";
+            accessible-label: "O que perguntar depois de abrir";
+        }
+    }
+
+    Row {
+        label: "Quando";
         HorizontalLayout {
             spacing: 8px;
-            asks-box := LineEdit {
-                placeholder-text: "Opcional: quais as notícias de hoje?";
-                accessible-label: "O que perguntar depois de abrir";
+            when-box := LineEdit {
+                placeholder-text: "Opcional: todo dia 09:00, a cada 30 min";
+                accessible-label: "Quando a rotina roda sozinha";
             }
 
             Button {
@@ -104,7 +113,7 @@ export component RoutinesPage inherits VerticalLayout {
                 primary: true;
                 enabled: name-box.text != "" && (opens-box.text != "" || asks-box.text != "");
                 clicked => {
-                    root.save(name-box.text, opens-box.text, asks-box.text);
+                    root.save(name-box.text, opens-box.text, asks-box.text, when-box.text);
                 }
             }
         }

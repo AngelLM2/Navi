@@ -1,0 +1,197 @@
+// Navi when nobody is using it: the character by itself, in a corner of the screen. It sleeps when it is
+// forgotten, shows what it is doing, and a click opens the window.
+import { Palette } from "std-widgets.slint";
+import { Look, Metrics, Theme } from "theme.slint";
+import { Mascot, Mood } from "mascot.slint";
+import { Waves } from "controls.slint";
+
+// The z of someone asleep, one after the other.
+component Dream inherits Rectangle {
+    in property <length> unit;
+    in property <bool> mirrored;
+    private property <int> step;
+    for size[i] in [13, 17, 22]: Text {
+        x: root.mirrored ? root.width - self.width - (4 + i * 11) * root.unit : (4 + i * 11) * root.unit;
+        y: root.height - (17 + i * 13) * root.unit;
+        text: "z";
+        color: Theme.accent;
+        font-family: Theme.title-font;
+        font-size: size * root.unit;
+        font-weight: 700;
+        opacity: mod(root.step, 5) > i && mod(root.step, 5) < 4 ? 1 : 0;
+        animate opacity { duration: Theme.calm; }
+        accessible-role: AccessibleRole.none;
+    }
+
+    Timer {
+        interval: 1100ms;
+        running: Theme.motion && root.visible;
+        triggered => {
+            root.step += 1;
+        }
+    }
+
+    init => {
+        // Without movement, all of them are there.
+        root.step = Theme.motion ? 0 : 3;
+    }
+}
+
+export component PetWindow inherits Window {
+    title: "Navi";
+    icon: @image-url("icon.png");
+    no-frame: true;
+    always-on-top: root.on-top;
+    background: transparent;
+    default-font-family: Theme.text-font;
+
+    in property <Look> look;
+    in property <bool> on-top: true;
+    in property <length> size: 92px;        // how wide the face is
+    in property <Mood> mood;
+    in property <bool> asleep;
+    in property <bool> listening;
+    in property <float> level;
+    in property <string> balloon;           // what it says; empty, nothing
+    in property <bool> serious;             // it needs the person
+    in property <bool> at-left;             // of the screen: the balloon goes to the other side
+    in property <bool> alone;               // it asks nothing before doing things
+
+    callback open;
+    callback open-settings;
+    callback drag;
+    callback fit(length, length);
+
+    private property <float> unit: root.size / 96px;
+    private property <length> face-height: root.size * 66 / 96;
+    // Around the face: room for it to hop, and for its dreams.
+    out property <length> margin: 8px;
+    out property <length> above: 46px * root.unit;
+    private property <length> face-box: root.size + 2 * root.margin;
+    private property <bool> speaks: root.balloon != "" || root.listening;
+    private property <length> balloon-width: root.speaks ? 268px : 0px;
+    private property <length> balloon-height: root.listening ? 48px : text-size.preferred-height + 26px;
+    out property <length> wanted-width: root.face-box + root.balloon-width;
+    out property <length> wanted-height: max(root.above + root.face-height + root.margin, root.speaks ? root.balloon-height + 2 * root.margin : 0px);
+    min-width: root.wanted-width;
+    max-width: root.wanted-width;
+    min-height: root.wanted-height;
+    max-height: root.wanted-height;
+
+    private property <{x: length, y: length}> wanted: { x: root.wanted-width, y: root.wanted-height };
+    changed wanted => {
+        root.fit(root.wanted-width, root.wanted-height);
+    }
+
+    function wear() {
+        Theme.look = root.look;
+        Palette.color-scheme = root.look.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        root.wear();
+    }
+    changed look => {
+        root.wear();
+    }
+
+    // To measure the text, before there is a balloon for it.
+    text-size := Text {
+        visible: false;
+        width: 224px;
+        height: 0px;
+        text: root.balloon;
+        font-size: Metrics.body-text;
+        wrap: word-wrap;
+    }
+
+    if root.speaks: balloon := Rectangle {
+        x: root.at-left ? root.face-box - 4px : 4px;
+        y: parent.height - self.height - root.margin;
+        width: root.balloon-width - 4px;
+        height: root.balloon-height;
+        border-radius: 22px;
+        border-width: root.serious ? 2px : 1px;
+        border-color: root.serious ? Theme.alert : Theme.line;
+        background: Theme.bg;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.balloon;
+
+        if root.listening: Waves {
+            x: (parent.width - self.width) / 2;
+            width: 70px;
+            level: root.level;
+        }
+
+        if !root.listening: Text {
+            x: 18px;
+            y: 13px;
+            width: 224px;
+            text: root.balloon;
+            color: Theme.ink;
+            font-size: Metrics.body-text;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.none;
+        }
+    }
+
+    if root.asleep: Dream {
+        x: root.at-left ? face.x + face.width * 0.62 : face.x - 2px;
+        y: face.y - self.height + 12px * root.unit;
+        width: face.width * 0.42;
+        height: root.above;
+        unit: root.unit * 1px;
+        mirrored: !root.at-left;
+    }
+
+    face := Mascot {
+        x: root.at-left ? root.margin : root.width - self.width - root.margin;
+        y: root.height - self.height - root.margin;
+        width: root.size;
+        playful: false;
+        breathes: root.asleep;
+        // It is black, and so may be what is behind it.
+        edge: root.serious ? Theme.alert : area.has-hover ? Theme.accent : Theme.line;
+        mood: root.asleep && !area.has-hover ? Mood.sleepy : root.asleep ? Mood.curious : root.mood;
+    }
+
+    // Nothing is asked before it does things: that is never out of sight.
+    if root.alone: Rectangle {
+        x: root.at-left ? face.x + face.width - self.width : face.x;
+        y: face.y - 2px;
+        width: 14px * root.unit;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.bg;
+        background: Theme.alert;
+    }
+
+    area := TouchArea {
+        private property <bool> dragged;
+        mouse-cursor: MouseCursor.pointer;
+        moved => {
+            if (!self.dragged && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                self.dragged = true;
+                root.drag();
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.dragged = false;
+            }
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                root.open-settings();
+            }
+        }
+        clicked => {
+            if (!self.dragged) {
+                root.open();
+            }
+        }
+        accessible-role: AccessibleRole.button;
+        accessible-label: "Abrir o Navi";
+        accessible-action-default => {
+            root.open();
+        }
+    }
+}

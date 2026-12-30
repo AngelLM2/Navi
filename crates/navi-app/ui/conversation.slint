@@ -3,7 +3,7 @@ import { Theme, Metrics } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Button, IconButton, ScrollView } from "controls.slint";
 
-export enum BlockKind { text, heading, code, tool }
+export enum BlockKind { text, heading, code, tool, said }
 
 export enum ToolState { running, done, failed, refused }
 
@@ -11,7 +11,8 @@ export struct BlockView {
     kind: BlockKind,
     styled: styled-text,    // text
     plain: string,          // heading, code, the tool's title; of a text, what is heard
-    language: string,       // code; the tool's server
+    language: string,       // code; the tool's server; who said it
+    doing: string,          // tool: how far it has gone
     state: ToolState,       // tool
 }
 
@@ -25,7 +26,7 @@ export struct PermissionView {
 }
 
 // What the button beside a problem does.
-export enum Remedy { none, retry, settings }
+export enum Remedy { none, retry, settings, other }
 
 export struct Exchange {
     question: string,
@@ -98,6 +99,7 @@ component Code inherits Rectangle {
 component ToolLine inherits HorizontalLayout {
     in property <string> title;
     in property <string> server;
+    in property <string> doing;
     in property <ToolState> state;
     private property <bool> dim-dot;
     spacing: 10px;
@@ -136,7 +138,7 @@ component ToolLine inherits HorizontalLayout {
 
     Text {
         horizontal-stretch: 1;
-        text: root.server;
+        text: root.doing != "" && root.state == ToolState.running ? root.doing : root.server;
         color: Theme.dim;
         font-size: Metrics.small-text;
         vertical-alignment: center;
@@ -279,6 +281,43 @@ export component PermissionCard inherits Rectangle {
     }
 }
 
+// What another of the person's AIs said, in its own words.
+component Said inherits Rectangle {
+    in property <string> who;
+    in property <styled-text> styled;
+    in property <string> plain;
+    callback open-link(string);
+    border-radius: Metrics.card-radius;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 5px;
+        Text {
+            text: root.who;
+            color: Theme.accent;
+            font-size: Metrics.small-text;
+            font-weight: 700;
+        }
+
+        StyledText {
+            text: root.styled;
+            accessible-role: AccessibleRole.text;
+            accessible-label: root.who + ": " + root.plain;
+            default-color: Theme.ink;
+            default-font-size: 14.5px;
+            link-color: Theme.accent;
+            selectable: true;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on;
+            link-clicked(link) => {
+                root.open-link(link);
+            }
+        }
+    }
+}
+
 // Three dots while nothing came yet.
 component Waiting inherits Rectangle {
     private property <int> step;
@@ -308,6 +347,7 @@ component Waiting inherits Rectangle {
 export component ExchangeView inherits VerticalLayout {
     in property <Exchange> exchange;
     in property <bool> is-last;             // only the last question can be asked again
+    in property <string> other;             // who can go on with it
     callback copy(string);
     callback open-link(string);
     callback remedy(Remedy);
@@ -364,7 +404,17 @@ export component ExchangeView inherits VerticalLayout {
         if block.kind == BlockKind.tool: ToolLine {
             title: block.plain;
             server: block.language;
+            doing: block.doing;
             state: block.state;
+        }
+
+        if block.kind == BlockKind.said: Said {
+            who: block.language;
+            styled: block.styled;
+            plain: block.plain;
+            open-link(link) => {
+                root.open-link(link);
+            }
         }
 
         if block.kind == BlockKind.code: Code {
@@ -395,8 +445,9 @@ export component ExchangeView inherits VerticalLayout {
             vertical-alignment: center;
         }
 
-        if root.exchange.remedy == Remedy.settings || (root.exchange.remedy == Remedy.retry && root.is-last): Button {
-            text: root.exchange.remedy == Remedy.retry ? "Tentar de novo" : "Abrir ajustes";
+        if root.exchange.remedy == Remedy.settings || (root.exchange.remedy != Remedy.none && root.is-last): Button {
+            text: root.exchange.remedy == Remedy.retry ? "Tentar de novo"
+                : root.exchange.remedy == Remedy.other ? "Continuar com " + root.other : "Abrir ajustes";
             clicked => {
                 root.remedy(root.exchange.remedy);
             }

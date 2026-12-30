@@ -1,0 +1,117 @@
+// What Navi is when nobody is using it.
+import { Theme, Metrics } from "../theme.slint";
+import { Segmented, Switch } from "../controls.slint";
+import { Card, Quiet, Row } from "parts.slint";
+import { Mascot, Mood } from "../mascot.slint";
+
+export struct PetView {
+    rest: int,              // 0 the character, 1 the window, 2 nothing
+    on-top: bool,
+    size: int,
+    sleeps: int,
+    talks: bool,
+    starts: bool,           // with the system
+    can-start: bool,
+}
+
+export component MascotPage inherits VerticalLayout {
+    in property <PetView> view;
+    callback pick-rest(int);
+    callback set-on-top(bool);
+    callback pick-size(int);
+    callback pick-sleeps(int);
+    callback set-talks(bool);
+    callback set-starts(bool);
+    padding-top: 20px;
+    spacing: 16px;
+
+    Card {
+        height: 118px;
+        clip: true;
+        for mood[i] in [Mood.sleepy, Mood.thinking, Mood.happy]: Rectangle {
+            x: parent.width / 6 * (2 * i + 1) - self.width / 2;
+            width: 120px;
+            Mascot {
+                y: 18px;
+                x: (parent.width - self.width) / 2;
+                width: root.view.size == 0 ? 60px : root.view.size == 1 ? 76px : 92px;
+                height: self.width * 66 / 96;
+                playful: false;
+                mood: mood;
+                animate width { duration: Theme.quick; }
+            }
+
+            Quiet {
+                y: 90px;
+                width: parent.width;
+                horizontal-alignment: center;
+                text: i == 0 ? "sem uso" : i == 1 ? "trabalhando" : "terminou";
+            }
+        }
+    }
+
+    Row {
+        label: "Sem uso";
+        Segmented {
+            horizontal-stretch: 1;
+            model: ["Vira o mascote", "Fica a janela", "Some"];
+            current-index: root.view.rest;
+            selected => {
+                root.pick-rest(self.current-index);
+            }
+        }
+
+        Quiet {
+            text: root.view.rest == 0 ? "Ele fica onde você arrastar. Clique para abrir, ou com o botão direito para vir aqui."
+                : root.view.rest == 1 ? "Uma janela comum, na barra de tarefas." : "Só o atalho ou o ícone perto do relógio chamam o Navi.";
+        }
+    }
+
+    Switch {
+        text: "Ficar por cima das outras janelas";
+        checked: root.view.on-top;
+        toggled => {
+            root.set-on-top(self.checked);
+        }
+    }
+
+    if root.view.rest == 0: Row {
+        label: "Tamanho";
+        Segmented {
+            horizontal-stretch: 1;
+            model: ["Pequeno", "Médio", "Grande"];
+            current-index: root.view.size;
+            selected => {
+                root.pick-size(self.current-index);
+            }
+        }
+    }
+
+    if root.view.rest == 0: Row {
+        label: "Dorme em";
+        Segmented {
+            horizontal-stretch: 1;
+            model: ["2 min", "10 min", "30 min", "Nunca"];
+            current-index: root.view.sleeps;
+            selected => {
+                root.pick-sleeps(self.current-index);
+            }
+        }
+    }
+
+    if root.view.rest == 0: Switch {
+        text: "Contar em balões o que está fazendo";
+        checked: root.view.talks;
+        toggled => {
+            root.set-talks(self.checked);
+        }
+    }
+
+    if root.view.can-start: Switch {
+        text: "Abrir junto com o Windows";
+        checked: root.view.starts;
+        toggled => {
+            root.set-starts(self.checked);
+        }
+    }
+}

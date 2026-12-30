@@ -92,14 +92,14 @@ def responde(modelo, pedido, sistema, respostas):
         return [fala("Claro, Bia! E sei que você gosta de respostas curtas." if lembra else "Ainda não sei nada sobre você.")]
     if "notepad" in pedido or "bloco de notas" in pedido:
         if feito == 0:
-            return [chama("Navi__switch_to_window", window="Notepad")]
+            return [chama("Computador__switch_to_window", window="Notepad")]
         if feito == 1:
-            return [chama("Navi__read_window")]
+            return [chama("Computador__read_window")]
         if feito == 2:
             campo = numero(ultima, "Text editor", "Text Editor", "Editor")
-            return [chama("Navi__click", element=campo if campo is not None else 0)]
+            return [chama("Computador__click", element=campo if campo is not None else 0)]
         if feito == 3:
-            return [chama("Navi__type_text", text="Comprar: pão, leite e café")]
+            return [chama("Computador__type_text", text="Comprar: pão, leite e café")]
         return [fala("Escrevi no Notepad: “Comprar: pão, leite e café”.")]
     if "traduz" in pedido:
         return [fala("**Bom dia, a reunião mudou para as 15h.**")]

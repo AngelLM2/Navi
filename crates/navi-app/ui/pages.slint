@@ -2,6 +2,7 @@
 import { Theme, Metrics } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Button, IconButton, LineEdit, Pressable, Segmented } from "controls.slint";
+import { PlanCard, PlanView } from "settings/general.slint";
 
 component Title inherits Text {
     color: Theme.ink;
@@ -17,7 +18,7 @@ component Quiet inherits Text {
     wrap: word-wrap;
 }
 
-// One of the three ways to begin.
+// One of the ways to begin.
 component Way inherits Rectangle {
     in property <string> title;
     in property <string> who;
@@ -25,7 +26,7 @@ component Way inherits Rectangle {
     in property <string> button;
     in property <bool> best;
     callback chosen;
-    // The three alike, whatever is written in them.
+    // All alike, whatever is written in them.
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
@@ -74,12 +75,16 @@ export component Welcome inherits VerticalLayout {
     in property <string> terms;         // what using this provider means
     in property <string> problem;
     in property <int> provider;         // as in the settings: 0 Claude, 1 OpenAI, 2 Gemini, 3 Ollama
-    // 0: choosing; 1: a free key; 2: a paid one
+    in property <PlanView> plan;
+    // 0: choosing; 1: a free key; 2: a paid one; 3: the person's plan
     in-out property <int> step;
     callback pick-provider(int);
     callback open-key-page;
     callback save-key(string);
     callback use-ollama;
+    callback pick-way(int);
+    callback look-again;
+    callback copy(string);
     padding: 24px;
     padding-top: 20px;
     spacing: 14px;
@@ -110,12 +115,28 @@ export component Welcome inherits VerticalLayout {
         }
 
         Way {
+            title: "Seu plano";
+            who: "Claude ou ChatGPT";
+            about: "Já assina um deles? Usa o limite do seu plano, sem chave, pelo Claude Code ou pelo Codex.";
+            button: "Usar meu plano";
+            chosen => {
+                root.pick-provider(0);
+                root.pick-way(1);
+                root.step = 3;
+            }
+        }
+    }
+
+    if root.step == 0: HorizontalLayout {
+        spacing: 10px;
+        Way {
             title: "Sua chave";
             who: "Claude ou OpenAI";
             about: "Paga pelo uso, direto para eles. As perguntas simples vão para um modelo barato.";
             button: "Usar chave";
             chosen => {
                 root.pick-provider(0);
+                root.pick-way(0);
                 root.step = 2;
             }
         }
@@ -145,20 +166,28 @@ export component Welcome inherits VerticalLayout {
         }
 
         Title {
-            text: root.step == 1 ? "Sua chave grátis do Gemini" : "Sua chave";
+            text: root.step == 1 ? "Sua chave grátis do Gemini" : root.step == 2 ? "Sua chave" : "Seu plano";
             vertical-alignment: center;
         }
     }
 
-    if root.step == 2: Segmented {
-        model: ["Claude", "OpenAI"];
+    if root.step >= 2: Segmented {
+        model: root.step == 2 ? ["Claude", "OpenAI"] : ["Claude", "ChatGPT"];
         current-index: root.provider == 1 ? 1 : 0;
         selected => {
             root.pick-provider(self.current-index);
+            root.pick-way(root.step == 3 ? 1 : 0);
         }
     }
 
-    if root.step > 0: VerticalLayout {
+    if root.step == 3: PlanCard {
+        plan: root.plan;
+        open-page => { root.open-key-page(); }
+        look-again => { root.look-again(); }
+        copy(text) => { root.copy(text); }
+    }
+
+    if root.step == 1 || root.step == 2: VerticalLayout {
         spacing: 5px;
         for what[i] in ["Abra a página e entre com a sua conta.", "Crie uma chave de API e copie.", "Volte e cole aqui embaixo."]: HorizontalLayout {
             Text {
@@ -179,7 +208,7 @@ export component Welcome inherits VerticalLayout {
         }
     }
 
-    if root.step > 0: HorizontalLayout {
+    if root.step == 1 || root.step == 2: HorizontalLayout {
         spacing: 8px;
         Button {
             text: "Abrir a página";
@@ -219,7 +248,8 @@ export component Welcome inherits VerticalLayout {
     }
 
     if root.step > 0: Quiet {
-        text: root.terms + " A chave fica guardada só neste computador.";
+        text: root.step == 3 ? root.terms + " Você entra na sua conta no programa deles: o Navi não vê a sua senha."
+            : root.terms + " A chave fica guardada só neste computador.";
     }
 }
 

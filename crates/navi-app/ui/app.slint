@@ -2,20 +2,22 @@
 import { Palette } from "std-widgets.slint";
 import { Dye, Look, Metrics, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { IconButton, Pressable, ScrollView, Tip, TipLayer } from "controls.slint";
+import { IconButton, Pressable, ScrollView, Tip, TipLayer, Waves } from "controls.slint";
+import { PetWindow } from "pet.slint";
 import { Mascot, Mood } from "mascot.slint";
 import {
     BlockKind, BlockView, Exchange, ExchangeView, PermissionCard, PermissionView, Remedy, ToolState,
 } from "conversation.slint";
 import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
 import {
-    FactView, MemoryView, RiceView, RoutinesView, RoutineView, ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView,
-    VoiceView,
+    FactView, MemberState, MemberView, MemoryView, MeterView, PetView, PlaceView, PlanView, RiceView, RoutinesView, RoutineView, ServerState, ServerView,
+    SettingsPage, SettingsView, TeamView, ToolsView, VoiceModelView, VoiceView,
 } from "settings.slint";
 
 export {
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
     ToolState, ToolsView, VoiceModelView, VoiceView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
+    MemberState, MemberView, MeterView, TeamView, PetView, PetWindow, PlaceView, PlanView, Mood,
 }
 
 // Speaking: not now, being heard, being written down.
@@ -68,20 +70,6 @@ component Chip inherits Pressable {
     }
 }
 
-// The voice, as it is heard.
-component Waves inherits Rectangle {
-    in property <float> level;
-    for weight[i] in [0.45, 0.75, 1.0, 0.6, 0.9, 0.5, 0.8, 0.4]: Rectangle {
-        x: i * 9px;
-        width: 5px;
-        height: 5px + 25px * clamp(root.level * weight, 0, 1);
-        y: (parent.height - self.height) / 2;
-        border-radius: 2.5px;
-        background: Theme.accent;
-        animate height { duration: Theme.motion ? 90ms : 0ms; }
-    }
-}
-
 export enum Phase {
     rest,
     waiting,    // asked, nothing came yet
@@ -94,7 +82,7 @@ export component AppWindow inherits Window {
     title: "Navi";
     icon: @image-url("icon.png");
     no-frame: true;
-    always-on-top: true;
+    always-on-top: root.on-top;
     background: transparent;    // the corners: what is seen is `panel`
     default-font-family: Theme.text-font;
     width: 680px;
@@ -123,6 +111,11 @@ export component AppWindow inherits Window {
     in property <MemoryView> memory;
     in property <RoutinesView> routines;
     in property <[PastView]> past;
+    in property <TeamView> team;
+    in property <PetView> pet;
+    in property <bool> on-top: true;
+    in property <bool> tucks: true;         // it has somewhere to go while it works
+    in property <string> other;             // the AI that can go on in the place of this one
     in property <bool> started;             // something was asked already, some day
     in-out property <bool> in-settings;
     in-out property <bool> in-history;
@@ -130,6 +123,7 @@ export component AppWindow inherits Window {
     in-out property <string> routine-name <=> settings-page.routine-name;
     in-out property <string> routine-opens <=> settings-page.routine-opens;
     in-out property <string> routine-asks <=> settings-page.routine-asks;
+    in-out property <string> routine-when <=> settings-page.routine-when;
     in-out property <string> question <=> input.text;
 
     callback ask(string);
@@ -146,6 +140,24 @@ export component AppWindow inherits Window {
     callback fit(length);                   // the window should have this height
     callback copy(string);
     callback open-link(string);
+    callback go-on-with-other;              // the one in `other`
+    callback tuck;                          // out of the way, still working
+    callback mood-changed(Mood);
+    callback pick-way(int);                 // 0 by key, 1 by the person's plan
+    callback look-again <=> settings-page.look-again;
+    callback pick-trust <=> settings-page.pick-trust;
+    callback set-member <=> settings-page.set-member;
+    callback save-member-key <=> settings-page.save-member-key;
+    callback open-member-page <=> settings-page.open-member-page;
+    callback set-relay <=> settings-page.set-relay;
+    callback save-folder <=> settings-page.save-folder;
+    callback pick-rest <=> settings-page.pick-rest;
+    callback set-on-top <=> settings-page.set-on-top;
+    callback pick-size <=> settings-page.pick-size;
+    callback pick-sleeps <=> settings-page.pick-sleeps;
+    callback set-talks <=> settings-page.set-talks;
+    callback set-starts <=> settings-page.set-starts;
+    callback forget-place <=> settings-page.forget-place;
     callback retry;
     callback allow;
     callback allow-always;
@@ -353,6 +365,9 @@ export component AppWindow inherits Window {
                     : root.glad ? Mood.happy
                     : !root.ready ? Mood.sleepy
                     : input.text != "" ? Mood.curious : Mood.idle;
+                changed mood => {
+                    root.mood-changed(self.mood);
+                }
             }
 
             box := Rectangle {
@@ -452,6 +467,30 @@ export component AppWindow inherits Window {
                         label: root.in-history ? "Fechar as conversas" : "Conversas (Ctrl+H)";
                         clicked => {
                             root.toggle-history();
+                        }
+                    }
+                }
+
+                // Nothing is asked before it does things: that stays in sight, and one click undoes it.
+                if root.tools.trust == 2 && root.speech == Speech.none: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.shield;
+                        tone: Theme.alert;
+                        label: "Sem perguntas. Clique para voltar a perguntar";
+                        clicked => {
+                            root.pick-trust(0);
+                        }
+                    }
+                }
+
+                if root.busy && root.tucks: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.down;
+                        label: "Recolher e continuar trabalhando";
+                        clicked => {
+                            root.tuck();
                         }
                     }
                 }
@@ -624,8 +663,11 @@ export component AppWindow inherits Window {
                         open-link(link) => {
                             root.open-link(link);
                         }
+                        other: root.other;
                         remedy(what) => {
-                            if (what == Remedy.settings) {
+                            if (what == Remedy.other) {
+                                root.go-on-with-other();
+                            } else if (what == Remedy.settings) {
                                 root.toggle-settings();
                             } else {
                                 root.retry();
@@ -650,6 +692,14 @@ export component AppWindow inherits Window {
                     rices: root.rices;
                     memory: root.memory;
                     routines: root.routines;
+                    team: root.team;
+                    pet: root.pet;
+                    pick-way(index) => {
+                        root.pick-way(index);
+                    }
+                    copy(text) => {
+                        root.copy(text);
+                    }
                 }
             }
 
@@ -678,6 +728,16 @@ export component AppWindow inherits Window {
                     terms: root.settings.about;
                     problem: root.settings.problem;
                     provider: root.settings.provider;
+                    plan: root.settings.plan;
+                    pick-way(index) => {
+                        root.pick-way(index);
+                    }
+                    look-again => {
+                        root.look-again();
+                    }
+                    copy(text) => {
+                        root.copy(text);
+                    }
                     pick-provider(index) => {
                         root.pick-provider(index);
                     }

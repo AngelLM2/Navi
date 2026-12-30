@@ -1,0 +1,371 @@
+//! Navi when nobody is using it: the character in its corner. It sleeps, says what it is doing, and
+//! becomes the window again when it is called.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use navi_core::data::schedule::Moment;
+use navi_core::data::settings::{Pet, Rest};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use slint::{ComponentHandle, LogicalSize, SharedString, Timer, TimerMode};
+
+use super::keeps::lock;
+use super::{App, Failure};
+use crate::ui::{PetView, PetWindow, Speech};
+use crate::{desktop, view};
+
+/// Between the character and the edges of the screen, when nobody has moved it.
+const FROM_THE_EDGE: f32 = 26.0;
+/// How often it sees whether it was forgotten, and whether a routine is due.
+const LOOK: Duration = Duration::from_secs(5);
+const STOPPED_MOVING: Duration = Duration::from_millis(400);
+/// An answer stays in the balloon this long, and longer the longer it is.
+const READING: Duration = Duration::from_secs(9);
+const LONGEST_BALLOON: usize = 190;
+
+pub(super) struct Corner {
+    pub window: PetWindow,
+    /// The last time the person did something here.
+    used: Cell<Instant>,
+    looking: Timer,
+    balloon: Timer,
+    moving: Timer,
+    /// It got out of the way by itself in this answer.
+    pub tucked: Cell<bool>,
+    /// The window was dragged: it stays where it was left.
+    pub dragged: Cell<bool>,
+    /// The window's lower edge, in the screen's pixels, when it grows upwards.
+    pub floor: Cell<Option<i32>>,
+    said: RefCell<String>,
+}
+
+impl Corner {
+    pub fn new() -> Result<Self, slint::PlatformError> {
+        Ok(Self {
+            window: PetWindow::new()?,
+            used: Cell::new(Instant::now()),
+            looking: Timer::default(),
+            balloon: Timer::default(),
+            moving: Timer::default(),
+            tucked: Cell::default(),
+            dragged: Cell::default(),
+            floor: Cell::default(),
+            said: RefCell::default(),
+        })
+    }
+}
+
+/// The beginning of an answer, for a balloon.
+fn in_short(text: &str) -> String {
+    let text = view::spoken(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= LONGEST_BALLOON {
+        return text;
+    }
+    let cut: String = text.chars().take(LONGEST_BALLOON).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(before, _)| before);
+    format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
+}
+
+impl App {
+    pub(super) fn listen_to_pet(self: &Rc<Self>) -> Result<(), Failure> {
+        let pet = &self.corner.window;
+        pet.on_open(self.then(App::show));
+        pet.on_open_settings(self.then(|app| {
+            app.window.set_settings_tab(2);
+            app.window.set_in_settings(true);
+            app.window.set_in_history(false);
+            app.show();
+        }));
+        pet.on_drag(self.then(|app| {
+            app.touched();
+            app.corner.moving.start(TimerMode::SingleShot, Duration::from_secs(60), || {});
+            app.corner.window.window().with_winit_window(|window| window.drag_window());
+        }));
+        let fit = self.then(|app| app.place_pet());
+        pet.on_fit(move |_, _| fit());
+        let moved = self.with(|app, to: winit::dpi::PhysicalPosition<i32>| app.pet_moved([to.x, to.y]));
+        pet.window().on_winit_window_event(move |_, event| {
+            if let winit::event::WindowEvent::Moved(to) = event {
+                moved(*to);
+            }
+            EventResult::Propagate
+        });
+
+        let window = &self.window;
+        window.on_mood_changed(self.with(|app, mood| app.corner.window.set_mood(mood)));
+        window.on_tuck(self.then(App::hide));
+        window.on_pick_rest(self.with(|app, index: i32| {
+            let rest = usize::try_from(index).ok().and_then(|index| Rest::ALL.get(index)).copied();
+            app.change_pet(|pet| pet.rest = rest.unwrap_or_default());
+        }));
+        window.on_set_on_top(self.with(|app, on: bool| app.change_pet(|pet| pet.on_top = on)));
+        window.on_pick_size(self.with(|app, index: i32| {
+            let size = usize::try_from(index).ok().and_then(|index| Pet::SIZES.get(index)).copied();
+            app.change_pet(|pet| pet.size = size.unwrap_or(pet.size));
+        }));
+        window.on_pick_sleeps(self.with(|app, index: i32| {
+            let after = usize::try_from(index).ok().and_then(|index| Pet::SLEEPS.get(index)).copied();
+            app.change_pet(|pet| pet.sleeps_after = after.unwrap_or(pet.sleeps_after));
+        }));
+        window.on_set_talks(self.with(|app, on: bool| app.change_pet(|pet| pet.talks = on)));
+        window.on_set_starts(self.with(|app, on: bool| {
+            if let Err(why) = desktop::start_with_system(on) {
+                app.window.set_notice(format!("Não consegui mudar isso no Windows: {why}").into());
+            }
+            app.show_pet_settings();
+        }));
+        self.show_pet_settings();
+        Ok(())
+    }
+
+    /// Once there is an event loop.
+    pub(super) fn watch(self: &Rc<Self>) {
+        self.corner.looking.start(TimerMode::Repeated, LOOK, self.then(App::look_around));
+    }
+
+    fn change_pet(self: &Rc<Self>, change: impl FnOnce(&mut Pet)) {
+        change(&mut self.settings.borrow_mut().pet);
+        self.settings_changed();
+        self.show_pet_settings();
+        // The window is open, and goes to the taskbar or leaves it at once.
+        self.window.window().with_winit_window(|window| desktop::in_taskbar(window, self.rests() == Rest::Window));
+    }
+
+    pub(super) fn rests(&self) -> Rest {
+        self.settings.borrow().pet.rest
+    }
+
+    pub(super) fn show_pet_settings(&self) {
+        let settings = self.settings.borrow();
+        let chosen = &settings.pet;
+        let index = |at: Option<usize>| at.unwrap_or(0) as i32;
+        let starts = desktop::starts_with_system();
+        self.window.set_pet(PetView {
+            rest: index(Rest::ALL.iter().position(|rest| *rest == chosen.rest)),
+            on_top: chosen.on_top,
+            size: index(Pet::SIZES.iter().position(|size| *size >= chosen.size).or(Some(Pet::SIZES.len() - 1))),
+            sleeps: index(Pet::SLEEPS.iter().position(|after| *after == chosen.sleeps_after)),
+            talks: chosen.talks,
+            starts: starts == Some(true),
+            can_start: starts.is_some(),
+        });
+        self.window.set_on_top(chosen.on_top);
+        let pet = &self.corner.window;
+        pet.set_on_top(chosen.on_top);
+        pet.set_size(chosen.size.clamp(40, 240) as f32);
+        pet.set_alone(settings.trust == navi_core::tools::Trust::Full);
+        if !chosen.talks {
+            pet.set_balloon(SharedString::new());
+        }
+    }
+
+    /// The person is here: it wakes, and stays awake for a while.
+    pub(super) fn touched(&self) {
+        self.corner.used.set(Instant::now());
+        self.corner.window.set_asleep(false);
+    }
+
+    pub(super) fn is_a_pet_now(&self) -> bool {
+        self.corner.window.window().is_visible()
+    }
+
+    // ---- its place ----
+
+    /// Comes out in its corner, without taking the keyboard from anyone.
+    pub(super) fn show_pet(self: &Rc<Self>) {
+        let front = desktop::front();
+        let pet = &self.corner.window;
+        pet.set_look(self.window.get_look());
+        if pet.show().is_err() {
+            return;
+        }
+        let app = self.clone();
+        let settled = slint::spawn_local(async move {
+            if let Ok(window) = app.corner.window.window().winit_window().await {
+                desktop::undress(&window);
+                desktop::in_taskbar(&window, false);
+                app.place_pet();
+                desktop::give_front(front);
+            }
+        });
+        debug_assert!(settled.is_ok(), "there is an event loop");
+    }
+
+    pub(super) fn hide_pet(&self) {
+        // It stays if it cannot hide.
+        let _ = self.corner.window.hide();
+        self.say_nothing();
+    }
+
+    /// Where the face is, and the screen it is on. Everything in the screen's pixels.
+    fn face(&self) -> Option<([i32; 2], [i32; 2], desktop::Place)> {
+        let left_at = self.settings.borrow().pet.place;
+        let screen =
+            self.corner.window.window().with_winit_window(|window| desktop::place_at(window, left_at)).flatten()?;
+        let wide = self.corner.window.get_size();
+        let size = [wide * screen.scale, wide * 66.0 / 96.0 * screen.scale].map(|side| side.round() as i32);
+        let edge = (FROM_THE_EDGE * screen.scale) as i32;
+        let bottom = screen.top + screen.height;
+        let place = left_at.unwrap_or([screen.right - size[0] - edge, bottom - size[1] - edge]);
+        // A screen that was taken away leaves nobody outside.
+        let place = [
+            place[0].clamp(screen.left, (screen.right - size[0]).max(screen.left)),
+            place[1].clamp(screen.top, (bottom - size[1]).max(screen.top)),
+        ];
+        Some((place, size, screen))
+    }
+
+    /// The window around the face changes with the balloon; the face stays where it is.
+    fn place_pet(&self) {
+        let pet = &self.corner.window;
+        let Some((face, size, screen)) = self.face() else { return };
+        let at_left = face[0] + size[0] / 2 < i32::midpoint(screen.left, screen.right);
+        pet.set_at_left(at_left);
+        let (wide, high) = (pet.get_wanted_width(), pet.get_wanted_height());
+        let margin = (pet.get_margin() * screen.scale).round() as i32;
+        let left =
+            if at_left { face[0] - margin } else { face[0] + size[0] + margin - (wide * screen.scale).round() as i32 };
+        let top = face[1] + size[1] + margin - (high * screen.scale).round() as i32;
+        pet.window().with_winit_window(|window| {
+            window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
+        });
+        pet.window().set_size(LogicalSize::new(wide, high));
+    }
+
+    /// While it is dragged, and only then, where it goes is where it stays.
+    fn pet_moved(self: &Rc<Self>, to: [i32; 2]) {
+        if !self.corner.moving.running() {
+            return;
+        }
+        let pet = &self.corner.window;
+        let Some((_, size, screen)) = self.face() else { return };
+        let margin = (pet.get_margin() * screen.scale).round() as i32;
+        let (wide, high) = (pet.get_wanted_width() * screen.scale, pet.get_wanted_height() * screen.scale);
+        let left = if pet.get_at_left() { to[0] + margin } else { to[0] + wide.round() as i32 - margin - size[0] };
+        self.settings.borrow_mut().pet.place = Some([left, to[1] + high.round() as i32 - margin - size[1]]);
+        let settled = self.then(|app| {
+            app.place_pet();
+            app.settings_changed();
+        });
+        self.corner.moving.start(TimerMode::SingleShot, STOPPED_MOVING, settled);
+    }
+
+    /// Where the window opens, to come out of the character: its left edge, and its top or its floor.
+    pub(super) fn beside_the_pet(&self, width: f32, height: f32, gap: f32) -> Option<(i32, i32, Option<i32>)> {
+        if self.rests() != Rest::Pet {
+            return None;
+        }
+        let (face, size, screen) = self.face()?;
+        let (gap, wide) = ((gap * screen.scale) as i32, (width * screen.scale) as i32);
+        let middle = i32::midpoint(screen.left, screen.right);
+        let left = if face[0] + size[0] / 2 < middle { face[0] } else { face[0] + size[0] - wide };
+        let left = left.clamp(screen.left + gap, (screen.right - wide - gap).max(screen.left + gap));
+        let bottom = screen.top + screen.height;
+        if face[1] + size[1] / 2 < screen.top + screen.height / 2 {
+            Some((left, face[1].max(screen.top + gap), None))
+        } else {
+            let floor = (face[1] + size[1]).min(bottom - gap);
+            Some((left, floor - (height * screen.scale) as i32, Some(floor)))
+        }
+    }
+
+    // ---- what it says ----
+
+    /// `lasts`: until something else is said, or for as long as it takes to read.
+    pub(super) fn say(&self, text: &str, lasts: bool) {
+        if !self.settings.borrow().pet.talks {
+            return;
+        }
+        let text = in_short(text);
+        self.corner.window.set_balloon(text.as_str().into());
+        self.corner.said.replace(text.clone());
+        if lasts {
+            self.corner.balloon.stop();
+        } else {
+            let pet = self.corner.window.as_weak();
+            let time = READING + Duration::from_millis(45) * text.chars().count() as u32;
+            self.corner.balloon.start(TimerMode::SingleShot, time, move || {
+                if let Some(pet) = pet.upgrade() {
+                    pet.set_balloon(SharedString::new());
+                }
+            });
+        }
+    }
+
+    pub(super) fn say_nothing(&self) {
+        self.corner.balloon.stop();
+        self.corner.window.set_balloon(SharedString::new());
+    }
+
+    /// While it does things in the person's windows, its own is not over them.
+    pub(super) fn get_out_of_the_way(self: &Rc<Self>) {
+        if self.rests() == Rest::Pet && self.window.window().is_visible() && !self.corner.tucked.replace(true) {
+            self.hide();
+        }
+    }
+
+    // ---- being forgotten, and what is due ----
+
+    fn look_around(self: &Rc<Self>) {
+        self.run_what_is_due();
+        let after = Duration::from_secs(60 * u64::from(self.settings.borrow().pet.sleeps_after));
+        let forgotten =
+            !after.is_zero() && self.corner.used.get().elapsed() >= after && self.running.borrow().is_none();
+        if self.is_a_pet_now() {
+            return self.corner.window.set_asleep(forgotten);
+        }
+        let window = &self.window;
+        let left_alone = window.window().is_visible()
+            && !self.is_in_front()
+            && window.get_question().is_empty()
+            && !window.get_in_settings()
+            && window.get_speech() == Speech::None
+            && window.get_ready();
+        if forgotten && left_alone && self.rests() == Rest::Pet {
+            self.hide();
+            self.corner.used.set(Instant::now().checked_sub(after).unwrap_or_else(Instant::now));
+            self.corner.window.set_asleep(true);
+        }
+    }
+
+    /// As if nobody had touched it for so long.
+    #[cfg(test)]
+    pub(super) fn forget_for(self: &Rc<Self>, time: Duration) {
+        self.corner.used.set(Instant::now().checked_sub(time).expect("the computer is on for longer"));
+        self.look_around();
+    }
+
+    fn run_what_is_due(self: &Rc<Self>) {
+        let speaking = self.window.get_speech() != Speech::None;
+        if self.running.borrow().is_some() || speaking || !self.window.get_ready() && self.window.get_started() {
+            return;
+        }
+        let now = jiff::ZonedDateTime::now();
+        let moment = Moment {
+            day: now.weekday().to_monday_zero_offset() as usize,
+            minute: i64::from(now.hour()) * 60 + i64::from(now.minute()),
+            absolute: now.timestamp().as_second().div_euclid(60),
+        };
+        let Some(routine) = lock(&self.routines).due(moment) else { return };
+        // What was being talked about is not mixed with it, unless the person is right there.
+        if !self.is_in_front() {
+            self.new_conversation();
+        }
+        let name = routine.name.clone();
+        self.say(&format!("Hora da rotina “{name}”."), false);
+        self.run_routine(&name, routine);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_answer_fits_a_balloon() {
+        assert_eq!(in_short("**Pronto**: salvei em `a.csv`."), "Pronto: salvei em a.csv.");
+        let long = in_short(&"palavra, ".repeat(60));
+        assert!(long.chars().count() <= LONGEST_BALLOON + 1 && long.ends_with("palavra…"), "{long}");
+    }
+}

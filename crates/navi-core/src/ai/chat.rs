@@ -85,7 +85,7 @@ pub enum ChatError {
     Offline(Provider),
     #[error("O Ollama não está rodando neste computador.")]
     OllamaOff,
-    #[error("O limite do seu {} acabou: {said}", .program.plan())]
+    #[error("O limite do seu {} acabou.{said}", .program.plan())]
     PlanOver { program: Program, said: String },
     #[error("Entre na sua conta no {}: abra um terminal e rode “{}”. Depois tente de novo.", .0.name(), .0.sign_in())]
     SignedOut(Program),

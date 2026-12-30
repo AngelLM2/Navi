@@ -29,6 +29,7 @@ global-hotkey = "0.11"
 open = "5"
 directories = "6"
 jiff = "1"
+serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 
 # The software renderer, as in Ricing Manager: a small window that costs no GPU.
@@ -44,7 +45,7 @@ features = [
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
-    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging",
 ]
 
 [build-dependencies]
@@ -56,7 +57,6 @@ winresource = "0.1"
 [dev-dependencies]
 i-slint-backend-testing = "~1.19.1"
 png = "0.18"
-serde_json = "1"
 tempfile = "3"
 
 [lints]

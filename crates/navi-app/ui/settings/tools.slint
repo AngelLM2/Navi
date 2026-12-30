@@ -1,7 +1,7 @@
 // What Navi may use: the internet, sites, this computer, MCP servers.
 import { Theme, Metrics } from "../theme.slint";
 import { Icons, Icon } from "../icons.slint";
-import { Button, IconButton, LineEdit, Switch } from "../controls.slint";
+import { Button, IconButton, LineEdit, Segmented, Switch } from "../controls.slint";
 import { Middle, Row, Problem, Quiet } from "parts.slint";
 
 export enum ServerState { off, connecting, on, needs-login, failed }
@@ -14,21 +14,34 @@ export struct ServerView {
 }
 
 export struct ToolsView {
-    can-use-computer: bool,
+    trust: int,             // 0 asks, 1 only what is serious, 2 nothing
+    can-use-computer: bool, // this system lets it
     internet: bool,
     browser: bool,
     browser-name: string,   // empty: there is none that can be used
-    skills: string,         // their names // this system lets it
+    skills: string,         // their names
     computer: bool,
     servers: [ServerView],
     allowed: int,           // tools that run without asking
     problem: string,
 }
 
+// Follows what is chosen elsewhere too: the shield in the window turns the questions on again.
+component TrustBox inherits Segmented {
+    in property <int> shown;
+    current-index: root.shown;
+    changed shown => {
+        root.current-index = root.shown;
+    }
+}
+
 export component ToolsPage inherits VerticalLayout {
     padding-top: 20px;
     in property <ToolsView> view;
+    callback pick-trust(int);
     callback set-computer(bool);
+    // Asking for nothing is confirmed before it counts.
+    private property <bool> unsure;
     callback set-internet(bool);
     callback set-browser(bool);
     callback open-skills;
@@ -40,6 +53,70 @@ export component ToolsPage inherits VerticalLayout {
     // Emptied by the app once what was pasted is in.
     in-out property <string> pasted <=> paste.text;
     spacing: 16px;
+
+    VerticalLayout {
+        spacing: 8px;
+        TrustBox {
+            shown: root.unsure ? 2 : root.view.trust;
+            model: ["Perguntar", "Só o que é sério", "Nunca perguntar"];
+            selected => {
+                root.unsure = self.current-index == 2 && root.view.trust != 2;
+                if (!root.unsure) {
+                    root.pick-trust(self.current-index);
+                }
+            }
+        }
+
+        Quiet {
+            text: root.unsure || root.view.trust == 2 ? "Ele faz tudo sozinho, sem pedir: clicar, enviar, comprar, apagar, usar os MCPs. Senha e cartão continuam sendo só seus, e o atalho para tudo na hora."
+                : root.view.trust == 1 ? "Ele trabalha sozinho e só para antes de enviar, comprar, apagar ou de algo que não reconhece."
+                : "Ele pede antes de usar uma ferramenta nova, e sempre antes do que é sério.";
+        }
+    }
+
+    if root.unsure: Rectangle {
+        border-radius: Metrics.card-radius;
+        border-width: 2px;
+        border-color: Theme.alert;
+        background: Theme.panel;
+        VerticalLayout {
+            padding: 16px;
+            padding-left: 20px;
+            spacing: 12px;
+            Text {
+                text: "Sem perguntas, um erro da IA ou uma página mal-intencionada pode enviar, comprar ou apagar algo seu antes de você ver.";
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Voltar";
+                    clicked => {
+                        root.unsure = false;
+                    }
+                }
+
+                Button {
+                    text: "Entendi, não perguntar";
+                    primary: true;
+                    clicked => {
+                        root.unsure = false;
+                        root.pick-trust(2);
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
 
     VerticalLayout {
         spacing: 4px;
@@ -68,7 +145,7 @@ export component ToolsPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. Ele pede antes de usar, e de novo quando reconhece que vai enviar, comprar ou baixar. O atalho do Navi para na hora."
+            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. O atalho do Navi para na hora."
                 : "Precisa do Chrome, Edge, Brave, Vivaldi ou Opera neste computador.";
         }
     }
@@ -84,7 +161,7 @@ export component ToolsPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: "Ela pede antes de ver e antes de agir em cada conversa, e sempre que for enviar, apagar ou pagar. Esc para na hora.";
+            text: "Ela lê as janelas, clica e digita, e repete uma tarefa para uma lista inteira. Esc para na hora.";
         }
     }
 

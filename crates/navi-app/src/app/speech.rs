@@ -108,6 +108,8 @@ impl App {
         let turn = self.voice.turn.get() + 1;
         self.voice.turn.set(turn);
         self.window.set_level(0.0);
+        self.corner.window.set_level(0.0);
+        self.corner.window.set_listening(true);
         self.window.set_speech(Speech::Listening);
         // The model loads while the person speaks.
         self.voice.transcriber.prepare(&model);
@@ -127,6 +129,7 @@ impl App {
                         app.then(|app| {
                             if let Some(microphone) = app.voice.microphone.borrow().as_ref() {
                                 app.window.set_level(microphone.level());
+                                app.corner.window.set_level(microphone.level());
                             }
                         }),
                     );
@@ -139,6 +142,7 @@ impl App {
 
     pub(super) fn stop_listening(self: &Rc<Self>) {
         self.voice.level.stop();
+        self.corner.window.set_listening(false);
         let (Some(microphone), Some(model)) = (self.voice.microphone.take(), self.voice_file()) else {
             // It had not opened yet: nothing was heard.
             self.voice.turn.set(self.voice.turn.get() + 1);
@@ -175,14 +179,20 @@ impl App {
                 None => self.window.set_notice(format!("Ouvi “{said}”. Diga sim ou não.").into()),
             };
         }
+        let asks_now = self.settings.borrow().voice.ask_at_once && self.window.get_ready();
+        // To be read before it is sent, it has to be seen.
+        if self.is_a_pet_now() && !asks_now {
+            self.show();
+        }
         // What was already typed stays before it.
         let typed = self.window.get_question();
         let whole = if typed.trim().is_empty() { said.to_owned() } else { format!("{} {said}", typed.trim_end()) };
         self.window.set_question(whole.as_str().into());
         self.window.invoke_focus_question();
-        if self.settings.borrow().voice.ask_at_once && self.window.get_ready() {
+        if asks_now {
             self.window.set_in_settings(false);
             self.ask(&whole);
+            self.say(&format!("“{said}”"), true);
         }
     }
 
@@ -196,6 +206,7 @@ impl App {
 
     fn close_microphone(&self) {
         self.voice.level.stop();
+        self.corner.window.set_listening(false);
         self.voice.hold.stop();
         self.voice.microphone.take();
         self.window.set_speech(Speech::None);
@@ -205,6 +216,7 @@ impl App {
     fn speech_failed(&self, why: &str) {
         self.close_microphone();
         self.window.set_notice(why.into());
+        self.say(why, false);
     }
 
     // ---- the models ----

@@ -127,7 +127,7 @@ impl Program {
         let lower = said.to_lowercase();
         let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
         if has(&["hit your", "limit reached", "usage limit", "rate limit", "rate_limit", "out of credits"]) {
-            ChatError::PlanOver { program: self, said: short(said) }
+            ChatError::PlanOver { program: self, said: when_it_is_back(said) }
         } else if has(&["/login", "log in", "logged in", "login", "authentication", "unauthorized", "401", "sign in"]) {
             ChatError::SignedOut(self)
         } else if said.trim().is_empty() {
@@ -136,6 +136,17 @@ impl Program {
             ChatError::Other(format!("{}: {}", self.name(), short(said)))
         }
     }
+}
+
+/// "You've hit your session limit · resets 3pm" is " Volta: 3pm.", in the words of the person's language.
+fn when_it_is_back(said: &str) -> String {
+    let lower = said.to_lowercase();
+    let after = ["resets at ", "resets in ", "resets ", "try again at ", "try again in "].iter().find_map(|word| {
+        // The same place in both only while every letter is as long in small letters.
+        lower.find(word).filter(|_| lower.len() == said.len()).and_then(|at| said.get(at + word.len()..))
+    });
+    let when = after.and_then(|after| after.lines().next()).unwrap_or_default().trim().trim_end_matches('.');
+    if when.is_empty() { String::new() } else { format!(" Volta: {}.", short(when)) }
 }
 
 fn short(text: &str) -> String {
@@ -215,7 +226,12 @@ impl Drop for Passing {
 /// Asks, and calls `heard` with what comes. Dropping the future ends the program.
 pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Send)) -> Result<Answered, ChatError> {
     let program = asking.plan.program;
-    let trouble = |error: std::io::Error| ChatError::Other(format!("Não consegui abrir o {}: {error}", program.name()));
+    let trouble = |error: std::io::Error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            return ChatError::NoProgram(program);
+        }
+        ChatError::Other(format!("Não consegui abrir o {}: {error}", program.name()))
+    };
     let mut files = Vec::new();
     std::fs::create_dir_all(&asking.plan.folder).map_err(trouble)?;
     let mut command = quiet(&asking.plan.path);

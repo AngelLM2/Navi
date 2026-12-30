@@ -2,8 +2,10 @@
 //! takes time is elsewhere, and comes back through [`App::later`].
 
 mod keeps;
+mod pet;
 mod preferences;
 mod speech;
+mod team;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -22,9 +24,11 @@ use navi_core::ai::agent::{self, Decision, Event, Report, Work};
 use navi_core::ai::chat::{Abilities, ChatError, Ending};
 use navi_core::ai::conversation::{Attachment, Conversation, TODAY, UseState};
 use navi_core::data::memory::Memory;
-use navi_core::data::routines::Routines;
-use navi_core::data::settings::Settings;
+use navi_core::data::places::Places;
+use navi_core::data::routines::{Routine, Routines};
+use navi_core::data::settings::{Rest, Settings};
 use navi_core::theme::Rice;
+use navi_core::tools::ToolOutput;
 use navi_core::tools::internet::Internet;
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Global, LogicalSize, Model, ModelRc, SharedString, Timer, VecModel};
@@ -54,6 +58,17 @@ type Failure = Box<dyn std::error::Error>;
 enum News {
     Event(Event),
     End(Result<Report, ChatError>),
+    /// The steps of a routine are done, or stopped.
+    Followed(ToolOutput),
+}
+
+/// Where the program of a plan keeps the conversation, and how much of it it has.
+struct Thread {
+    /// Whose it is: "claude-code".
+    who: &'static str,
+    id: String,
+    /// How many questions it has heard.
+    heard: usize,
 }
 
 struct App {
@@ -102,6 +117,12 @@ struct App {
     context: RefCell<Option<Context>>,
     chosen: Cell<[bool; 2]>,
     voice: speech::Voice,
+    corner: pet::Corner,
+    teams: team::Teams,
+    places: Arc<Mutex<Places>>,
+    thread: RefCell<Option<Thread>>,
+    /// The routine whose steps are being done.
+    following: RefCell<Option<Routine>>,
 }
 
 /// Opens Navi and stays until the person leaves it.
@@ -157,7 +178,14 @@ pub fn run() -> Result<(), Failure> {
 
     app.connect_servers();
     app.meet_the_provider();
-    app.show();
+    app.look_at_plans(false);
+    app.watch();
+    let quietly = std::env::args().any(|word| word == crate::QUIETLY) && app.window.get_ready();
+    match app.rests() {
+        Rest::Pet if quietly => app.show_pet(),
+        Rest::Hidden if quietly => {}
+        _ => app.show(),
+    }
     let ended = slint::run_event_loop_until_quit();
     app.voice.close();
     let pages = app.pages.clone();
@@ -194,6 +222,8 @@ impl App {
     ) -> Result<Rc<Self>, Failure> {
         let folder = keeps::folder(path.as_deref());
         let internet = Arc::new(Internet::default());
+        let teams = team::Teams::new(&folder);
+        let places = Arc::new(Mutex::new(Places::open(Some(folder.join("lugares.json")))));
         let app = Rc::new(Self {
             window: AppWindow::new()?,
             runtime,
@@ -228,6 +258,11 @@ impl App {
             looked: Cell::default(),
             context: RefCell::default(),
             chosen: Cell::default(),
+            corner: pet::Corner::new()?,
+            teams,
+            places,
+            thread: RefCell::default(),
+            following: RefCell::default(),
         });
         let window = &app.window;
         window.set_exchanges(ModelRc::from(app.exchanges.clone()));
@@ -244,9 +279,10 @@ impl App {
         window.on_new_conversation(app.then(App::new_conversation));
         window.on_hide_window(app.then(App::hide));
         window.on_drag_window(app.then(|app| {
+            app.corner.dragged.set(true);
             app.window.window().with_winit_window(|window| window.drag_window());
         }));
-        window.on_fit(app.with(|app, height| app.window.window().set_size(LogicalSize::new(WIDTH, height))));
+        window.on_fit(app.with(App::fit));
         window.on_copy(app.with(|app, text: SharedString| app.copy(&text)));
         window.on_open_link(app.with(|_, link: SharedString| open_link(&link)));
         window.on_allow(app.then(|app| app.decide(Decision::Once)));
@@ -257,12 +293,15 @@ impl App {
         app.listen_to_tools();
         app.listen_to_speech();
         app.listen_to_keeps();
+        app.listen_to_team();
+        app.listen_to_pet()?;
 
         app.load_key();
         app.show_settings();
         app.show_tools();
         app.show_voice();
         app.show_keeps();
+        app.show_team();
         Ok(app)
     }
 
@@ -325,9 +364,11 @@ impl App {
     }
 
     fn come_to_front(self: &Rc<Self>) {
+        self.touched();
         if self.window.show().is_err() {
             return;
         }
+        self.hide_pet();
         // The browser was closed: the middle is free again.
         if self.aside.get() && !self.pages.is_open() {
             self.aside.set(false);
@@ -336,7 +377,13 @@ impl App {
         // The system's window comes a moment after it is asked for.
         let settled = slint::spawn_local(async move {
             if let Ok(window) = app.window.window().winit_window().await {
-                app.settle(&window);
+                window.set_minimized(false);
+                desktop::in_taskbar(&window, app.rests() == Rest::Window);
+                // As a window of its own, it is where the person left it.
+                if app.rests() != Rest::Window || !app.corner.dragged.get() {
+                    app.corner.dragged.set(false);
+                    app.settle(&window);
+                }
                 window.focus_window();
                 app.window.invoke_focus_question();
             }
@@ -344,8 +391,22 @@ impl App {
         debug_assert!(settled.is_ok(), "there is an event loop");
     }
 
-    /// At the top of the screen the person is on, in its scale; or at its side, leaving room for the
-    /// browser it is using.
+    /// The window follows what is in it. Coming out of a character at the foot of the screen, it grows
+    /// upwards.
+    fn fit(self: &Rc<Self>, height: f32) {
+        self.window.window().with_winit_window(|window| {
+            if let Some(floor) = self.corner.floor.get().filter(|_| !self.corner.dragged.get() && !self.aside.get())
+                && let Ok(at) = window.outer_position()
+            {
+                let high = (f64::from(height) * window.scale_factor()).round() as i32;
+                window.set_outer_position(winit::dpi::PhysicalPosition::new(at.x, floor - high));
+            }
+        });
+        self.window.window().set_size(LogicalSize::new(WIDTH, height));
+    }
+
+    /// Where the character was; or at the top of the screen the person is on, in its scale; or at its
+    /// side, leaving room for the browser it is using.
     fn settle(&self, window: &winit::window::Window) {
         desktop::undress(window);
         if let Some(place) = desktop::place(window) {
@@ -357,6 +418,10 @@ impl App {
                 i32::midpoint(place.left, place.right) - (WIDTH * place.scale / 2.0) as i32
             };
             let top = place.top + (GAP * place.scale) as i32;
+            let from_pet =
+                if self.aside.get() { None } else { self.beside_the_pet(WIDTH, self.window.get_wanted_height(), GAP) };
+            self.corner.floor.set(from_pet.and_then(|(_, _, floor)| floor));
+            let (left, top) = from_pet.map_or((left, top), |(left, top, _)| (left, top));
             window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
         }
         self.window.window().set_size(LogicalSize::new(WIDTH, self.window.get_wanted_height()));
@@ -379,9 +444,18 @@ impl App {
         }
     }
 
+    /// Out of the way: into what the person chose for it to be.
     fn hide(self: &Rc<Self>) {
+        self.corner.dragged.set(self.corner.dragged.get() && self.rests() == Rest::Window);
+        if self.rests() == Rest::Window {
+            self.window.window().with_winit_window(|window| window.set_minimized(true));
+            return;
+        }
         // It stays if it cannot hide.
         let _ = self.window.hide();
+        if self.rests() == Rest::Pet {
+            self.show_pet();
+        }
     }
 
     fn is_in_front(&self) -> bool {
@@ -389,8 +463,11 @@ impl App {
         window.is_visible() && window.with_winit_window(|window| window.has_focus()).unwrap_or(false)
     }
 
-    /// The hotkey. A tap calls Navi or sends it away; held, it listens until it is let go.
+    /// The hotkey. A tap calls Navi or sends it away; held, it listens until it is let go. The character
+    /// listens by itself, without its window.
     fn pressed(self: &Rc<Self>, press: Press) {
+        self.touched();
+        let by_itself = self.rests() == Rest::Pet && self.can_speak();
         match press {
             Press::Down => {
                 // While Navi is doing things, its key is the brake; to a question, it is for answering.
@@ -399,7 +476,7 @@ impl App {
                 }
                 let was_in_front = self.is_in_front();
                 self.voice.began_in_front.set(was_in_front);
-                if !was_in_front {
+                if !was_in_front && !by_itself {
                     self.show();
                 }
                 if self.can_speak() {
@@ -413,6 +490,8 @@ impl App {
                     self.stop_listening();
                 } else if tapped && self.voice.began_in_front.get() {
                     self.hide();
+                } else if tapped && by_itself {
+                    self.show();
                 }
             }
         }
@@ -477,6 +556,7 @@ impl App {
         if question.trim().is_empty() || self.running.borrow().is_some() {
             return;
         }
+        self.touched();
         self.window.set_question(SharedString::new());
         if !self.settings.borrow().started {
             self.settings.borrow_mut().started = true;
@@ -522,6 +602,8 @@ impl App {
     /// The question goes up, with nothing under it yet.
     fn begin_exchange(self: &Rc<Self>, question: &str, attachments: Vec<Attachment>) {
         self.window.set_notice(SharedString::new());
+        self.corner.tucked.set(false);
+        self.say_nothing();
         self.conversation.borrow_mut().ask(question, attachments);
         let answer = Rc::new(VecModel::default());
         self.exchanges.push(Exchange {
@@ -541,44 +623,64 @@ impl App {
             attachments.push(Attachment::Text { title: TODAY.to_owned(), text: today });
         }
         self.begin_exchange(question, attachments);
-        let id = self.asked.get() + 1;
-        self.asked.set(id);
+        let work = self.work();
+        self.go(move |events| async move { News::End(agent::answer(work, events).await) });
+    }
+
+    /// All that the one who answers gets.
+    fn work(self: &Rc<Self>) -> Work {
         let toolbox = self.toolbox();
         if let Some(computer) = &self.computer {
             computer.begin();
         }
         self.pages.place(self.beside());
-        let work = {
-            let mut conversation = self.conversation.borrow_mut();
-            let target = self.target();
-            let model = target.strong.as_ref().filter(|_| conversation.strong).unwrap_or(&target.model).clone();
-            Work {
-                target,
-                system: conversation.system.get_or_insert_with(|| self.told()).clone(),
-                messages: conversation.messages(&model),
-                toolbox,
-                granted: self.settings.borrow().allowed.union(&conversation.granted).cloned().collect(),
-                strong: conversation.strong,
-                tainted: conversation.tainted,
-            }
-        };
+        let who = self.answering();
+        let mut conversation = self.conversation.borrow_mut();
+        let target = self.target();
+        let model = target.strong.as_ref().filter(|_| conversation.strong).unwrap_or(&target.model).clone();
+        let model = if target.plan.is_some() { who.to_owned() } else { model };
+        let before = conversation.exchanges().len().saturating_sub(1);
+        let thread = self.thread.borrow();
+        let thread = thread.as_ref().filter(|thread| thread.who == who && thread.heard == before && before > 0);
+        let settings = self.settings.borrow();
+        Work {
+            system: conversation.system.get_or_insert_with(|| self.told()).clone(),
+            messages: conversation.messages(&model),
+            toolbox,
+            granted: settings.allowed.union(&conversation.granted).cloned().collect(),
+            trust: settings.trust,
+            strong: conversation.strong,
+            tainted: conversation.tainted,
+            places: self.places.clone(),
+            thread: thread.map(|thread| thread.id.clone()),
+            target,
+        }
+    }
+
+    /// Does `what` away from the window, and shows here what comes of it, until its end.
+    fn go<W>(self: &Rc<Self>, what: impl FnOnce(mpsc::UnboundedSender<Event>) -> W + Send + 'static)
+    where
+        W: Future<Output = News> + Send + 'static,
+    {
+        let id = self.asked.get() + 1;
+        self.asked.set(id);
         let (sender, mut news) = mpsc::unbounded_channel();
         let task = self.runtime.spawn(async move {
             let (events, mut happened) = mpsc::unbounded_channel();
-            let answering = agent::answer(work, events);
-            tokio::pin!(answering);
+            let doing = what(events);
+            tokio::pin!(doing);
             // Nobody listens any more only when Navi is closing.
             let ending = loop {
                 tokio::select! {
                     biased;
                     Some(event) = happened.recv() => drop(sender.send(News::Event(event))),
-                    ending = &mut answering => break ending,
+                    ending = &mut doing => break ending,
                 }
             };
             while let Ok(event) = happened.try_recv() {
                 drop(sender.send(News::Event(event)));
             }
-            drop(sender.send(News::End(ending)));
+            drop(sender.send(ending));
         });
         self.running.replace(Some(task.abort_handle()));
 
@@ -596,6 +698,11 @@ impl App {
                             app.end(ending);
                             return;
                         }
+                        News::Followed(output) => {
+                            app.show_answer();
+                            app.followed(&output);
+                            return;
+                        }
                     }
                     next = news.try_recv().ok();
                 }
@@ -610,11 +717,27 @@ impl App {
         match event {
             Event::Piece(piece) => conversation.answer(&piece),
             Event::ToolStarted(tool) => {
-                let browses = tool.server == navi_browser::SERVER && tool.state == UseState::Running;
+                let runs = tool.state == UseState::Running;
+                let browses = tool.server == navi_browser::SERVER && runs;
+                let acts = tool.server == navi_computer::SERVER && runs;
+                if runs {
+                    self.say(&tool.title, true);
+                }
                 conversation.tool_started(tool);
-                if browses && self.beside().is_some() {
+                drop(conversation);
+                if acts {
+                    self.get_out_of_the_way();
+                } else if browses && self.beside().is_some() {
                     self.step_aside(true);
                 }
+            }
+            Event::ToolDoing(id, what) => {
+                self.say(&what, true);
+                conversation.tool_doing(id, what);
+            }
+            Event::Said { who, text } => {
+                self.say(&format!("{who}: {text}"), true);
+                conversation.said(who, text);
             }
             Event::ToolEnded(id, how) => conversation.tool_ended(id, how),
             Event::Handed { why, model } => conversation.handed(why, &model),
@@ -636,15 +759,25 @@ impl App {
         }
     }
 
-    fn end(&self, ending: Result<Report, ChatError>) {
+    fn end(self: &Rc<Self>, ending: Result<Report, ChatError>) {
         self.running.take();
         self.close_question();
+        self.touched();
+        let limit = ending.as_ref().is_err_and(ChatError::is_a_limit);
+        // Another AI takes the question over, if the person said it may.
+        if limit && self.is_over() {
+            return;
+        }
         let nothing = self.answer.borrow().row_count() == 0;
         let (problem, remedy, note) = match ending {
             Ok(Report { ending: Ending::Whole, .. }) if nothing => {
                 ("Veio uma resposta vazia.".to_owned(), Remedy::Retry, "")
             }
             Ok(report) => {
+                let who = self.answering();
+                keeps::lock(&self.teams.usage).add(who, report.tokens);
+                let heard = self.conversation.borrow().exchanges().len();
+                self.thread.replace(report.thread.map(|id| Thread { who, id, heard }));
                 let mut conversation = self.conversation.borrow_mut();
                 conversation.finish(report.work, &report.model);
                 conversation.found = report.found;
@@ -652,11 +785,14 @@ impl App {
                 conversation.tainted |= report.tainted;
                 (String::new(), Remedy::None, view::note(report.ending))
             }
+            Err(error) if limit && !self.window.get_other().is_empty() => (error.to_string(), Remedy::Other, ""),
             Err(error) => (error.to_string(), view::remedy(&error), ""),
         };
         self.conversation.borrow_mut().stop();
         self.show_answer();
         self.window.set_phase(if problem.is_empty() { Phase::Done } else { Phase::Failed });
+        let text = self.conversation.borrow().last().map(|exchange| exchange.text()).unwrap_or_default();
+        self.say(if problem.is_empty() { &text } else { &problem }, false);
         self.change_last(|exchange| {
             exchange.waiting = false;
             exchange.problem = problem.into();
@@ -666,6 +802,8 @@ impl App {
         self.keep_conversation();
         // It may have kept something.
         self.show_keeps();
+        self.show_team();
+        self.plan_was_used();
     }
 
     fn change_last(&self, change: impl FnOnce(&mut Exchange)) {
@@ -687,8 +825,10 @@ impl App {
     fn stop(self: &Rc<Self>) {
         let was_answering =
             self.window.get_phase() == Phase::Writing || self.exchanges.iter().last().is_some_and(|e| e.waiting);
+        self.following.take();
         if self.abandon() {
             self.window.set_phase(Phase::Rest);
+            self.say("Parei.", false);
             self.conversation.borrow_mut().stop();
             self.show_answer();
             if was_answering {
@@ -720,6 +860,9 @@ impl App {
         }
         self.pages.begin();
         self.step_aside(false);
+        self.following.take();
+        self.thread.take();
+        *keeps::lock(&self.teams.talks) = navi_core::ai::team::Talks::default();
         self.conversation.borrow_mut().clear();
         self.exchanges.clear();
         self.window.set_phase(Phase::Rest);

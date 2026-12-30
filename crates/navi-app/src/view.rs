@@ -41,6 +41,33 @@ pub fn when(when: u64) -> String {
     }
 }
 
+/// When something comes back: "às 18:00", "amanhã às 9:00", "sexta às 9:00", "em 12/01".
+pub fn until(when: i64) -> String {
+    let now = jiff::ZonedDateTime::now();
+    let Ok(then) = jiff::Timestamp::from_second(when) else { return String::new() };
+    let then = then.to_zoned_datetime(now.time_zone().clone());
+    let hour = then.strftime("%H:%M");
+    let days = (then.date() - now.date()).get_days();
+    match days {
+        ..=0 => format!("às {hour}"),
+        1 => format!("amanhã às {hour}"),
+        2..=6 => {
+            let names = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"];
+            format!("{} às {hour}", names[then.weekday().to_monday_zero_offset() as usize])
+        }
+        _ => then.strftime("em %d/%m").to_string(),
+    }
+}
+
+/// "950", "12 mil", "3,4 milhões".
+pub fn thousands(count: u64) -> String {
+    match count {
+        0..1000 => count.to_string(),
+        1000..1_000_000 => format!("{} mil", count / 1000),
+        _ => format!("{} milhões", format!("{:.1}", count as f64 / 1e6).replace('.', ",")),
+    }
+}
+
 fn color(Color(r, g, b): Color) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
@@ -75,7 +102,7 @@ pub fn providers() -> ModelRc<SharedString> {
 }
 
 /// Without the marks, for who hears the answer instead of seeing it.
-fn spoken(text: &str) -> String {
+pub fn spoken(text: &str) -> String {
     let mut said = String::new();
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
@@ -129,12 +156,30 @@ fn tool(tool: &ToolUse) -> BlockView {
         kind: BlockKind::Tool,
         plain: tool.title.as_str().into(),
         language: tool.server.as_str().into(),
+        doing: tool.doing.as_str().into(),
         state: match tool.state {
             UseState::Running => ToolState::Running,
             UseState::Done => ToolState::Done,
             UseState::Failed => ToolState::Failed,
             UseState::Refused => ToolState::Refused,
         },
+        ..BlockView::default()
+    }
+}
+
+/// What another AI said, in one piece.
+fn said(who: &str, text: &str) -> BlockView {
+    let lines = blocks(text).into_iter().map(|block| match block {
+        Block::Text(text) => text,
+        Block::Heading(text) => format!("**{text}**"),
+        Block::Code { text, .. } => text.lines().map(|line| format!("`{line}`")).collect::<Vec<_>>().join("\n\n"),
+    });
+    let text = lines.collect::<Vec<_>>().join("\n\n");
+    BlockView {
+        kind: BlockKind::Said,
+        styled: StyledText::from_markdown(&text).unwrap_or_else(|_| StyledText::from_plain_text(&text)),
+        plain: spoken(&text).into(),
+        language: who.into(),
         ..BlockView::default()
     }
 }
@@ -147,6 +192,7 @@ pub fn show_answer(answer: &[Part], shown: &VecModel<BlockView>) {
         .flat_map(|part| match part {
             Part::Text(text) => blocks(text).into_iter().map(block).collect(),
             Part::Tool(used) => vec![tool(used)],
+            Part::Said { who, text } => vec![said(who, text)],
         })
         .collect();
     while shown.row_count() > new.len() {
@@ -168,6 +214,9 @@ pub fn remedy(error: &ChatError) -> Remedy {
         | ChatError::BadKey(_)
         | ChatError::UnknownModel(_)
         | ChatError::FreeDayOver
+        | ChatError::SignedOut(_)
+        | ChatError::NoProgram(_)
+        | ChatError::PlanOver { .. }
         | ChatError::Blind(_) => Remedy::Settings,
         ChatError::Busy
         | ChatError::ProviderDown(_)
@@ -191,6 +240,15 @@ pub fn note(ending: Ending) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_are_said_as_people_say_them() {
+        let said = [0, 999, 1000, 12_345, 3_400_000].map(thousands);
+        assert_eq!(said, ["0", "999", "1 mil", "12 mil", "3,4 milhões"]);
+        let now = jiff::ZonedDateTime::now().timestamp().as_second();
+        assert!(until(now).starts_with("às "), "{}", until(now));
+        assert!(until(now + 30 * 86_400).starts_with("em "));
+    }
 
     #[test]
     fn an_answer_can_be_heard() {

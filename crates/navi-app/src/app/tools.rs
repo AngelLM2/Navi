@@ -8,8 +8,8 @@ use navi_core::ai::conversation::{Part, UseState};
 use navi_core::data::{secrets, skills};
 use navi_core::tools::login;
 use navi_core::tools::mcp::{self, ConnectError, Connected};
-use navi_core::tools::own::Own;
-use navi_core::tools::{Permission, ToolSource, Toolbox};
+use navi_core::tools::own::{self, Own};
+use navi_core::tools::{Permission, ToolSource, Toolbox, Trust};
 use slint::{ModelRc, SharedString, VecModel};
 use tokio::task::AbortHandle;
 
@@ -26,6 +26,17 @@ pub(super) enum ServerStatus {
 impl App {
     pub(super) fn listen_to_tools(self: &Rc<Self>) {
         let window = &self.window;
+        window.on_pick_trust(self.with(|app, index: i32| {
+            let trust =
+                usize::try_from(index).ok().and_then(|index| Trust::ALL.get(index)).copied().unwrap_or_default();
+            // The answer being made goes on with what it had: with less, it stops.
+            app.brake(trust != Trust::Full);
+            app.settings.borrow_mut().trust = trust;
+            app.settings_changed();
+            app.tell_again();
+            app.show_tools();
+            app.show_pet_settings();
+        }));
         window.on_set_computer(self.with(|app, on: bool| {
             app.brake(!on);
             app.settings.borrow_mut().computer = on;
@@ -201,6 +212,7 @@ impl App {
             ServerView { name: name.into(), summary: server.summary().into(), state, note: note.into() }
         });
         self.window.set_tools(ToolsView {
+            trust: Trust::ALL.iter().position(|trust| *trust == settings.trust).unwrap_or(0) as i32,
             can_use_computer: self.computer.is_some(),
             computer: settings.computer,
             internet: settings.internet,
@@ -230,6 +242,8 @@ impl App {
             routines: self.routines.clone(),
             skills: skills::all(Some(&self.skills_folder())),
             remembers: settings.memory,
+            places: self.places.clone(),
+            tables: own::tables_folder(),
         })];
         if settings.internet {
             own.push(self.internet.clone());
@@ -239,6 +253,9 @@ impl App {
         }
         if let Some(computer) = self.computer.as_ref().filter(|_| settings.computer) {
             own.push(computer.clone());
+        }
+        if let Some(team) = self.team() {
+            own.push(Arc::new(team));
         }
         let others: Vec<Arc<dyn ToolSource>> = self
             .servers
@@ -264,7 +281,9 @@ impl App {
     // ---- what the person allows ----
 
     pub(super) fn show_question(self: &Rc<Self>, question: Question) {
+        let more = (question.more > 0).then(|| format!("Permitir nas outras {}", question.more));
         let always = match question.permission {
+            _ if more.is_some() => more.as_deref().unwrap_or_default(),
             // Allowed for good, it would still be asked about this: the button would promise what is not so.
             _ if question.danger.is_some() => "",
             Permission::Ask => "Sempre permitir",
@@ -291,7 +310,8 @@ impl App {
         self.window.set_asking_permission(false);
         // A “sim” still being written down was for this one, not for the next.
         self.forget_speech();
-        if decision == Decision::Always {
+        // In something that repeats, it was only for that.
+        if decision == Decision::Always && question.more == 0 {
             match question.permission {
                 Permission::Ask => {
                     self.settings.borrow_mut().allowed.insert(question.grant);

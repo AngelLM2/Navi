@@ -5,16 +5,17 @@ use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use navi_core::ai::conversation::{Conversation, ToolUse, UseState};
+use navi_core::ai::agent;
+use navi_core::ai::conversation::{Attachment, Conversation, ToolUse, UseState};
 use navi_core::ai::prompt::{self, Told};
 use navi_core::data::history;
 use navi_core::data::routines::{Routine, Routines};
 use navi_core::data::skills;
-use navi_core::tools::ToolOutput;
+use navi_core::tools::{ToolOutput, Trust};
 use slint::{ModelRc, SharedString, VecModel};
 
-use super::App;
-use crate::ui::{Exchange, FactView, MemoryView, PastView, Phase, RoutineView, RoutinesView};
+use super::{App, News};
+use crate::ui::{Exchange, FactView, MemoryView, PastView, Phase, PlaceView, RoutineView, RoutinesView};
 use crate::view;
 
 /// Between one letter and the next of a search.
@@ -86,17 +87,24 @@ impl App {
             let removed = lock(&app.routines).remove(&name);
             app.show_routines(&removed.err().map(|error| error.to_string()).unwrap_or_default());
         }));
-        let save = self.with(|app, (name, opens, asks): (SharedString, SharedString, SharedString)| {
+        window.on_forget_place(self.with(|app, name: SharedString| {
+            let removed = lock(&app.places).remove(&name);
+            app.tell_kept(removed.err());
+        }));
+        let save = self.with(|app, [name, opens, asks, when]: [SharedString; 4]| {
             let open = Routines::split(&opens);
-            let saved = lock(&app.routines).save(Routine { name: name.into(), open, ask: asks.into() });
+            let routine =
+                Routine { name: name.into(), open, ask: asks.into(), when: when.into(), ..Routine::default() };
+            let saved = lock(&app.routines).save(routine);
             if saved.is_ok() {
                 app.window.set_routine_name(SharedString::new());
                 app.window.set_routine_opens(SharedString::new());
                 app.window.set_routine_asks(SharedString::new());
+                app.window.set_routine_when(SharedString::new());
             }
             app.show_routines(&saved.err().unwrap_or_default());
         });
-        window.on_save_routine(move |name, opens, asks| save((name, opens, asks)));
+        window.on_save_routine(move |name, opens, asks, when| save([name, opens, asks, when]));
         window.on_open_skills(self.then(|app| {
             let folder = app.skills_folder();
             let opened = std::fs::create_dir_all(&folder).and_then(|()| open::that_detached(&folder));
@@ -115,7 +123,7 @@ impl App {
     }
 
     /// What was forgotten is not told any more, not even in the conversation that is open.
-    fn tell_again(&self) {
+    pub(super) fn tell_again(&self) {
         self.conversation.borrow_mut().system = None;
     }
 
@@ -135,7 +143,12 @@ impl App {
             .iter()
             .map(|fact| FactView { id: fact.id as i32, text: fact.text.as_str().into() })
             .collect();
+        let places: Vec<PlaceView> = lock(&self.places)
+            .list()
+            .map(|place| PlaceView { name: place.name.as_str().into(), notes: place.notes.replace('\n', " ").into() })
+            .collect();
         self.window.set_memory(MemoryView {
+            places: ModelRc::new(VecModel::from(places)),
             on: settings.memory,
             facts: ModelRc::new(VecModel::from(facts)),
             keeps: settings.history,
@@ -150,13 +163,7 @@ impl App {
         let routines: Vec<RoutineView> = lock(&self.routines)
             .list()
             .iter()
-            .map(|routine| {
-                let opens =
-                    if routine.open.is_empty() { String::new() } else { format!("Abre {}. ", routine.open.join(", ")) };
-                let asks =
-                    if routine.ask.is_empty() { String::new() } else { format!("Pergunta “{}”.", routine.ask) };
-                RoutineView { name: routine.name.as_str().into(), does: format!("{opens}{asks}").trim().into() }
-            })
+            .map(|routine| RoutineView { name: routine.name.as_str().into(), does: routine.in_words().into() })
             .collect();
         self.window
             .set_routines(RoutinesView { routines: ModelRc::new(VecModel::from(routines)), problem: problem.into() });
@@ -171,6 +178,7 @@ impl App {
             facts: if settings.memory { lock(&self.memory).told() } else { String::new() },
             skills: skills::told(&skills::all(Some(&self.skills_folder()))),
             routines: lock(&self.routines).told(),
+            alone: settings.trust == Trust::Full,
         })
     }
 
@@ -276,7 +284,12 @@ impl App {
                         failures.push(what.clone());
                     }
                     let title = format!("Abrir {what}");
-                    conversation.tool_started(ToolUse { id: number as u64, title, server: "Rotina".into(), state });
+                    conversation.tool_started(ToolUse {
+                        id: number as u64,
+                        title,
+                        server: "Rotina".into(),
+                        ..ToolUse::new(state)
+                    });
                 }
                 if !failures.is_empty() {
                     let names = failures.join(", ");
@@ -285,14 +298,58 @@ impl App {
                 }
             }
             app.show_answer();
-            app.window.set_phase(Phase::Done);
-            app.change_last(|exchange| exchange.waiting = false);
-            app.keep_conversation();
-            if !routine.ask.is_empty() {
-                app.ask_with(&routine.ask, Vec::new());
-            }
+            app.after_opening(routine);
         });
         self.running.replace(Some(opening));
+    }
+
+    /// Everything is open: now the steps, and then the question.
+    fn after_opening(self: &Rc<Self>, routine: Routine) {
+        if !routine.steps.is_empty() {
+            let work = self.work();
+            let (name, steps) = (routine.name.clone(), routine.clone());
+            self.following.replace(Some(routine));
+            return self
+                .go(move |events| async move { News::Followed(agent::follow(work, &name, &steps, events).await) });
+        }
+        self.routine_is_done(&routine, "Pronto.");
+    }
+
+    /// The steps ended. Where they could not go on, an AI can: things move from one day to the next.
+    pub(super) fn followed(self: &Rc<Self>, output: &ToolOutput) {
+        self.running.take();
+        self.close_question();
+        let Some(routine) = self.following.take() else { return };
+        if output.stopped {
+            self.conversation.borrow_mut().stop();
+            return self.routine_is_done(&Routine::default(), "Parei: você apertou Esc.");
+        }
+        if output.failed && self.window.get_ready() {
+            self.routine_is_done(&Routine::default(), "Um passo não deu certo. Vou ver o que mudou.");
+            let steps = serde_json::to_string(&routine.steps).unwrap_or_default();
+            let ask = format!("Continue a rotina “{}” de onde ela parou.", routine.name);
+            let text = format!("Its steps: {steps}\nWhat happened: {}\nThen: {}", output.text, routine.ask);
+            return self.ask_with(&ask, vec![Attachment::Text { title: "routine".to_owned(), text }]);
+        }
+        let said = if output.failed { output.text.as_str() } else { "Pronto." };
+        self.routine_is_done(&routine, said);
+    }
+
+    fn routine_is_done(self: &Rc<Self>, routine: &Routine, said: &str) {
+        if !routine.ask.is_empty() || self.conversation.borrow().last().is_some_and(|last| last.text().is_empty()) {
+            // The opened things speak for themselves; only what had steps says that it ended.
+            if !routine.steps.is_empty() || routine.name.is_empty() {
+                self.conversation.borrow_mut().answer(said);
+            }
+        }
+        self.show_answer();
+        self.window.set_phase(Phase::Done);
+        self.change_last(|exchange| exchange.waiting = false);
+        self.keep_conversation();
+        self.say(if routine.name.is_empty() { said } else { &routine.name }, false);
+        if !routine.ask.is_empty() {
+            self.ask_with(&routine.ask, Vec::new());
+        }
     }
 }
 

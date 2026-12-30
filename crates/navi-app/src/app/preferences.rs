@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_core::ai::chat::{Abilities, ChatError, Target};
+use navi_core::ai::program::Program;
 use navi_core::ai::provider::Provider;
 use navi_core::data::secrets;
 use slint::{ModelRc, SharedString, TimerMode, VecModel};
@@ -14,6 +15,9 @@ use crate::view;
 
 /// The first of the list of models: Navi chooses by what is asked.
 const AUTOMATIC: &str = "Automático";
+
+/// The same, for the models of a plan: the program chooses.
+const OF_THE_PLAN: &str = "O padrão do plano";
 
 /// What the person should know of who answers, before they find out the hard way.
 fn about(provider: Provider, abilities: Abilities) -> String {
@@ -31,11 +35,15 @@ impl App {
         let window = &self.window;
         window.set_providers(view::providers());
         window.set_rices(view::rices());
-        window.on_settings_opened(self.then(App::load_models));
+        window.on_settings_opened(self.then(|app| {
+            app.load_models();
+            app.look_at_plans(true);
+            app.show_pet_settings();
+        }));
         window.on_pick_provider(self.with(|app, index: i32| app.pick_provider(index)));
         window.on_save_key(self.with(|app, key: SharedString| app.save_key(&key)));
         window.on_pick_model(self.with(|app, model: SharedString| {
-            let model = if model == AUTOMATIC { "" } else { model.as_str() };
+            let model = if model == AUTOMATIC || model == OF_THE_PLAN { "" } else { model.as_str() };
             app.settings.borrow_mut().set_model(model);
             app.settings_changed();
             app.learn_abilities();
@@ -48,7 +56,9 @@ impl App {
         window.on_save_hotkey(self.with(|app, keys: SharedString| app.save_hotkey(&keys)));
         window.on_quit(self.then(App::quit));
         window.on_open_key_page(self.then(|app| {
-            if let Some(page) = app.settings.borrow().provider.key_page() {
+            let settings = app.settings.borrow();
+            let program = Program::of(settings.provider).filter(|_| settings.uses_plan());
+            if let Some(page) = program.map(Program::page).or_else(|| settings.provider.key_page()) {
                 super::open_link(page);
             }
         }));
@@ -60,6 +70,14 @@ impl App {
 
     pub(super) fn target(&self) -> Target {
         let settings = self.settings.borrow();
+        if settings.uses_plan() {
+            return Target {
+                provider: settings.provider,
+                model: settings.model().unwrap_or_default().to_owned(),
+                plan: self.plan_of(settings.provider),
+                ..Target::default()
+            };
+        }
         let (model, strong) = match (settings.model(), settings.provider.pair(&self.models.borrow())) {
             (Some(model), _) => (model.to_owned(), None),
             (None, Some(pair)) if pair.light == pair.strong => (pair.light, None),
@@ -72,6 +90,7 @@ impl App {
             strong,
             key: self.key.borrow().clone(),
             endpoint: settings.endpoint().map(str::to_owned),
+            plan: None,
         }
     }
 
@@ -102,9 +121,15 @@ impl App {
     fn pick_provider(self: &Rc<Self>, index: i32) {
         let Some(provider) = usize::try_from(index).ok().and_then(|index| Provider::ALL.get(index)) else { return };
         self.settings.borrow_mut().provider = *provider;
+        self.answers_changed();
+    }
+
+    /// Another one answers from here on, or by another way.
+    pub(super) fn answers_changed(self: &Rc<Self>) {
         self.load_key();
         self.settings_changed();
         self.load_models();
+        self.look_at_plans(false);
     }
 
     fn save_hotkey(self: &Rc<Self>, keys: &str) {
@@ -146,6 +171,11 @@ impl App {
         self.models_asked.set(id);
         self.models.borrow_mut().clear();
         let target = self.target();
+        if target.plan.is_some() {
+            self.models_note.replace(String::new());
+            self.abilities.set(Abilities::default());
+            return self.show_settings();
+        }
         if target.provider.needs_key() && target.key.is_none() && target.endpoint.is_none() {
             self.models_note.replace(String::new());
             self.show_settings();
@@ -189,6 +219,7 @@ impl App {
     pub(super) fn settings_changed(self: &Rc<Self>) {
         self.show_settings();
         // Once, after the last of a burst of changes (a model's name being typed).
+        self.show_team();
         self.save_later.start(TimerMode::SingleShot, Duration::from_millis(500), self.then(|app| app.save_now()));
     }
 
@@ -207,11 +238,16 @@ impl App {
         let target = self.target();
         let mut models = self.models.borrow().clone();
         let chosen = settings.model().unwrap_or_default();
+        if let Some(plan) = &target.plan {
+            models = plan.program.models().iter().map(|model| (*model).to_owned()).collect();
+        }
         // The list always has the model in use, even when the provider does not name it.
         if !chosen.is_empty() && !models.is_empty() && !models.iter().any(|name| name == chosen) {
             models.insert(0, chosen.to_owned());
         }
-        if provider.pair(&models).is_some() {
+        if target.plan.is_some() {
+            models.insert(0, OF_THE_PLAN.to_owned());
+        } else if provider.pair(&models).is_some() {
             models.insert(0, AUTOMATIC.to_owned());
         }
         let index = models.iter().position(|name| name == chosen).unwrap_or(0);
@@ -226,7 +262,12 @@ impl App {
         }
         let has_key = self.key.borrow().is_some();
         let may_ask = has_key || !provider.needs_key() || settings.endpoint().is_some();
-        self.window.set_ready(!target.model.is_empty() && may_ask && !self.key_refused.get());
+        let ready = if target.plan.is_some() {
+            self.plan_is_ready(provider)
+        } else {
+            !target.model.is_empty() && may_ask && !self.key_refused.get()
+        };
+        self.window.set_ready(ready);
         self.window.set_started(settings.started);
         self.window.set_settings(SettingsView {
             provider: Provider::ALL.iter().position(|p| *p == provider).unwrap_or(0) as i32,
@@ -237,7 +278,13 @@ impl App {
             model_index: index as i32,
             models: ModelRc::new(VecModel::from_iter(models.into_iter().map(SharedString::from))),
             models_note: note.into(),
-            about: about(provider, self.abilities.get()).into(),
+            about: match &target.plan {
+                Some(plan) => {
+                    format!("Usa o limite do seu {}, sem cobrar por uso. Vê imagens.", plan.program.plan()).into()
+                }
+                None => about(provider, self.abilities.get()).into(),
+            },
+            plan: self.plan_view(),
             rice: settings.rice.as_str().into(),
             hotkey: settings.hotkey.as_str().into(),
             problem: self.problem.borrow().as_str().into(),

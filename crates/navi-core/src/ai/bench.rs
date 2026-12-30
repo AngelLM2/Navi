@@ -162,7 +162,7 @@ impl Bench {
         &mut self,
         name: &str,
         arguments: Map<String, Value>,
-        mut cleared: Option<&mut Cleared>,
+        cleared: Option<&mut Cleared>,
     ) -> ToolOutput {
         let Some(entry) = self.toolbox.get(name).cloned() else {
             return ToolOutput::failure("there is no such tool");
@@ -179,7 +179,7 @@ impl Bench {
                 ..ToolUse::new(state)
             })
         };
-        if !self.allowed(&entry, &arguments, cleared.as_deref_mut()).await {
+        if !self.allowed(&entry, &arguments, cleared).await {
             self.tell(started(UseState::Refused));
             return ToolOutput::failure("the person did not allow it");
         }

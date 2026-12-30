@@ -100,6 +100,8 @@ export component Mascot inherits Rectangle {
     in property <Mood> mood: Mood.idle;
     in property <bool> alive: true;         // false: a still picture of the mood
     in property <bool> playful: true;       // a click makes it react
+    in property <bool> breathes;            // asleep for long: slower
+    in property <color> edge: transparent;
     // Where it looks when someone points at it, -1..1 (0, 0: straight ahead).
     in property <bool> watching: touch.has-hover;
     private property <length> unit: root.width / 96;
@@ -166,7 +168,7 @@ export component Mascot inherits Rectangle {
     }
 
     Timer {
-        interval: max(60ms, root.pose.time);
+        interval: root.breathes && root.shown == Mood.sleepy ? 2200ms : max(60ms, root.pose.time);
         running: root.alive && Theme.motion && root.visible;
         triggered => {
             root.frame += 1;
@@ -198,6 +200,8 @@ export component Mascot inherits Rectangle {
         y: -root.pose.hop * root.unit;
         border-radius: 32 * root.unit;
         background: black;
+        border-width: root.edge.alpha > 0 ? 1.5px : 0px;
+        border-color: root.edge;
         clip: true;
         animate y { duration: Theme.quick; easing: ease-out; }
 

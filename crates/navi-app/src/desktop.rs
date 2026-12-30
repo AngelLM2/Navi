@@ -14,12 +14,27 @@ pub struct Place {
 
 #[cfg(not(windows))]
 mod system {
+    use slint::winit_030::winit::monitor::MonitorHandle;
+
     use super::{Place, Window};
 
     pub fn undress(_window: &Window) {}
 
     pub fn place(window: &Window) -> Option<Place> {
-        let monitor = window.current_monitor()?;
+        place_of(&window.current_monitor()?)
+    }
+
+    pub fn place_at(window: &Window, point: Option<[i32; 2]>) -> Option<Place> {
+        let holds = |monitor: &MonitorHandle| {
+            let (at, size) = (monitor.position(), monitor.size());
+            point.is_some_and(|[x, y]| {
+                (at.x..at.x + size.width as i32).contains(&x) && (at.y..at.y + size.height as i32).contains(&y)
+            })
+        };
+        place_of(&window.available_monitors().find(holds).or_else(|| window.current_monitor())?)
+    }
+
+    fn place_of(monitor: &MonitorHandle) -> Option<Place> {
         let scale = monitor.scale_factor() as f32;
         let menu = (40.0 * scale) as i32;
         Some(Place {
@@ -34,6 +49,23 @@ mod system {
     pub fn motion() -> bool {
         true
     }
+
+    pub fn in_taskbar(_window: &Window, _shown: bool) {}
+
+    pub type Front = ();
+
+    pub fn front() -> Front {}
+
+    pub fn give_front(_front: Front) {}
+
+    /// Nothing: it cannot, here.
+    pub fn starts_with_system() -> Option<bool> {
+        None
+    }
+
+    pub fn start_with_system(_on: bool) -> Result<(), String> {
+        Err("só no Windows".to_owned())
+    }
 }
 
 #[cfg(windows)]
@@ -41,6 +73,7 @@ mod system {
 mod system {
     use std::mem::size_of_val;
 
+    use slint::winit_030::winit::platform::windows::WindowExtWindows;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::Graphics::Dwm::{
@@ -48,11 +81,15 @@ mod system {
         DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        GetCursorPos, GetForegroundWindow, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SetForegroundWindow, SystemParametersInfoW,
     };
-    use windows::core::BOOL;
+    use windows::core::{BOOL, PCWSTR, w};
 
     use super::{Place, Window};
 
@@ -80,14 +117,22 @@ mod system {
     }
 
     /// The monitor the pointer is on, without the taskbar.
-    pub fn place(_window: &Window) -> Option<Place> {
-        let mut pointer = POINT::default();
+    pub fn place(window: &Window) -> Option<Place> {
+        place_at(window, None)
+    }
+
+    /// The monitor this point is on, or the nearest; without a point, the pointer's.
+    pub fn place_at(_window: &Window, point: Option<[i32; 2]>) -> Option<Place> {
+        let mut at = POINT::default();
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let (mut dpi, mut same) = (96, 96);
         // SAFETY: every pointer is to a local that outlives its call, and `cbSize` is set as asked.
         unsafe {
-            GetCursorPos(&mut pointer).ok()?;
-            let monitor = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
+            match point {
+                Some([x, y]) => at = POINT { x, y },
+                None => GetCursorPos(&mut at).ok()?,
+            }
+            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
             GetMonitorInfoW(monitor, &mut info).ok().ok()?;
             GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same).ok()?;
         }
@@ -99,6 +144,60 @@ mod system {
             height: area.bottom - area.top,
             scale: dpi as f32 / 96.0,
         })
+    }
+
+    pub fn in_taskbar(window: &Window, shown: bool) {
+        window.set_skip_taskbar(!shown);
+    }
+
+    pub type Front = Option<HWND>;
+
+    /// The window that has the keyboard.
+    pub fn front() -> Front {
+        // SAFETY: it takes nothing, and the handle is only given back to the system.
+        let window = unsafe { GetForegroundWindow() };
+        (!window.is_invalid()).then_some(window)
+    }
+
+    /// Showing a window gives it the keyboard; the character does not want it.
+    pub fn give_front(front: Front) {
+        if let Some(window) = front {
+            // SAFETY: a window that is gone by now is refused by the system. Then nothing changes.
+            let _ = unsafe { SetForegroundWindow(window) };
+        }
+    }
+
+    const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    const NAME: PCWSTR = w!("Navi");
+
+    /// Among the programs that Windows opens for this person.
+    pub fn starts_with_system() -> Option<bool> {
+        // SAFETY: only asks whether the value is there; no buffer is given.
+        let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, NAME, RRF_RT_REG_SZ, None, None, None) };
+        Some(found.is_ok())
+    }
+
+    pub fn start_with_system(on: bool) -> Result<(), String> {
+        let done = if on {
+            let program = std::env::current_exe().map_err(|error| error.to_string())?;
+            let command = format!("\"{}\" {}", program.display(), crate::QUIETLY);
+            let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
+            // SAFETY: `wide` ends in a zero and lives through the call; its size is given in bytes.
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    RUN,
+                    NAME,
+                    REG_SZ.0,
+                    Some(wide.as_ptr().cast()),
+                    (wide.len() * size_of::<u16>()) as u32,
+                )
+            }
+        } else {
+            // SAFETY: names that end in a zero, and live as long as the program.
+            unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) }
+        };
+        done.ok().map_err(|error| error.message())
     }
 
     /// Windows' "Animation effects".
@@ -117,4 +216,6 @@ mod system {
     }
 }
 
-pub use system::{motion, place, undress};
+pub use system::{
+    front, give_front, in_taskbar, motion, place, place_at, start_with_system, starts_with_system, undress,
+};

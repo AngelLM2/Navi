@@ -826,3 +826,17 @@ export component ScrollView inherits Rectangle {
         }
     }
 }
+
+// The voice, as it is heard.
+export component Waves inherits Rectangle {
+    in property <float> level;
+    for weight[i] in [0.45, 0.75, 1.0, 0.6, 0.9, 0.5, 0.8, 0.4]: Rectangle {
+        x: i * 9px;
+        width: 5px;
+        height: 5px + 25px * clamp(root.level * weight, 0, 1);
+        y: (parent.height - self.height) / 2;
+        border-radius: 2.5px;
+        background: Theme.accent;
+        animate height { duration: Theme.motion ? 90ms : 0ms; }
+    }
+}

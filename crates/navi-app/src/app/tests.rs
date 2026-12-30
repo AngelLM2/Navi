@@ -40,6 +40,22 @@ impl FakeProvider {
         Self { address, asked }
     }
 
+    /// The same, letting the window live meanwhile.
+    async fn next_alive(&self) -> (String, TcpStream) {
+        let came = RefCell::new(None);
+        until("a question", || {
+            // The others only want to know of its models.
+            while let Ok(asked) = self.asked.try_recv() {
+                if asked.0.contains("\"messages\"") {
+                    came.replace(Some(asked));
+                }
+            }
+            came.borrow().is_some()
+        })
+        .await;
+        came.take().expect("it came")
+    }
+
     fn next(&self) -> (String, TcpStream) {
         self.asked.recv_timeout(Duration::from_secs(5)).expect("it was asked")
     }
@@ -189,6 +205,13 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         keeps_things(another(&settings, "guarda"), provider, &|| another(&settings, "guarda")).await;
         begins_with_nobody(another(&Settings::default(), "comeco"));
+        let provider = FakeProvider::new();
+        settings.endpoints.insert(Provider::Ollama, provider.address.clone());
+        rests_as_a_character(another(&settings, "mascote"), provider).await;
+        let (provider, other) = (FakeProvider::new(), FakeProvider::new());
+        settings.endpoints.insert(Provider::Ollama, provider.address.clone());
+        settings.endpoints.insert(Provider::OpenAi, format!("{}v1/", other.address));
+        goes_on_with_another(another(&settings, "equipe"), provider, other).await;
 
         done.set(true);
         slint::quit_event_loop().expect("the end");
@@ -295,11 +318,11 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     // Asked once for the conversation, and not again.
     window.invoke_ask("leia a janela".into());
     let (asked, mut socket) = provider.next();
-    assert!(asked.contains("Navi__read_window"), "{asked}");
-    uses(&mut socket, "Navi__read_window", "{}");
+    assert!(asked.contains("Computador__read_window"), "{asked}");
+    uses(&mut socket, "Computador__read_window", "{}");
     until("the question", || window.get_asking_permission()).await;
     let card = window.get_permission();
-    assert_eq!((card.title.as_str(), card.server.as_str()), ("Ler a janela", "Navi"));
+    assert_eq!((card.title.as_str(), card.server.as_str()), ("Ler a janela", "Computador"));
     assert_eq!((card.danger.as_str(), card.always.as_str()), ("", "Permitir nesta conversa"));
     assert!(states(&app).is_empty(), "nothing ran yet");
     window.invoke_allow_always();
@@ -307,7 +330,7 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("Enviar"), "the window went back to the model: {asked}");
     until("the tool's end", || states(&app) == [ToolState::Done]).await;
-    uses(&mut socket, "Navi__read_window", "{}");
+    uses(&mut socket, "Computador__read_window", "{}");
     let (_, mut socket) = provider.next();
     assert!(!window.get_asking_permission());
 
@@ -319,16 +342,16 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     window.invoke_ask("envie".into());
     // Each question looks for itself.
     let (_, mut socket) = provider.next();
-    uses(&mut socket, "Navi__read_window", "{}");
+    uses(&mut socket, "Computador__read_window", "{}");
     let (_, mut socket) = provider.next();
-    uses(&mut socket, "Navi__click", "{\"element\":0}");
+    uses(&mut socket, "Computador__click", "{\"element\":0}");
     until("the warning", || window.get_asking_permission()).await;
     let card = window.get_permission();
     assert_eq!((card.danger.as_str(), card.always.as_str()), ("Vai apertar “Enviar”.", ""));
     window.invoke_refuse();
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("did not allow"), "{asked}");
-    uses(&mut socket, "Navi__click", "{\"element\":0}");
+    uses(&mut socket, "Computador__click", "{\"element\":0}");
     until("the warning again", || window.get_asking_permission()).await;
     window.invoke_stop();
     assert!(!window.get_asking_permission());
@@ -339,9 +362,9 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     // Taking the computer away stops what was using it.
     window.invoke_ask("de novo".into());
     let (_, mut socket) = provider.next();
-    uses(&mut socket, "Navi__read_window", "{}");
+    uses(&mut socket, "Computador__read_window", "{}");
     let (_, mut socket) = provider.next();
-    uses(&mut socket, "Navi__click", "{\"element\":0}");
+    uses(&mut socket, "Computador__click", "{\"element\":0}");
     until("the warning once more", || window.get_asking_permission()).await;
     window.invoke_set_computer(false);
     assert!(app.running.borrow().is_none() && !window.get_asking_permission());
@@ -486,9 +509,9 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     until("the end", || window.get_phase() == Phase::Done).await;
 
     // A routine is only its name: nobody is asked for what is only opening.
-    window.invoke_save_routine("Começar o dia".into(), "Nada Disso, ".into(), "o que tenho hoje?".into());
+    window.invoke_save_routine("Começar o dia".into(), "Nada Disso, ".into(), "o que tenho hoje?".into(), "".into());
     assert_eq!((window.get_routines().routines.row_count(), window.get_routines().problem.as_str()), (1, ""));
-    window.invoke_save_routine("".into(), "x".into(), "".into());
+    window.invoke_save_routine("".into(), "x".into(), "".into(), "".into());
     assert_ne!(window.get_routines().problem, "");
     window.invoke_new_conversation();
     window.invoke_ask("Navi, começar o dia".into());
@@ -563,4 +586,113 @@ fn begins_with_nobody(app: Rc<App>) {
     // One picked by the person answers alone.
     app.settings.borrow_mut().set_model("gemini-9");
     assert_eq!((app.target().model.as_str(), app.target().strong), ("gemini-9", None));
+}
+
+/// Out of use it is the character; called, the window. What it does is told in the balloon.
+async fn rests_as_a_character(app: Rc<App>, provider: FakeProvider) {
+    let window = &app.window;
+    let pet = &app.corner.window;
+    let shown = || (window.window().is_visible(), app.is_a_pet_now());
+    app.show();
+    assert_eq!(shown(), (true, false));
+    window.invoke_hide_window();
+    assert_eq!(shown(), (false, true), "it becomes the character");
+
+    // Asked by voice, it answers without its window.
+    app.heard("quanto é 2 mais 2?");
+    assert_eq!(pet.get_balloon(), "“quanto é 2 mais 2?”");
+    let (_, mut socket) = provider.next();
+    begin(&mut socket);
+    piece(&mut socket, "São **4**.", true);
+    until("the end", || window.get_phase() == Phase::Done).await;
+    assert_eq!((pet.get_balloon().as_str(), shown()), ("São 4.", (false, true)));
+
+    // Forgotten, it sleeps; a click wakes it and opens the window.
+    app.settings.borrow_mut().pet.sleeps_after = 1;
+    app.forget_for(Duration::from_secs(61));
+    assert!(pet.get_asleep());
+    pet.invoke_open();
+    assert_eq!((shown(), pet.get_asleep()), ((true, false), false));
+    app.forget_for(Duration::from_secs(61));
+    assert_eq!((shown(), pet.get_asleep()), ((false, true), true), "left open, the window goes away by itself");
+
+    // What the person chose is kept, and followed.
+    window.invoke_pick_size(2);
+    window.invoke_set_on_top(false);
+    window.invoke_set_talks(false);
+    assert_eq!((pet.get_size(), pet.get_on_top(), window.get_on_top()), (128.0, false, false));
+    app.say("oi", false);
+    assert_eq!(pet.get_balloon(), "");
+    window.invoke_pick_rest(2);
+    app.show();
+    window.invoke_hide_window();
+    assert_eq!(shown(), (false, false), "nothing is seen, as it was asked");
+
+    // Nothing is asked: it is in sight, and one click undoes it.
+    window.invoke_pick_trust(2);
+    assert!(pet.get_alone() && window.get_tools().trust == 2 && app.told().contains("nobody checks"));
+    window.invoke_ask("crie uma rotina".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("nobody checks"), "the conversation that was open knows it too");
+    uses(
+        &mut socket,
+        "Navi__save_routine",
+        "{\"name\":\"foco\",\"open\":[\"https://a.b\"],\"ask\":\"\",\"when\":\"a cada 30 min\"}",
+    );
+    let (_, mut socket) = provider.next();
+    assert!(!window.get_asking_permission());
+    begin(&mut socket);
+    piece(&mut socket, "Criada.", true);
+    until("the end", || window.get_phase() == Phase::Done).await;
+    window.invoke_pick_trust(0);
+    assert!(!pet.get_alone() && !app.told().contains("nobody checks"));
+    let does = window.get_routines().routines.row_data(0).expect("the routine").does;
+    assert_eq!(does, "Roda sozinha: a cada 30 min. Abre https://a.b.");
+}
+
+/// The one that answers is over its limit, and another of the person's is there.
+async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeProvider) {
+    let window = &app.window;
+    let over = |socket: &mut TcpStream| {
+        let answer = b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+        socket.write_all(answer).expect("an error");
+    };
+    assert!(app.team().is_none(), "nobody is in it until the person says");
+    window.invoke_set_member("openai".into(), true);
+    let team = app.team().expect("a team");
+    let ids: Vec<&str> = team.members.iter().map(|member| member.id.as_str()).collect();
+    assert_eq!(ids, ["openai", "ollama"], "the other, and the one that answers");
+
+    window.invoke_ask("oi".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("Equipe__ask_teammate") && asked.contains("Equipe__discuss"), "{asked}");
+    over(&mut socket);
+    until("the limit", || window.get_phase() == Phase::Failed).await;
+    assert_eq!((last(&app).remedy, window.get_other().as_str()), (Remedy::Other, "GPT"), "the person decides");
+    window.invoke_go_on_with_other();
+    assert_eq!(app.answering(), "openai");
+    let (asked, socket) = other.next_alive().await;
+    assert!(asked.contains("oi"), "{asked}");
+    drop(socket);
+    until("the failure", || window.get_phase() == Phase::Failed).await;
+
+    // Told once that it may, it does not ask.
+    window.invoke_pick_provider(3);
+    window.invoke_set_relay(true);
+    window.invoke_new_conversation();
+    window.invoke_ask("e agora?".into());
+    let (_, mut socket) = provider.next_alive().await;
+    over(&mut socket);
+    let (asked, socket) = other.next_alive().await;
+    assert!(asked.contains("e agora?") && !asked.contains("\"oi\""), "{asked}");
+    assert!(window.get_notice().contains("GPT"), "{}", window.get_notice());
+    drop(socket);
+    window.invoke_stop();
+
+    // By a plan whose program is not here: it says so, and how to have it.
+    window.invoke_pick_provider(0);
+    window.invoke_pick_way(1);
+    let plan = window.get_settings().plan;
+    assert!(plan.can && plan.on && plan.what == "plano do Claude", "{plan:?}");
+    assert!(app.target().plan.is_some() && app.target().key.is_none(), "the key is left alone");
 }

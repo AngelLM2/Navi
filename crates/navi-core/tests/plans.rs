@@ -261,9 +261,10 @@ async fn says_what_is_wrong(folder: &std::path::Path) {
         thread: thread.map(str::to_owned),
         ..Work::default()
     };
-    let error = |seen: Seen| seen.result.err().expect("an error");
+    let error = |seen: Seen| seen.result.expect_err("an error");
     let over = error(ask(work("sem limite", None), Decision::No).await);
-    assert!(over.is_a_limit() && over.to_string().contains("resets 3pm"), "{over}");
+    assert!(over.is_a_limit(), "{over}");
+    assert_eq!(over.to_string(), "O limite do seu plano do Claude acabou. Volta: 3pm.");
     assert_eq!(error(ask(work("sem conta", None), Decision::No).await), ChatError::SignedOut(Program::ClaudeCode));
     let again = ask(work("oi", Some("sumiu")), Decision::No).await;
     assert!(again.text.contains("[nova]"), "a conversation that is gone begins again: {}", again.text);

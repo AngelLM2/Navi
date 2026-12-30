@@ -8,25 +8,33 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AppWindow, ChipView, Exchange, FactView, MemoryView, PastView, PermissionView, Phase, Remedy, RoutineView,
-    RoutinesView, ServerState, ServerView, SettingsView, Speech, ToolsView, VoiceModelView, VoiceView,
+    AppWindow, ChipView, Exchange, FactView, MemberState, MemberView, MemoryView, MeterView, Mood, PastView,
+    PermissionView, PetView, PetWindow, Phase, PlaceView, PlanView, Remedy, RoutineView, RoutinesView, ServerState,
+    ServerView, SettingsView, Speech, TeamView, ToolsView, VoiceModelView, VoiceView,
 };
 use navi_app::view;
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
 use navi_core::theme::Rice;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalSize, ModelRc, PhysicalSize, PlatformError, SharedString, VecModel};
+use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, ModelRc, PhysicalSize, PlatformError, SharedString, VecModel,
+};
 
 thread_local! {
     static NOW: RefCell<Duration> = const { RefCell::new(Duration::ZERO) };
 }
 
-struct Screen(Rc<MinimalSoftwareWindow>);
+/// The screen of the last window that was made.
+type Last = Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>;
 
-impl Platform for Screen {
+struct Screens(Last);
+
+impl Platform for Screens {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        Ok(self.0.clone())
+        let screen = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        self.0.replace(Some(screen.clone()));
+        Ok(screen)
     }
 
     fn duration_since_start(&self) -> Duration {
@@ -39,25 +47,35 @@ const SCALE: f32 = 2.0;
 const AROUND: usize = 48;
 const WALL: [u8; 3] = [118, 132, 160];
 
-struct Studio {
+struct Studio<W> {
     screen: Rc<MinimalSoftwareWindow>,
-    ui: AppWindow,
+    ui: W,
+    /// How large the window wants to be.
+    size: fn(&W) -> (f32, f32),
 }
 
-impl Studio {
+impl<W> Studio<W> {
     fn wait(&self, time: u64) {
         for _ in 0..time.div_ceil(20) {
             NOW.with_borrow_mut(|now| *now += Duration::from_millis(20));
             slint::platform::update_timers_and_animations();
-            let height = self.ui.get_wanted_height();
-            let size = PhysicalSize::new((680.0 * SCALE) as u32, (height * SCALE).ceil() as u32);
+            let (width, height) = (self.size)(&self.ui);
+            let size = PhysicalSize::new((width * SCALE) as u32, (height * SCALE).ceil() as u32);
             if self.screen.size() != size {
                 self.screen.set_size(size);
-                self.screen.dispatch_event(WindowEvent::Resized { size: LogicalSize::new(680.0, height) });
+                self.screen.dispatch_event(WindowEvent::Resized { size: LogicalSize::new(width, height) });
             }
             // As on a screen: some of the window is only made when it is about to be drawn.
             self.draw();
         }
+    }
+
+    fn click(&self, x: f32, y: f32) {
+        let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
+        self.screen.dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.wait(40);
+        self.screen.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.screen.dispatch_event(WindowEvent::PointerExited);
     }
 
     fn draw(&self) -> Vec<PremultipliedRgbaColor> {
@@ -121,14 +139,71 @@ Sort-Object Length -Descending |\n    Select-Object -First 10 Name, Length\n```\
 ### O que ele faz\n\n1. Lista os arquivos de `Downloads`\n2. Põe os maiores primeiro\n3. Mostra só os 10 primeiros\n\n\
 Quer que eu inclua as subpastas? Veja a [documentação](https://learn.microsoft.com).";
 
+/// The character by itself, in what it may be doing.
+fn pets(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
+    let ui = PetWindow::new()?;
+    let screen = last.take().ok_or("no screen")?;
+    screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+    ui.set_look(view::look(Rice::find("blink")));
+    ui.show()?;
+    let studio = Studio { screen, ui, size: |ui: &PetWindow| (ui.get_wanted_width(), ui.get_wanted_height()) };
+    let ui = &studio.ui;
+    studio.picture(&folder.join("30-mascote.png"))?;
+    ui.set_asleep(true);
+    ui.set_mood(Mood::Idle);
+    studio.wait(3500);
+    studio.picture(&folder.join("31-mascote-dormindo.png"))?;
+    ui.set_at_left(true);
+    studio.wait(4400);
+    studio.picture(&folder.join("31-mascote-dormindo-esquerda.png"))?;
+    ui.set_asleep(false);
+    ui.set_mood(Mood::Thinking);
+    ui.set_balloon("Repetir: Cadastrar clientes, 7 de 20, digitar".into());
+    studio.picture(&folder.join("32-mascote-trabalhando.png"))?;
+    ui.set_at_left(false);
+    ui.set_mood(Mood::Happy);
+    ui.set_alone(true);
+    ui.set_balloon("Pronto: cadastrei os 20 clientes. Dois estavam sem telefone, a Ana Lima e o Rui Dias, e deixei o campo vazio neles.".into());
+    studio.picture(&folder.join("33-mascote-terminou.png"))?;
+    ui.set_look(view::look(Rice::find("sakura-dawn")));
+    ui.set_balloon("".into());
+    ui.set_listening(true);
+    ui.set_mood(Mood::Surprised);
+    ui.set_level(0.8);
+    studio.picture(&folder.join("34-mascote-ouvindo.png"))?;
+    Ok(())
+}
+
+fn member(id: &str, name: &str, how: &str, note: &str, state: MemberState, on: bool) -> MemberView {
+    MemberView {
+        id: id.into(),
+        name: name.into(),
+        how: how.into(),
+        note: note.into(),
+        state,
+        on,
+        ..MemberView::default()
+    }
+}
+
+fn meters() -> ModelRc<MeterView> {
+    let meter = |name: &str, used, note: &str| MeterView { name: name.into(), used, note: note.into() };
+    ModelRc::new(VecModel::from(vec![
+        meter("5 horas", 0.42, "42% usado, volta às 18:00"),
+        meter("Semana", 0.91, "91% usado, volta sexta às 09:00"),
+    ]))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let folder = std::env::args().nth(1).ok_or("where to?")?;
     let folder = Path::new(&folder);
     std::fs::create_dir_all(folder)?;
-    let screen = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Screen(screen.clone())))?;
+    let last = Last::default();
+    slint::platform::set_platform(Box::new(Screens(last.clone())))?;
     view::use_code_font();
+    pets(folder, &last)?;
     let ui = AppWindow::new()?;
+    let screen = last.take().ok_or("no screen")?;
     screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
     ui.set_providers(view::providers());
     ui.set_rices(view::rices());
@@ -136,7 +211,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_settings(settings("blink"));
     ui.show()?;
     screen.dispatch_event(WindowEvent::WindowActiveChanged(true));
-    let studio = Studio { screen, ui };
+    let studio = Studio { screen, ui, size: |ui: &AppWindow| (680.0, ui.get_wanted_height()) };
     let ui = &studio.ui;
 
     ui.set_ready(false);
@@ -151,6 +226,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..settings("blink")
     });
     studio.picture(&folder.join("01-chave-gratis.png"))?;
+    let plan = PlanView {
+        can: true,
+        on: true,
+        name: "Claude Code".into(),
+        what: "plano do Claude".into(),
+        note: "Falta entrar na sua conta: abra um terminal, rode “claude auth login” e volte aqui.".into(),
+        state: MemberState::NeedsLogin,
+        command: "claude auth login".into(),
+        ..PlanView::default()
+    };
+    ui.set_welcome_step(3);
+    let about = "Usa o limite do seu plano do Claude, sem cobrar por uso. Vê imagens.";
+    ui.set_settings(SettingsView { plan: plan.clone(), about: about.into(), ..settings("blink") });
+    studio.picture(&folder.join("01-meu-plano.png"))?;
     ui.set_settings(settings("blink"));
     ui.set_ready(true);
     studio.picture(&folder.join("02-experimente.png"))?;
@@ -199,7 +288,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("07-erro-e-rolagem.png"))?;
 
     let used = |id, title: &str, server: &str, state| {
-        Part::Tool(ToolUse { id, title: title.into(), server: server.into(), state })
+        Part::Tool(ToolUse { id, title: title.into(), server: server.into(), ..ToolUse::new(state) })
     };
     let blocks = Rc::new(VecModel::default());
     let parts = [
@@ -214,6 +303,42 @@ fn main() -> Result<(), Box<dyn Error>> {
         Exchange { question: "Complete a proposta".into(), blocks: ModelRc::from(blocks), ..Exchange::default() };
     show(vec![working], Phase::Writing);
     studio.picture(&folder.join("12-ferramentas.png"))?;
+    let said = |who: &str, text: &str| Part::Said { who: who.into(), text: text.into() };
+    let mut repeating = ToolUse { title: "Repetir: Cadastrar clientes".into(), ..ToolUse::new(UseState::Running) };
+    repeating.doing = "7 de 20, digitar".into();
+    let blocks = Rc::new(VecModel::default());
+    let parts = [
+        used(1, "Conversa entre GPT e Claude Code", "Equipe", UseState::Done),
+        said("GPT", "Eu começaria pelo **plano mensal**: o anual assusta quem ainda não conhece a loja."),
+        said(
+            "Claude Code",
+            "Discordo em parte. O mensal traz gente, mas o anual paga o estoque de dezembro:\n\n- mensal para quem chega\n- anual com 2 meses grátis para quem já comprou",
+        ),
+        Part::Text(
+            "Os dois concordam no mensal para quem chega. Eu faria assim, e testaria o anual só com clientes antigos."
+                .into(),
+        ),
+        Part::Tool(repeating),
+    ];
+    view::show_answer(&parts, &blocks);
+    let talking = Exchange {
+        question: "Faça o GPT e o Claude discutirem: plano mensal ou anual?".into(),
+        blocks: ModelRc::from(blocks),
+        ..Exchange::default()
+    };
+    show(vec![talking], Phase::Writing);
+    ui.set_tools(ToolsView { trust: 2, ..ToolsView::default() });
+    studio.picture(&folder.join("20-equipe-conversando.png"))?;
+    ui.set_tools(ToolsView::default());
+    let over = Exchange {
+        problem: "O limite do seu plano do Claude acabou. Volta: 3pm.".into(),
+        remedy: Remedy::Other,
+        waiting: false,
+        ..exchange("E o preço?", "")
+    };
+    ui.set_other("Gemini".into());
+    show(vec![over], Phase::Failed);
+    studio.picture(&folder.join("21-limite.png"))?;
     ui.set_permission(PermissionView {
         title: "Create issue".into(),
         server: "github".into(),
@@ -245,7 +370,54 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     studio.picture(&folder.join("09-ajustes-sem-chave.png"))?;
 
+    ui.set_settings(SettingsView {
+        plan: PlanView {
+            state: MemberState::Ready,
+            note: "Pronto. Usa o seu plano do Claude.".into(),
+            meters: meters(),
+            ..plan
+        },
+        about: about.into(),
+        models_note: "".into(),
+        ..settings("tokyo-midnight")
+    });
+    studio.picture(&folder.join("09-ajustes-plano.png"))?;
+
     ui.set_settings_tab(1);
+    let mut claude = member(
+        "claude-code",
+        "Claude Code",
+        "plano do Claude",
+        "Pronto. Usa o seu plano do Claude.",
+        MemberState::Ready,
+        true,
+    );
+    claude.meters = meters();
+    claude.answers = true;
+    ui.set_team(TeamView {
+        members: ModelRc::new(VecModel::from(vec![
+            claude,
+            member(
+                "codex",
+                "Codex",
+                "plano do ChatGPT",
+                "Não achei o Codex aqui. Instale e entre na sua conta nele.",
+                MemberState::NeedsProgram,
+                false,
+            ),
+            member("claude", "Claude", "chave de API", "", MemberState::NeedsKey, false),
+            member("gemini", "Gemini", "chave de API", "Hoje: 12 pedidos, 84 mil tokens.", MemberState::Ready, true),
+        ])),
+        relay: true,
+        ..TeamView::default()
+    });
+    studio.picture(&folder.join("22-ajustes-equipe.png"))?;
+
+    ui.set_settings_tab(2);
+    ui.set_pet(PetView { on_top: true, size: 1, sleeps: 1, talks: true, can_start: true, ..PetView::default() });
+    studio.picture(&folder.join("23-ajustes-mascote.png"))?;
+
+    ui.set_settings_tab(3);
     let model = |name: &str, about: &str, here, coming| VoiceModelView {
         name: name.into(),
         about: about.into(),
@@ -268,7 +440,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     studio.picture(&folder.join("15-ajustes-voz.png"))?;
 
-    ui.set_settings_tab(2);
+    ui.set_settings_tab(4);
     let server = |name: &str, summary: &str, state, note: &str| ServerView {
         name: name.into(),
         summary: summary.into(),
@@ -276,6 +448,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         note: note.into(),
     };
     ui.set_tools(ToolsView {
+        trust: 1,
         internet: true,
         browser: true,
         browser_name: "Brave".into(),
@@ -296,10 +469,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         problem: "".into(),
     });
     studio.picture(&folder.join("16-ajustes-ferramentas.png"))?;
+    studio.click(540.0, 183.0);
+    studio.picture(&folder.join("16-sem-perguntas.png"))?;
 
-    ui.set_settings_tab(3);
+    ui.set_settings_tab(5);
     let fact = |id, text: &str| FactView { id, text: text.into() };
+    let place = |name: &str, notes: &str| PlaceView { name: name.into(), notes: notes.into() };
     ui.set_memory(MemoryView {
+        places: ModelRc::new(VecModel::from(vec![
+            place("SistemaLoja", "Cadastro: menu Clientes > Novo. Campos Nome, Telefone. Salvar volta para a lista."),
+            place("mercadolivre.com.br", "Buscar no topo; filtro de preço à esquerda."),
+        ])),
         on: true,
         facts: ModelRc::new(VecModel::from(vec![
             fact(1, "Quer ser chamada de Bia"),
@@ -313,11 +493,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     studio.picture(&folder.join("17-ajustes-memoria.png"))?;
 
-    ui.set_settings_tab(4);
+    ui.set_settings_tab(6);
     let routine = |name: &str, does: &str| RoutineView { name: name.into(), does: does.into() };
     ui.set_routines(RoutinesView {
         routines: ModelRc::new(VecModel::from(vec![
-            routine("começar o dia", "Abre https://mail.google.com, Spotify. Pergunta “quais as notícias de hoje?”."),
+            routine("começar o dia", "Roda sozinha: seg a sex 08:30. Abre https://mail.google.com, Spotify. Pergunta “quais as notícias de hoje?”."),
+            routine("cadastrar clientes", "Repete 4 passos para 20 itens."),
             routine("modo foco", "Abre https://www.youtube.com/results?search_query=lo-fi."),
         ])),
         problem: "".into(),

@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 
 pub use keys::Key;
 
-const SERVER: &str = "Navi";
+pub const SERVER: &str = "Computador";
 const SEE: &str = "Navi/ver";
 const ACT: &str = "Navi/usar";
 

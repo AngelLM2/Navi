@@ -2,7 +2,8 @@
 import { Theme, Metrics } from "../theme.slint";
 import { Icons, Icon } from "../icons.slint";
 import { Button, LineEdit, Pressable, Segmented, Tip } from "../controls.slint";
-import { Middle, Row, ModelBox, ShownEdit } from "parts.slint";
+import { Card, Middle, ModelBox, Row, ShownEdit } from "parts.slint";
+import { MemberState, Meters, MeterView } from "team.slint";
 
 export struct RiceView {
     id: string,
@@ -12,7 +13,20 @@ export struct RiceView {
     accent: color,
 }
 
+// The program that uses the person's plan.
+export struct PlanView {
+    can: bool,              // this provider has one
+    on: bool,
+    name: string,           // "Claude Code"
+    what: string,           // "plano do Claude"
+    note: string,
+    state: MemberState,
+    command: string,
+    meters: [MeterView],
+}
+
 export struct SettingsView {
+    plan: PlanView,
     provider: int,
     needs-key: bool,
     has-key: bool,
@@ -25,6 +39,81 @@ export struct SettingsView {
     rice: string,
     hotkey: string,
     problem: string,
+}
+
+component WayBox inherits Segmented {
+    in property <int> shown;
+    in property <int> provider;
+    current-index: root.shown;
+    changed shown => {
+        root.current-index = root.shown;
+    }
+    changed provider => {
+        root.current-index = root.shown;
+    }
+}
+
+export component PlanCard inherits Card {
+    in property <PlanView> plan;
+    callback open-page;
+    callback look-again;
+    callback copy(string);
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            Icon {
+                size: 18px;
+                y: 9px;
+                source: root.plan.state == MemberState.ready ? Icons.check : Icons.info;
+                color: root.plan.state == MemberState.ready ? Theme.accent : Theme.dim;
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.plan.note;
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+
+            if root.plan.state == MemberState.needs-program: Middle {
+                Button {
+                    text: "Como instalar";
+                    icon: Icons.web;
+                    clicked => {
+                        root.open-page();
+                    }
+                }
+            }
+
+            if root.plan.state == MemberState.needs-login: Middle {
+                Button {
+                    text: "Copiar comando";
+                    icon: Icons.copy;
+                    clicked => {
+                        root.copy(root.plan.command);
+                    }
+                }
+            }
+
+            if root.plan.state != MemberState.looking: Middle {
+                Button {
+                    text: root.plan.state == MemberState.ready ? "Atualizar" : "Verificar";
+                    clicked => {
+                        root.look-again();
+                    }
+                }
+            }
+        }
+
+        if root.plan.meters.length > 0: Meters {
+            meters: root.plan.meters;
+        }
+    }
 }
 
 // A rice, as the app's face wearing it.
@@ -68,6 +157,9 @@ export component GeneralPage inherits VerticalLayout {
     in property <[string]> providers;
     in property <[RiceView]> rices;
     callback pick-provider(int);
+    callback pick-way(int);
+    callback look-again;
+    callback copy(string);
     callback save-key(string);
     callback open-key-page;
     callback pick-model(string);
@@ -100,7 +192,27 @@ export component GeneralPage inherits VerticalLayout {
         }
     }
 
-    if root.view.needs-key: Row {
+    if root.view.plan.can: Row {
+        label: "Usar";
+        WayBox {
+            horizontal-stretch: 1;
+            model: ["Chave de API", "Meu " + root.view.plan.what];
+            shown: root.view.plan.on ? 1 : 0;
+            provider: root.view.provider;
+            selected => {
+                root.pick-way(self.current-index);
+            }
+        }
+
+        if root.view.plan.on: PlanCard {
+            plan: root.view.plan;
+            open-page => { root.open-key-page(); }
+            look-again => { root.look-again(); }
+            copy(text) => { root.copy(text); }
+        }
+    }
+
+    if root.view.needs-key && !root.view.plan.on: Row {
         label: "Chave";
         if root.view.has-key && !root.changing-key: HorizontalLayout {
             spacing: 8px;
