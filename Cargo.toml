@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/navi-core", "crates/navi-app"]
+
+[workspace.package]
+version = "3.0.0-alpha.1"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The dependencies optimized also while developing: the CPU draws the window.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

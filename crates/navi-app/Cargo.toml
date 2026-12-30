@@ -1,0 +1,48 @@
+[package]
+name = "navi-app"
+description = "Navi's floating window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "navi_app"
+
+[[bin]]
+name = "navi"
+path = "src/main.rs"
+
+[dependencies]
+navi-core = { path = "../navi-core" }
+arboard = { version = "3", default-features = false }
+global-hotkey = "0.11"
+open = "5"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+# The software renderer, as in Ricing Manager: a small window that costs no GPU.
+# Pinned to 1.19.x: the `unstable-` parts may change in the next one.
+[dependencies.slint]
+version = "~1.19.1"
+default-features = false
+features = [
+    "std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06",
+    "system-tray", "unstable-fontique-012", "unstable-winit-030",
+]
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging",
+]
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+i-slint-backend-testing = "~1.19.1"
+png = "0.18"
+tempfile = "3"
+
+[lints]
+workspace = true

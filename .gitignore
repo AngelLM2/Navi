@@ -4,3 +4,6 @@ __pycache__
 .pytest_cache
 vosk-model-small-en-us-0.15
 vosk-model-en-us-0.22
+
+# Rust
+/target

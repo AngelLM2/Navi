@@ -1,0 +1,138 @@
+//! From navi-core's types to the window's.
+
+use navi_core::blocks::{Block, blocks};
+use navi_core::chat::{ChatError, Ending};
+use navi_core::provider::Provider;
+use navi_core::theme::{Color, RICES, Rice};
+use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
+
+use crate::ui::{BlockKind, BlockView, Look, Remedy, RiceView};
+
+/// Code inside a text is drawn in the system's monospace font, which may be a typewriter's: from here on
+/// it is the one the code blocks use.
+pub fn use_code_font() {
+    use slint::fontique_012::{fontique, shared_collection};
+    let font = fontique::Blob::new(std::sync::Arc::new(include_bytes!("../ui/fonts/JetBrainsMono.ttf")));
+    let mut fonts = shared_collection();
+    let families: Vec<_> = fonts.register_fonts(font, None).into_iter().map(|(family, _)| family).collect();
+    fonts.set_generic_families(fontique::GenericFamily::Monospace, families.into_iter());
+}
+
+fn color(Color(r, g, b): Color) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+pub fn look(rice: &Rice) -> Look {
+    let look = rice.look();
+    Look {
+        dark: look.dark,
+        bg: color(look.background),
+        panel: color(look.panel),
+        line: color(look.line),
+        ink: color(look.ink),
+        dim: color(look.dim),
+        accent: color(look.accent),
+        on: color(look.on_accent),
+        accent2: color(look.accent2),
+        accent3: color(look.accent3),
+        alert: color(look.alert),
+    }
+}
+
+pub fn rices() -> ModelRc<RiceView> {
+    let views = RICES.iter().map(|rice| {
+        let look = look(rice);
+        RiceView { id: rice.id.into(), name: rice.name.into(), bg: look.bg, line: look.line, accent: look.accent }
+    });
+    ModelRc::new(VecModel::from_iter(views))
+}
+
+pub fn providers() -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from_iter(Provider::ALL.iter().map(|provider| provider.name().into())))
+}
+
+fn block(block: Block) -> BlockView {
+    let mut view = BlockView { kind: BlockKind::Text, ..BlockView::default() };
+    match block {
+        Block::Text(text) => {
+            // A mark it does not know: the text as it came is better than none.
+            view.styled = StyledText::from_markdown(&text).unwrap_or_else(|_| StyledText::from_plain_text(&text));
+        }
+        Block::Heading(text) => {
+            view.kind = BlockKind::Heading;
+            view.plain = text.into();
+        }
+        Block::Code { language, text } => {
+            view.kind = BlockKind::Code;
+            view.plain = text.into();
+            view.language = language.into();
+        }
+    }
+    view
+}
+
+/// Shows `answer` in `shown`, touching only the blocks that changed: while an answer grows, that is
+/// the last one.
+pub fn show_answer(answer: &str, shown: &VecModel<BlockView>) {
+    let new: Vec<BlockView> = blocks(answer).into_iter().map(block).collect();
+    while shown.row_count() > new.len() {
+        shown.remove(shown.row_count() - 1);
+    }
+    for (row, view) in new.into_iter().enumerate() {
+        match shown.row_data(row) {
+            None => shown.push(view),
+            Some(old) if old != view => shown.set_row_data(row, view),
+            Some(_) => {}
+        }
+    }
+}
+
+pub fn remedy(error: &ChatError) -> Remedy {
+    match error {
+        ChatError::NoKey(_) | ChatError::NoModel | ChatError::BadKey(_) | ChatError::UnknownModel(_) => {
+            Remedy::Settings
+        }
+        ChatError::Busy
+        | ChatError::ProviderDown(_)
+        | ChatError::Offline(_)
+        | ChatError::OllamaOff
+        | ChatError::Other(_) => Remedy::Retry,
+    }
+}
+
+pub fn note(ending: Ending) -> &'static str {
+    match ending {
+        Ending::Whole => "",
+        Ending::Cut => "A resposta chegou ao limite do modelo e parou aqui.",
+        Ending::Filtered => "O provedor interrompeu esta resposta.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_an_answer_may_have_is_drawn_with_its_marks() {
+        let answer = "Um **forte**, um *leve*, `código` e [um link](https://a.b).\n\n1. um\n2. dois\n   - três\n\n\
+                      > citação\n\n- [x] feito\n- a < b && c > d\n\nPreço: R$ 5 * 3_000, <b>x</b> &amp; ![foto](http://a.b/c.png)";
+        for found in blocks(answer) {
+            let Block::Text(text) = found else { panic!("only text: {found:?}") };
+            StyledText::from_markdown(&text).unwrap_or_else(|error| panic!("{error}\n{text}"));
+        }
+    }
+
+    #[test]
+    fn a_growing_answer_changes_only_its_last_block() {
+        let shown = VecModel::default();
+        show_answer("Um.\n```\na", &shown);
+        assert_eq!(shown.row_count(), 2);
+        let first = shown.row_data(0);
+        show_answer("Um.\n```\nab\n```\nDois.", &shown);
+        assert_eq!(shown.row_count(), 3);
+        assert_eq!(shown.row_data(0), first);
+        assert_eq!(shown.row_data(1).expect("the code").plain, "ab");
+        show_answer("", &shown);
+        assert_eq!(shown.row_count(), 0);
+    }
+}

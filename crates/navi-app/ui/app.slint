@@ -1,0 +1,427 @@
+// Navi's floating window: the face, a question, and what comes under it.
+import { Palette } from "std-widgets.slint";
+import { Dye, Look, Metrics, Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, Pressable, ScrollView, Tip, TipLayer } from "controls.slint";
+import { Mascot, Mood } from "mascot.slint";
+import { BlockKind, BlockView, Exchange, ExchangeView, Remedy } from "conversation.slint";
+import { RiceView, SettingsPage, SettingsView } from "settings.slint";
+
+export { BlockKind, BlockView, Exchange, Look, Remedy, RiceView, SettingsView, Theme }
+
+export enum Phase {
+    rest,
+    waiting,    // asked, nothing came yet
+    writing,
+    done,
+    failed,
+}
+
+export component AppWindow inherits Window {
+    title: "Navi";
+    icon: @image-url("icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.bg;
+    default-font-family: Theme.text-font;
+    width: 680px;
+    min-height: root.header-height;
+    preferred-height: root.wanted-height;
+
+    in property <Look> look;
+    in property <Phase> phase;
+    in property <bool> ready;               // someone can answer: a provider, its key, a model
+    in property <[Exchange]> exchanges;
+    in property <SettingsView> settings;
+    in property <[string]> providers;
+    in property <[RiceView]> rices;
+    in property <string> notice;            // something about Navi itself (the hotkey is taken)
+    in property <length> room: 640px;       // the most this screen has for the window
+    in-out property <bool> in-settings;
+    in-out property <string> question <=> input.text;
+
+    callback ask(string);
+    callback stop;
+    callback new-conversation;
+    callback hide-window;
+    callback drag-window;
+    callback fit(length);                   // the window should have this height
+    callback copy(string);
+    callback open-link(string);
+    callback retry;
+    callback settings-opened;
+    callback pick-provider <=> settings-page.pick-provider;
+    callback save-key <=> settings-page.save-key;
+    callback pick-model <=> settings-page.pick-model;
+    callback pick-rice <=> settings-page.pick-rice;
+    callback save-hotkey <=> settings-page.save-hotkey;
+    callback quit <=> settings-page.quit;
+
+    private property <bool> busy: root.phase == Phase.waiting || root.phase == Phase.writing;
+    private property <bool> glad;           // for a moment, when an answer is whole
+    private property <bool> fresh;          // for a moment, in a new conversation
+    private property <length> header-height: max(76px, min(input.preferred-height, 120px) + 46px);
+    private property <length> body-height: root.in-settings ? settings-page.preferred-height
+        : root.exchanges.length > 0 ? talk.preferred-height : 0px;
+    private property <length> notice-height: root.notice != "" ? notice-text.preferred-height + 24px : 0px;
+    out property <length> wanted-height: min(root.room,
+        root.header-height + root.notice-height + (root.body-height > 0px ? root.body-height + 1px : 0px));
+
+    public function focus-question() {
+        input.focus();
+    }
+
+    // To the end of the conversation, and there while the answer grows.
+    public function follow() {
+        talk-view.at-end = true;
+        talk-view.go-to-end();
+    }
+
+    function send() {
+        if (!root.busy && input.text != "") {
+            root.in-settings = false;
+            root.ask(input.text);
+        }
+    }
+
+    function toggle-settings() {
+        root.in-settings = !root.in-settings;
+        if (root.in-settings) {
+            root.settings-opened();
+        } else {
+            input.focus();
+        }
+    }
+
+    function start-over() {
+        root.in-settings = false;
+        root.new-conversation();
+        root.fresh = true;
+        input.focus();
+    }
+
+    function wear() {
+        Theme.look = root.look;
+        dye.wear(root.look);
+        Palette.color-scheme = root.look.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    init => {
+        root.wear();
+        input.focus();
+    }
+    changed look => {
+        root.wear();
+    }
+    changed wanted-height => {
+        root.fit(root.wanted-height);
+    }
+    changed phase => {
+        root.glad = root.phase == Phase.done;
+    }
+
+    Timer {
+        interval: 1700ms;
+        running: root.glad || root.fresh;
+        triggered => {
+            root.glad = false;
+            root.fresh = false;
+        }
+    }
+
+    dye := Dye { }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.in-settings) {
+                    root.toggle-settings();
+                } else {
+                    root.hide-window();
+                }
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "n") {
+                root.start-over();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == ",") {
+                root.toggle-settings();
+                return accept;
+            }
+            reject
+        }
+
+        // ---- the question ----
+        header := Rectangle {
+            y: 0;
+            height: root.header-height;
+
+            // Anywhere without a control moves the window.
+            TouchArea {
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        root.drag-window();
+                    }
+                }
+            }
+
+            face := Mascot {
+                x: 18px;
+                y: 19px;
+                width: 56px;
+                mood: root.busy ? Mood.thinking
+                    : root.phase == Phase.failed ? Mood.sad
+                    : root.fresh ? Mood.star
+                    : root.glad ? Mood.happy
+                    : !root.ready ? Mood.sleepy
+                    : input.text != "" ? Mood.curious : Mood.idle;
+            }
+
+            box := Rectangle {
+                x: 92px;
+                y: 23px;
+                width: buttons.x - self.x - 10px;
+                height: parent.height - 46px;
+                clip: true;
+
+                if input.text == "": Text {
+                    x: 0;
+                    height: 30px;
+                    text: root.ready ? "Pergunte ao Navi" : "Escolha quem responde nos ajustes";
+                    color: Theme.dim;
+                    font-size: 19px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: AccessibleRole.none;
+                }
+
+                input := TextInput {
+                    property <length> shift;
+                    x: 0;
+                    y: max(min(0px, parent.height - self.height), self.shift);
+                    width: parent.width;
+                    height: max(30px, self.preferred-height);
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Theme.ink;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on;
+                    font-size: 19px;
+                    vertical-alignment: center;
+                    accessible-role: AccessibleRole.text-input;
+                    accessible-label: "Pergunta";
+                    cursor-position-changed(position) => {
+                        // The caret stays in sight in a question longer than the box.
+                        if (position.y + self.shift < 0px) {
+                            self.shift = -position.y;
+                        } else if (position.y + 26px + self.shift > parent.height) {
+                            self.shift = parent.height - 26px - position.y;
+                        }
+                    }
+                    key-pressed(event) => {
+                        if ((event.text == "\n") && !event.modifiers.shift) {
+                            root.send();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+
+            buttons := HorizontalLayout {
+                x: parent.width - self.width - 16px;
+                y: 18px;
+                width: self.preferred-width;
+                height: 40px;
+                spacing: 2px;
+
+                if root.exchanges.length > 0: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.plus;
+                        label: "Nova conversa (Ctrl+N)";
+                        clicked => {
+                            root.start-over();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.in-settings ? Icons.close : Icons.settings;
+                        label: root.in-settings ? "Fechar ajustes" : "Ajustes (Ctrl+,)";
+                        clicked => {
+                            root.toggle-settings();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: 6px;
+                    Pressable {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        ring-radius: 20px;
+                        enabled: root.busy || input.text != "";
+                        label: root.busy ? "Parar" : "Enviar";
+                        background: !self.enabled ? Theme.panel : self.has-hover ? Theme.accent.mix(Theme.ink, 86%) : Theme.accent;
+                        animate background { duration: Theme.quick; }
+                        clicked => {
+                            if (root.busy) {
+                                root.stop();
+                            } else {
+                                root.send();
+                            }
+                        }
+
+                        Icon {
+                            size: 19px;
+                            source: root.busy ? Icons.stop : Icons.send;
+                            color: parent.enabled ? Theme.on : Theme.dim;
+                        }
+                    }
+                }
+            }
+        }
+
+        notice-text := Text {
+            visible: root.notice != "";
+            x: 24px;
+            y: root.header-height;
+            width: root.width - 48px;
+            text: root.notice;
+            color: Theme.alert;
+            font-size: Metrics.small-text;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+
+        // ---- under it ----
+        body := Rectangle {
+            y: root.header-height + root.notice-height;
+            height: max(0px, root.height - self.y);
+            visible: root.body-height > 0px;
+            clip: true;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.line;
+            }
+
+            talk-view := ScrollView {
+                property <bool> at-end: true;
+                property <length> tall: self.content-height;
+                y: 1px;
+                width: parent.width;
+                height: parent.height - 1px;
+                visible: !root.in-settings;
+
+                function go-to-end() {
+                    self.content-y = min(0px, self.visible-height - self.content-height);
+                }
+
+                changed tall => {
+                    if (self.at-end) {
+                        self.go-to-end();
+                    }
+                }
+                changed visible-height => {
+                    if (self.at-end) {
+                        self.go-to-end();
+                    }
+                }
+                changed content-y => {
+                    self.at-end = self.content-y <= self.visible-height - self.content-height + 24px;
+                }
+
+                talk := VerticalLayout {
+                    width: talk-view.width;
+                    padding: 24px;
+                    padding-top: 20px;
+                    spacing: 26px;
+                    alignment: start;
+                    for exchange in root.exchanges: ExchangeView {
+                        exchange: exchange;
+                        copy(text) => {
+                            root.copy(text);
+                        }
+                        open-link(link) => {
+                            root.open-link(link);
+                        }
+                        remedy(what) => {
+                            if (what == Remedy.settings) {
+                                root.toggle-settings();
+                            } else {
+                                root.retry();
+                            }
+                        }
+                    }
+                }
+            }
+
+            ScrollView {
+                y: 1px;
+                width: parent.width;
+                height: parent.height - 1px;
+                visible: root.in-settings;
+                settings-page := SettingsPage {
+                    width: parent.width;
+                    view: root.settings;
+                    providers: root.providers;
+                    rices: root.rices;
+                }
+            }
+        }
+    }
+
+    TipLayer {
+        width: root.width;
+        height: root.height;
+    }
+
+    // Its own edge, in the rice's color.
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+}
+
+// By the clock: Navi is there, and how to leave it.
+export component TrayIcon inherits SystemTrayIcon {
+    callback open;
+    callback new-conversation;
+    callback quit;
+    icon: @image-url("icon.png");
+    tooltip: "Navi";
+    clicked => {
+        root.open();
+    }
+
+    Menu {
+        MenuItem {
+            title: "Abrir o Navi";
+            activated => {
+                root.open();
+            }
+        }
+        MenuItem {
+            title: "Nova conversa";
+            activated => {
+                root.new-conversation();
+            }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Sair";
+            activated => {
+                root.quit();
+            }
+        }
+    }
+}

@@ -1,0 +1,199 @@
+// What was said: each question and, under it, its answer.
+import { Theme, Metrics } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Button, IconButton } from "controls.slint";
+
+export enum BlockKind { text, heading, code }
+
+export struct BlockView {
+    kind: BlockKind,
+    styled: styled-text,    // text
+    plain: string,          // heading, code
+    language: string,       // code
+}
+
+// What the button beside a problem does.
+export enum Remedy { none, retry, settings }
+
+export struct Exchange {
+    question: string,
+    blocks: [BlockView],
+    waiting: bool,          // nothing came yet
+    problem: string,
+    remedy: Remedy,
+    note: string,           // the answer ended early: why
+}
+
+component Code inherits Rectangle {
+    in property <string> text;
+    in property <string> language;
+    callback copy(string);
+    private property <bool> copied;
+    border-radius: Metrics.radius;
+    background: Theme.panel;
+    clip: true;
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 6px;
+        padding-top: 4px;
+        padding-bottom: 12px;
+
+        HorizontalLayout {
+            height: 34px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.language;
+                color: Theme.dim;
+                font-family: Theme.mono-font;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            IconButton {
+                size: 32px;
+                y: 1px;
+                icon: root.copied ? Icons.check : Icons.copy;
+                tone: root.copied ? Theme.accent : Theme.dim;
+                label: root.copied ? "Copiado" : "Copiar";
+                clicked => {
+                    root.copy(root.text);
+                    root.copied = true;
+                }
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: Theme.ink;
+            font-family: Theme.mono-font;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+
+    Timer {
+        interval: 1600ms;
+        running: root.copied;
+        triggered => {
+            root.copied = false;
+        }
+    }
+}
+
+// Three dots while nothing came yet.
+component Waiting inherits Rectangle {
+    private property <int> step;
+    height: 24px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: "Navi está pensando";
+
+    for i in 3: Rectangle {
+        x: i * 13px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.accent;
+        opacity: root.step == i ? 1 : 0.3;
+        animate opacity { duration: Theme.calm; }
+    }
+
+    Timer {
+        interval: 320ms;
+        running: Theme.motion;
+        triggered => {
+            root.step = mod(root.step + 1, 3);
+        }
+    }
+}
+
+export component ExchangeView inherits VerticalLayout {
+    in property <Exchange> exchange;
+    callback copy(string);
+    callback open-link(string);
+    callback remedy(Remedy);
+    spacing: 14px;
+
+    HorizontalLayout {
+        alignment: end;
+        Rectangle {
+            max-width: 520px;
+            border-radius: 16px;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                Text {
+                    text: root.exchange.question;
+                    color: Theme.ink;
+                    font-size: Metrics.body-text;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.exchange.waiting: Waiting { }
+
+    for block in root.exchange.blocks: VerticalLayout {
+        if block.kind == BlockKind.text: StyledText {
+            text: block.styled;
+            default-color: Theme.ink;
+            default-font-size: 15px;
+            link-color: Theme.accent;
+            selectable: true;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on;
+            link-clicked(link) => {
+                root.open-link(link);
+            }
+        }
+
+        if block.kind == BlockKind.heading: Text {
+            text: block.plain;
+            color: Theme.ink;
+            font-family: Theme.title-font;
+            font-size: 19px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+
+        if block.kind == BlockKind.code: Code {
+            text: block.plain;
+            language: block.language;
+            copy(text) => {
+                root.copy(text);
+            }
+        }
+    }
+
+    if root.exchange.note != "": Text {
+        text: root.exchange.note;
+        color: Theme.dim;
+        font-size: Metrics.small-text;
+        wrap: word-wrap;
+    }
+
+    if root.exchange.problem != "": HorizontalLayout {
+        spacing: 14px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.exchange.problem;
+            color: Theme.alert;
+            font-size: Metrics.body-text;
+            font-weight: 600;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+
+        if root.exchange.remedy != Remedy.none: Button {
+            text: root.exchange.remedy == Remedy.retry ? "Tentar de novo" : "Abrir ajustes";
+            clicked => {
+                root.remedy(root.exchange.remedy);
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "navi-core"
+description = "What Navi does, without a window: the conversation, the providers, the settings, the colors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+directories = "6"
+futures = "0.3"
+# native-tls: Windows' own TLS (schannel), no C compiler needed.
+genai = { version = "0.7.7", default-features = false, features = ["native-tls", "system-proxy"] }
+keyring = "4.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["net", "io-util"] }
+
+[lints]
+workspace = true

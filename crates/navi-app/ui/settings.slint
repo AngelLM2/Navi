@@ -1,0 +1,291 @@
+// Who answers, how it looks, how it is called.
+import { Theme, Metrics } from "theme.slint";
+import { Icons, Icon } from "icons.slint";
+import { Button, ComboBox, LineEdit, Pressable, Segmented, Tip } from "controls.slint";
+
+export struct RiceView {
+    id: string,
+    name: string,
+    bg: color,
+    line: color,
+    accent: color,
+}
+
+export struct SettingsView {
+    provider: int,
+    needs-key: bool,
+    has-key: bool,
+    key-place: string,      // "Cole a chave de Claude"
+    model: string,
+    model-index: int,       // where it is in `models`
+    models: [string],
+    models-note: string,    // loading, or why there is no list
+    rice: string,
+    hotkey: string,
+    problem: string,
+}
+
+// A control the person used stops following a plain binding: these take their value again whenever it
+// changes, or another provider is picked.
+component ModelBox inherits ComboBox {
+    in property <int> shown;
+    in property <int> provider;
+    current-index: root.shown;
+    changed shown => {
+        root.current-index = root.shown;
+    }
+    changed provider => {
+        root.current-index = root.shown;
+    }
+}
+
+component ShownEdit inherits LineEdit {
+    in property <string> shown;
+    in property <int> provider;
+    text: root.shown;
+    changed shown => {
+        if (!root.has-focus) {
+            root.text = root.shown;
+        }
+    }
+    changed provider => {
+        root.text = root.shown;
+    }
+}
+
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 18px;
+
+    Text {
+        width: 92px;
+        height: Metrics.control;
+        text: root.label;
+        color: Theme.dim;
+        font-size: 14px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 8px;
+        @children
+    }
+}
+
+// A rice, as the app's face wearing it.
+component RiceTile inherits Pressable {
+    in property <RiceView> rice;
+    in property <bool> selected;
+    width: 50px;
+    height: 38px;
+    label: root.rice.name;
+    ring-radius: 13px;
+    accessible-item-selected: root.selected;
+
+    Rectangle {
+        border-radius: 12px;
+        border-width: root.selected ? 2.5px : 1px;
+        border-color: root.selected ? Theme.accent : root.has-hover ? Theme.dim : root.rice.line;
+        background: root.rice.bg;
+
+        for i in 2: Rectangle {
+            x: parent.width / 2 + (i == 0 ? -11px : 4px);
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: root.has-hover ? 11px : 15px;
+            border-radius: 3.5px;
+            background: root.rice.accent;
+            animate height { duration: Theme.quick; }
+        }
+    }
+
+    changed has-hover => {
+        Tip.x = root.absolute-position.x + root.width / 2;
+        Tip.top = root.absolute-position.y;
+        Tip.bottom = root.absolute-position.y + root.height;
+        Tip.text = root.has-hover ? root.rice.name : "";
+    }
+}
+
+export component SettingsPage inherits VerticalLayout {
+    in property <SettingsView> view;
+    in property <[string]> providers;
+    in property <[RiceView]> rices;
+    callback pick-provider(int);
+    callback save-key(string);
+    callback pick-model(string);
+    callback pick-rice(string);
+    callback save-hotkey(string);
+    callback quit;
+    private property <bool> changing-key;
+    private property <int> shown-provider: root.view.provider;
+    changed shown-provider => {
+        root.changing-key = false;
+    }
+    padding: 24px;
+    padding-top: 18px;
+    spacing: 18px;
+
+    Row {
+        label: "IA";
+        Segmented {
+            horizontal-stretch: 1;
+            model: root.providers;
+            current-index: root.view.provider;
+            selected => {
+                root.pick-provider(self.current-index);
+            }
+        }
+    }
+
+    if root.view.needs-key: Row {
+        label: "Chave";
+        if root.view.has-key && !root.changing-key: HorizontalLayout {
+            spacing: 8px;
+            Icon {
+                size: 18px;
+                y: (Metrics.control - self.height) / 2;
+                source: Icons.lock;
+                color: Theme.accent;
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: "Guardada neste computador";
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Button {
+                text: "Trocar";
+                clicked => {
+                    root.changing-key = true;
+                }
+            }
+
+            Button {
+                text: "Apagar";
+                clicked => {
+                    root.save-key("");
+                }
+            }
+        }
+
+        if !root.view.has-key || root.changing-key: HorizontalLayout {
+            spacing: 8px;
+            key := LineEdit {
+                input-type: InputType.password;
+                placeholder-text: root.view.key-place;
+                accessible-label: root.view.key-place;
+                accepted => {
+                    save.clicked();
+                }
+            }
+
+            save := Button {
+                text: "Guardar";
+                primary: true;
+                enabled: key.text != "";
+                clicked => {
+                    root.save-key(key.text);
+                    key.text = "";
+                    root.changing-key = false;
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Modelo";
+        if root.view.models.length > 0: ModelBox {
+            horizontal-stretch: 1;
+            model: root.view.models;
+            shown: root.view.model-index;
+            provider: root.view.provider;
+            accessible-label: "Modelo";
+            selected(name) => {
+                root.pick-model(name);
+            }
+        }
+
+        if root.view.models.length == 0: ShownEdit {
+            shown: root.view.model;
+            provider: root.view.provider;
+            mono: true;
+            placeholder-text: "Nome do modelo";
+            accessible-label: "Modelo";
+            edited(text) => {
+                root.pick-model(text);
+            }
+        }
+
+        if root.view.models-note != "": Text {
+            text: root.view.models-note;
+            color: Theme.dim;
+            font-size: Metrics.small-text;
+            wrap: word-wrap;
+        }
+    }
+
+    Row {
+        label: "Visual";
+        HorizontalLayout {
+            height: Metrics.control;
+            spacing: 7px;
+            alignment: start;
+            for rice in root.rices: VerticalLayout {
+                alignment: center;
+                RiceTile {
+                    rice: rice;
+                    selected: rice.id == root.view.rice;
+                    clicked => {
+                        root.pick-rice(rice.id);
+                    }
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Atalho";
+        HorizontalLayout {
+            spacing: 8px;
+            hotkey := ShownEdit {
+                shown: root.view.hotkey;
+                mono: true;
+                icon: Icons.keys;
+                accessible-label: "Atalho para abrir o Navi";
+                accepted(text) => {
+                    root.save-hotkey(text);
+                }
+            }
+
+            Button {
+                text: "Usar";
+                enabled: hotkey.text != root.view.hotkey;
+                clicked => {
+                    root.save-hotkey(hotkey.text);
+                }
+            }
+
+            Button {
+                text: "Sair do Navi";
+                clicked => {
+                    root.quit();
+                }
+            }
+        }
+    }
+
+    if root.view.problem != "": Text {
+        text: root.view.problem;
+        color: Theme.alert;
+        font-size: Metrics.body-text;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+}
