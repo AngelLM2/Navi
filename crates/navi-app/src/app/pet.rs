@@ -350,8 +350,8 @@ impl App {
             absolute: now.timestamp().as_second().div_euclid(60),
         };
         let Some(routine) = lock(&self.routines).due(moment) else { return };
-        // What was being talked about is not mixed with it, unless the person is right there.
-        if !self.is_in_front() {
+        // What was being talked about is not mixed with it, unless the person is right there, or would lose it.
+        if !self.is_in_front() && self.settings.borrow().history {
             self.new_conversation();
         }
         let name = routine.name.clone();

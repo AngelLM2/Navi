@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
@@ -11,8 +12,10 @@ use tokio::sync::{mpsc, oneshot};
 use crate::ai::chat::Target;
 use crate::ai::conversation::{ToolUse, UseState};
 use crate::data::places::Places;
-use crate::data::store::lock;
-use crate::tools::{Entry, FIND_TOOLS, Note, Permission, Progress, REPEAT, THINK_HARDER, ToolOutput, Toolbox, Trust};
+use crate::data::store::{lock, plain};
+use crate::tools::{
+    Entry, FIND_TOOLS, Note, Permission, Progress, REPEAT, THINK_HARDER, ToolInfo, ToolOutput, Toolbox, Trust,
+};
 
 /// What a model gets of a tool's answer; a whole file or page would push out the conversation.
 const LONGEST_ANSWER: usize = 40_000;
@@ -94,7 +97,7 @@ pub(crate) type Events = mpsc::UnboundedSender<Event>;
 /// The tools of one answer, and what the person has allowed in it.
 pub(crate) struct Bench {
     pub toolbox: Toolbox,
-    pub tainted: bool,
+    pub outside: Outside,
     pub trust: Trust,
     pub(super) granted: BTreeSet<String>,
     pub(super) events: Events,
@@ -104,6 +107,26 @@ pub(crate) struct Bench {
     places: Arc<Mutex<Places>>,
     /// The places whose notes it has got already in this answer.
     told_of: BTreeSet<String>,
+    /// Where what came from outside came from, in this answer: nothing for what is of no place.
+    seen: BTreeSet<Option<String>>,
+}
+
+/// Did something that is not the person's come into the conversation? A program that thinks by itself
+/// brings things too, while a tool may be running.
+#[derive(Clone, Default)]
+pub(crate) struct Outside(Arc<AtomicBool>);
+
+impl Outside {
+    pub fn is_in(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Says so to whoever listens, the first time.
+    pub fn came(&self, events: &Events) {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            drop(events.send(Event::Outside));
+        }
+    }
 }
 
 /// What was allowed inside something that repeats.
@@ -114,6 +137,8 @@ pub(super) struct Cleared {
     /// The dangers the person allowed for all of them, each at its step.
     pub dangers: BTreeSet<(usize, String)>,
     pub step: usize,
+    /// The person read all the steps and said yes to them.
+    pub approved: bool,
 }
 
 impl Bench {
@@ -126,12 +151,19 @@ impl Bench {
         places: Arc<Mutex<Places>>,
         events: Events,
     ) -> Self {
-        Self { toolbox, tainted, trust, granted, events, thinker, uses: 0, places, told_of: BTreeSet::new() }
+        let seen = if tainted { BTreeSet::from([None]) } else { BTreeSet::new() };
+        let outside = Outside(Arc::new(AtomicBool::new(tainted)));
+        Self { toolbox, outside, trust, granted, events, thinker, uses: 0, places, told_of: BTreeSet::new(), seen }
     }
 
     /// Whoever listens may be gone: then nobody needs to know.
     pub(super) fn tell(&self, event: Event) {
         drop(self.events.send(event));
+    }
+
+    /// How many tools were asked for.
+    pub fn uses(&self) -> u64 {
+        self.uses
     }
 
     pub fn next_id(&mut self) -> u64 {
@@ -181,14 +213,13 @@ impl Bench {
         };
         if !self.allowed(&entry, &arguments, cleared).await {
             self.tell(started(UseState::Refused));
-            return ToolOutput::failure("the person did not allow it");
+            return ToolOutput::refusal();
         }
         if !quiet {
             self.tell(started(UseState::Running));
         }
-        if !entry.info.lasting && !self.tainted {
-            self.tainted = true;
-            self.tell(Event::Outside);
+        if !entry.info.lasting {
+            self.outside.came(&self.events);
         }
         let events = self.events.clone();
         let progress = Progress::new(move |note| {
@@ -201,7 +232,11 @@ impl Bench {
         let mut output = tokio::time::timeout(entry.info.longest, running)
             .await
             .unwrap_or_else(|_| ToolOutput::failure("it took too long, and may or may not have worked"));
-        if let Some(place) = output.place.take().filter(|_| !quiet)
+        let place = output.place.take();
+        if !entry.info.lasting {
+            self.seen.insert(place.as_deref().map(plain));
+        }
+        if let Some(place) = place.filter(|_| !quiet)
             && let Some(known) = lock(&self.places).of(&place)
             && self.told_of.insert(place)
         {
@@ -220,23 +255,19 @@ impl Bench {
         if self.trust == Trust::Full {
             return true;
         }
-        // A page could ask Navi to "remember" something for all the conversations to come.
-        if danger.is_none()
-            && info.lasting
-            && self.tainted
-            && info.name != "use_skill"
-            && info.permission == Permission::Free
-        {
+        if danger.is_none() && self.may_be_planted(info, arguments) {
             danger = Some("Isto fica guardado para as próximas conversas. Confere?".to_owned());
         }
         let danger = danger.map(|why| harmless(&why));
         let each_time = info.permission == Permission::EachTime;
-        let once_for_all =
-            !each_time && (self.granted.contains(&info.grant) || self.trust == Trust::Serious || cleared.is_some());
+        let once_for_all = !each_time
+            && (self.granted.contains(&info.grant)
+                || cleared.as_ref().is_some_and(|cleared| cleared.approved)
+                || self.trust == Trust::Serious && info.is_known_harmless());
         if danger.is_none() && (info.permission == Permission::Free || once_for_all) {
             return true;
         }
-        let same = cleared.as_ref().zip(danger.as_ref()).map(|(cleared, why)| (cleared.step, why.clone()));
+        let same = cleared.as_ref().map(|cleared| (cleared.step, danger.clone().unwrap_or_default()));
         if let (Some(cleared), Some(same)) = (&cleared, &same)
             && cleared.dangers.contains(same)
         {
@@ -267,6 +298,22 @@ impl Bench {
         true
     }
 
+    /// A page could ask Navi to keep something for all the conversations to come. Of a place, what that very
+    /// place says, and nothing else has been seen, may be noted: it only comes back there.
+    fn may_be_planted(&self, info: &ToolInfo, arguments: &Map<String, Value>) -> bool {
+        if !info.lasting || !self.outside.is_in() {
+            return false;
+        }
+        match info.name.as_str() {
+            "use_skill" | "save_table" => false,
+            "note_place" => {
+                let place = arguments.get("place").and_then(Value::as_str).map(plain);
+                self.seen != BTreeSet::from([place])
+            }
+            _ => info.permission == Permission::Free,
+        }
+    }
+
     /// Nobody to answer is a no.
     pub(super) async fn ask(&self, question: Question) -> Decision {
         let (sender, decision) = oneshot::channel();
@@ -290,7 +337,7 @@ pub(crate) fn told(output: &ToolOutput) -> String {
 }
 
 /// The title is what the server says of its tool; its name is what will run. Both are shown.
-fn titled(title: &str, name: &str, permission: Permission) -> String {
+pub(super) fn titled(title: &str, name: &str, permission: Permission) -> String {
     let own = permission != Permission::Ask;
     if own || title == name { harmless(title) } else { format!("{} ({})", harmless(title), harmless(name)) }
 }

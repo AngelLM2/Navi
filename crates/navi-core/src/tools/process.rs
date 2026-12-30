@@ -2,7 +2,9 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
 use crate::ai::provider::Provider;
@@ -31,6 +33,21 @@ impl Running {
     pub fn start(mut command: Command) -> std::io::Result<Self> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         command.spawn().map(Self)
+    }
+
+    /// Did it go well, and what did it say? Nothing if it could not start or took longer than `most`.
+    pub async fn finish(command: Command, most: Duration) -> Option<(bool, String)> {
+        let mut running = Self::start(command).ok()?;
+        drop(running.0.stdin.take());
+        let (mut out, mut errors) = (running.0.stdout.take()?, running.0.stderr.take()?);
+        let mut said = Vec::new();
+        let ending = async {
+            let mut nowhere = tokio::io::sink();
+            let _ = tokio::join!(out.read_to_end(&mut said), tokio::io::copy(&mut errors, &mut nowhere));
+            running.0.wait().await
+        };
+        let went_well = tokio::time::timeout(most, ending).await.ok()?.ok()?.success();
+        Some((went_well, String::from_utf8_lossy(&said).into_owned()))
     }
 }
 

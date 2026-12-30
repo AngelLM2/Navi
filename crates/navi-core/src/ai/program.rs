@@ -115,12 +115,7 @@ impl Program {
             Self::ClaudeCode => command.args(["auth", "status"]),
             Self::Codex => command.args(["login", "status"]),
         };
-        command
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let asked = tokio::time::timeout(Duration::from_secs(20), command.status()).await;
-        asked.is_ok_and(|status| status.is_ok_and(|status| status.success()))
+        Running::finish(command, Duration::from_secs(20)).await.is_some_and(|(went_well, _)| went_well)
     }
 
     fn refused(self, said: &str) -> ChatError {
@@ -166,9 +161,10 @@ pub struct Plan {
 /// What it may do by itself, beside the tools Navi gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reach {
-    /// Talk, and search the web.
+    /// Only talk.
     Talk,
-    /// Change the files of this folder; `alone`, run commands there too.
+    /// Change the files of this folder. Codex runs commands there too, shut in; Claude Code only when the
+    /// person wants nothing asked (`alone`).
     Files { folder: PathBuf, alone: bool },
 }
 
@@ -181,6 +177,9 @@ pub(crate) struct Asking<'a> {
     pub thread: Option<&'a str>,
     pub reach: Reach,
     pub bridge: Option<&'a Bridge>,
+    /// It may search the web by itself. It never opens an address of its own choice: an address can carry
+    /// away what it knows.
+    pub searches: bool,
     /// Files, in its folder.
     pub pictures: Vec<PathBuf>,
 }
@@ -197,6 +196,15 @@ pub(crate) struct Answered {
     pub text: String,
     pub thread: Option<String>,
     pub tokens: [u64; 2],
+}
+
+/// What a Navi that ended badly left there: questions, pictures of windows. To be called when it opens.
+pub fn tidy(folder: &Path) {
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().starts_with("navi-") {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
 
 /// A file that is there only while someone holds it.
@@ -264,9 +272,19 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
             }
             match &asking.reach {
                 Reach::Talk => {
-                    let allowed =
-                        if asking.bridge.is_some() { "WebSearch,WebFetch,mcp__navi" } else { "WebSearch,WebFetch" };
-                    command.args(["--tools", "WebSearch,WebFetch,Read", "--allowedTools", allowed]);
+                    // It reads only what is in its own folder: the pictures that go with a question.
+                    let tools = if asking.searches { "Read,WebSearch" } else { "Read" };
+                    let mut allowed = Vec::new();
+                    if asking.searches {
+                        allowed.push("WebSearch");
+                    }
+                    if asking.bridge.is_some() {
+                        allowed.push("mcp__navi");
+                    }
+                    command.args(["--tools", tools]);
+                    if !allowed.is_empty() {
+                        command.args(["--allowedTools", &allowed.join(",")]);
+                    }
                     command.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
                 }
                 Reach::Files { alone, .. } => {
@@ -301,7 +319,12 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
             command.args(["--json", "--skip-git-repo-check", "--sandbox"]);
             command.arg(if asking.reach == Reach::Talk { "read-only" } else { "workspace-write" });
             command.arg("-C").arg(folder);
-            command.args(["-c", "approval_policy=never", "-c", "web_search=live"]);
+            let search = if asking.searches { "web_search=live" } else { "web_search=disabled" };
+            command.args(["-c", "approval_policy=never", "-c", search]);
+            if asking.reach == Reach::Talk {
+                // Its sandbox keeps it from writing, not from reading the person's files.
+                command.args(["-c", "features.shell_tool=false"]);
+            }
             if let Some(bridge) = asking.bridge {
                 command.env("NAVI_BRIDGE", &bridge.password);
                 for setting in [

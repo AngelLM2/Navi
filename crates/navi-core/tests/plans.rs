@@ -78,6 +78,11 @@ async fn as_claude(args: &[String]) {
             &json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}}),
         );
     };
+    if prompt.contains("só pesquise") {
+        say(
+            &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "WebSearch", "input": {"query": "x"}}]}}),
+        );
+    }
     let mut answer = format!("[{}] ", thread.as_deref().unwrap_or("nova"));
     if let Some(config) = after("--mcp-config") {
         assert_eq!(after("--permission-mode").as_deref(), Some("dontAsk"));
@@ -97,6 +102,9 @@ async fn as_claude(args: &[String]) {
         answer +=
             &use_navi(navi["url"].as_str().expect("an address"), password, "casa__abrir", json!({"porta": "sala"}))
                 .await;
+        if prompt.contains("falhe depois") {
+            return fail("API Error: 500");
+        }
         // Once Navi stops it, it does not get here.
         if prompt.contains("pare") {
             use_navi(navi["url"].as_str().expect("an address"), password, "casa__abrir", json!({"pare": true})).await;
@@ -263,11 +271,25 @@ async fn says_what_is_wrong(folder: &std::path::Path) {
     };
     let error = |seen: Seen| seen.result.expect_err("an error");
     let over = error(ask(work("sem limite", None), Decision::No).await);
-    assert!(over.is_a_limit(), "{over}");
+    assert!(over.is_over(), "{over}");
     assert_eq!(over.to_string(), "O limite do seu plano do Claude acabou. Volta: 3pm.");
     assert_eq!(error(ask(work("sem conta", None), Decision::No).await), ChatError::SignedOut(Program::ClaudeCode));
     let again = ask(work("oi", Some("sumiu")), Decision::No).await;
     assert!(again.text.contains("[nova]"), "a conversation that is gone begins again: {}", again.text);
+
+    // What it brought by itself is from outside too.
+    let searched = ask(work("só pesquise", None), Decision::No).await;
+    assert!(searched.result.expect("an answer").tainted);
+    let plain = ask(work("oi", None), Decision::No).await;
+    assert!(!plain.result.expect("an answer").tainted);
+
+    // It had done something already: it is not done again from the beginning.
+    let house = Arc::new(House::default());
+    let sources: [Arc<dyn ToolSource>; 1] = [house.clone()];
+    let toolbox = Toolbox::new(&[], &sources, BTreeSet::new());
+    let failed = ask(Work { toolbox, trust: Trust::Full, ..work("falhe depois", Some("s1")) }, Decision::No).await;
+    assert!(matches!(failed.result, Err(ChatError::Other(_))));
+    assert_eq!(house.0.lock().expect("ran").len(), 1);
     println!("ok: says what is wrong");
 }
 
@@ -302,6 +324,7 @@ async fn they_talk_to_each_other(folder: &std::path::Path) {
         usage: usage.clone(),
         work: Some(work),
         trust: Trust::Ask,
+        searches: true,
     };
     let names: Vec<String> = team.tools().into_iter().map(|tool| tool.name).collect();
     assert_eq!(names, ["ask_teammate", "discuss", "give_work"]);

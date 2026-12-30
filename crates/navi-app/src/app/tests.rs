@@ -654,8 +654,9 @@ async fn rests_as_a_character(app: Rc<App>, provider: FakeProvider) {
 async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeProvider) {
     let window = &app.window;
     let over = |socket: &mut TcpStream| {
-        let answer = b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
-        socket.write_all(answer).expect("an error");
+        let why = "{\"error\": \"PerDay FreeTier\"}";
+        let head = format!("HTTP/1.1 429 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", why.len());
+        socket.write_all(format!("{head}{why}").as_bytes()).expect("an error");
     };
     assert!(app.team().is_none(), "nobody is in it until the person says");
     window.invoke_set_member("openai".into(), true);

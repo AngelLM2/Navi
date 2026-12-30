@@ -85,6 +85,8 @@ pub enum ChatError {
     Offline(Provider),
     #[error("O Ollama não está rodando neste computador.")]
     OllamaOff,
+    #[error("Sua conta de API de {} está sem créditos.", .0.name())]
+    NoCredit(Provider),
     #[error("O limite do seu {} acabou.{said}", .program.plan())]
     PlanOver { program: Program, said: String },
     #[error("Entre na sua conta no {}: abra um terminal e rode “{}”. Depois tente de novo.", .0.name(), .0.sign_in())]
@@ -96,9 +98,9 @@ pub enum ChatError {
 }
 
 impl ChatError {
-    /// It is out of use for now, but another AI is not.
-    pub fn is_a_limit(&self) -> bool {
-        matches!(self, Self::Busy | Self::FreeDayOver | Self::FreeMinuteOver | Self::PlanOver { .. })
+    /// It will not answer again so soon, but another AI may. One that is only busy is not over.
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::FreeDayOver | Self::PlanOver { .. } | Self::NoCredit(_))
     }
 
     /// Another model of the same provider may still answer.
@@ -291,6 +293,12 @@ impl Target {
         match status {
             None if self.provider == Provider::Ollama => ChatError::OllamaOff,
             None => ChatError::Offline(self.provider),
+            // Each says it in its own way, and not all of them with the same number.
+            Some(400..=429)
+                if ["insufficient_quota", "credit balance is too low"].iter().any(|it| body.contains(it)) =>
+            {
+                ChatError::NoCredit(self.provider)
+            }
             Some(401 | 403) => ChatError::BadKey(self.provider),
             // Gemini answers 400 to a wrong key.
             Some(400) if body.contains("API_KEY_INVALID") => ChatError::BadKey(self.provider),

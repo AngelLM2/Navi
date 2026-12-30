@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use navi_core::ai::chat::Target;
+use navi_core::ai::conversation::{Attachment, Part, UseState};
 use navi_core::ai::limits::{self, Meter};
 use navi_core::ai::program::{Plan, Program};
 use navi_core::ai::provider::Provider;
@@ -59,6 +60,11 @@ impl Teams {
             problem: RefCell::default(),
             looking: Cell::default(),
         }
+    }
+
+    /// It is read again when it is needed.
+    pub fn key_changed(&self, provider: Provider) {
+        self.keys.borrow_mut().remove(&provider);
     }
 }
 
@@ -137,7 +143,7 @@ impl App {
         match secrets::save_key(provider, key) {
             Ok(()) => {
                 self.teams.problem.borrow_mut().clear();
-                self.teams.keys.borrow_mut().remove(&provider);
+                self.teams.key_changed(provider);
                 self.settings.borrow_mut().team.insert(id.to_owned());
                 if self.settings.borrow().provider == provider {
                     self.load_key();
@@ -343,9 +349,9 @@ impl App {
 
     /// The others, and the one that answers, so that it can take part when they talk.
     pub(super) fn team(&self) -> Option<Team> {
-        let (ids, work, trust) = {
+        let (ids, work, trust, searches) = {
             let settings = self.settings.borrow();
-            (settings.team.clone(), settings.work_folder.clone(), settings.trust)
+            (settings.team.clone(), settings.work_folder.clone(), settings.trust, settings.internet)
         };
         let answers = self.answering();
         let mut members: Vec<Member> =
@@ -354,7 +360,7 @@ impl App {
             return None;
         }
         members.extend(self.member(answers));
-        Some(Team { members, talks: self.teams.talks.clone(), usage: self.teams.usage.clone(), work, trust })
+        Some(Team { members, talks: self.teams.talks.clone(), usage: self.teams.usage.clone(), work, trust, searches })
     }
 
     /// Who could go on in the place of the one that answers.
@@ -391,8 +397,38 @@ impl App {
             }
         }
         self.answers_changed();
-        self.retry();
+        self.retry_after(self.already_done());
         self.window.set_notice(format!("Agora quem responde é o {}.", other.name).into());
+    }
+
+    /// What the one before did, for the next to go on from there and not do it twice.
+    fn already_done(&self) -> Option<Attachment> {
+        let conversation = self.conversation.borrow();
+        let mut lines = Vec::new();
+        for part in &conversation.last()?.answer {
+            match part {
+                Part::Text(text) if !text.trim().is_empty() => lines.push(format!("It said: {}", text.trim())),
+                Part::Tool(tool) if tool.id > 0 => {
+                    let how = match tool.state {
+                        UseState::Done => "done",
+                        UseState::Refused => "the person did not allow it",
+                        UseState::Running | UseState::Failed => "it did not end",
+                    };
+                    let far = if tool.doing.is_empty() { String::new() } else { format!(", at {}", tool.doing) };
+                    lines.push(format!("- {} ({}): {how}{far}", tool.title, tool.server));
+                }
+                Part::Said { who, text } => lines.push(format!("{who} said: {text}")),
+                _ => {}
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        let text = format!(
+            "Another AI began this answer and reached its limit. Do not do again what is done: see how things are now, and go on from there.\n{}",
+            lines.join("\n")
+        );
+        Some(Attachment::Text { title: "already_done".to_owned(), text })
     }
 
     pub(super) fn show_team(&self) {

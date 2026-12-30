@@ -118,15 +118,17 @@ jobs:
       - name: Build
         if: ${{ !cancelled() }}
         run: cargo build --release
-      - name: Open it
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: ./scripts/open-navi.ps1
+      # Before the rest looks at it: what they find wrong is easier to see with the program in hand.
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: navi-windows
           path: target/release/navi.exe
           if-no-files-found: error
+      - name: Open it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/open-navi.ps1
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -145,7 +147,8 @@ jobs:
 
   person:
     needs: build
-    if: ${{ github.event_name == 'push' }}
+    # It goes on after a test that failed: one run tells all there is to fix.
+    if: ${{ !cancelled() && github.event_name == 'push' }}
     uses: ./.github/workflows/simulation.yml
     with:
       built-here: true

@@ -46,6 +46,8 @@ pub struct Team {
     /// Where the ones that work with files may do it; nothing until the person says where.
     pub work: Option<PathBuf>,
     pub trust: Trust,
+    /// The person lets them search the web.
+    pub searches: bool,
 }
 
 fn who_you_are(name: &str) -> String {
@@ -87,6 +89,7 @@ impl Team {
                 thread: talk.thread.as_deref(),
                 reach,
                 bridge: None,
+                searches: self.searches,
                 pictures: Vec::new(),
             };
             let name = member.name.clone();

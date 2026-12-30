@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::sync::oneshot;
 
-use crate::ai::bench::{Bench, Cleared, Decision, Event, Question, harmless, readable};
+use crate::ai::bench::{Bench, Cleared, Decision, Event, Question, harmless, readable, titled};
 use crate::ai::conversation::{ToolUse, UseState};
 use crate::data::routines::Step;
 use crate::tools::{Permission, ToolOutput, Trust};
@@ -120,7 +120,12 @@ impl Bench {
                     return ToolOutput::failure("“think” cannot be used now: do these one by one, or without it");
                 }
                 (Some(_), _) => titles.push("Pensar".to_owned()),
-                (None, Some(entry)) => titles.push(harmless(&entry.info.title)),
+                (None, Some(entry)) => {
+                    let info = &entry.info;
+                    // Of a server, what it calls it is not enough to say yes by.
+                    let of = if info.judged { String::new() } else { format!(" · {}", harmless(&info.server)) };
+                    titles.push(format!("{}{of}", titled(&info.title, &info.name, info.permission)));
+                }
                 (None, None) => return ToolOutput::failure(format!("there is no tool “{}”", step.tool)),
             }
         }
@@ -132,7 +137,7 @@ impl Bench {
         };
         if self.trust == Trust::Ask && !self.starts(&asked, &titles, &name).await {
             self.tell(line(UseState::Refused));
-            return ToolOutput::failure("the person did not allow it");
+            return ToolOutput::refusal();
         }
         self.tell(line(UseState::Running));
         let output = self.go(id, &asked, &titles).await;
@@ -159,7 +164,7 @@ impl Bench {
     async fn go(&mut self, id: u64, asked: &Asked, titles: &[String]) -> ToolOutput {
         let count = asked.items.len();
         let mut kept = String::new();
-        let mut cleared = Cleared::default();
+        let mut cleared = Cleared { approved: self.trust == Trust::Ask, ..Cleared::default() };
         for (number, item) in asked.items.iter().enumerate().skip(asked.from) {
             cleared.more = count - number - 1;
             let mut with = item.clone();
@@ -185,7 +190,8 @@ impl Bench {
                     return output;
                 }
                 if output.failed && !step.may_fail {
-                    return ToolOutput::failure(format!(
+                    let refused = output.refused;
+                    let told = ToolOutput::failure(format!(
                         "it stopped at item {number} ({}), step {} ({}): {}\nThe {} before it are done{}. See what is there, put it right, \
                          and call repeat again with \"from\": {number} (or {}, if you finish this one yourself).{}",
                         cut(&Value::Object(item.clone()).to_string(), 300),
@@ -197,6 +203,7 @@ impl Bench {
                         number + 1,
                         so_far(&kept),
                     ));
+                    return ToolOutput { refused, ..told };
                 }
                 if let Some(name) = step.keep.as_ref().filter(|name| !name.is_empty()) {
                     let text = Value::String(output.text.trim().to_owned());

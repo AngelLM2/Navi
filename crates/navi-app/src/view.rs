@@ -217,6 +217,7 @@ pub fn remedy(error: &ChatError) -> Remedy {
         | ChatError::SignedOut(_)
         | ChatError::NoProgram(_)
         | ChatError::PlanOver { .. }
+        | ChatError::NoCredit(_)
         | ChatError::Blind(_) => Remedy::Settings,
         ChatError::Busy
         | ChatError::ProviderDown(_)

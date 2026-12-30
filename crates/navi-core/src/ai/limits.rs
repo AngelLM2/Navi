@@ -1,6 +1,5 @@
 //! How much of a plan is used, asked of the program that uses it. It costs nothing: no model answers.
 
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -37,9 +36,8 @@ async fn claude(plan: &Plan) -> Option<Vec<Meter>> {
     let mut command = quiet(&plan.path);
     command.args(["-p", "/usage", "--output-format", "stream-json", "--verbose", "--strict-mcp-config"]);
     command.args(["--no-session-persistence"]).current_dir(&plan.folder);
-    command.env_remove("ANTHROPIC_AUTH_TOKEN").stdin(Stdio::null());
-    let output = command.output().await.ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    command.env_remove("ANTHROPIC_AUTH_TOKEN");
+    let (_, text) = Running::finish(command, LONGEST).await?;
     let lines = text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
     lines.filter_map(|line| of_claude(&line)).next_back()
 }

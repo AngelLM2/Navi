@@ -40,7 +40,7 @@ Em **Ajustes > Ferramentas** você escolhe quanto ele pergunta:
 | | Ferramenta nova | Enviar, comprar, apagar |
 |---|---|---|
 | **Perguntar** (o padrão) | pergunta | pergunta toda vez |
-| **Só o que é sério** | faz | pergunta toda vez |
+| **Só o que é sério** | faz, se ela só lê; se pode mudar algo, pergunta | pergunta toda vez |
 | **Nunca perguntar** | faz | faz |
 
 Em **Nunca perguntar**, um erro da IA ou uma página mal-intencionada pode enviar, comprar ou apagar algo antes de você ver.

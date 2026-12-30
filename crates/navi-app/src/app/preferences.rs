@@ -111,6 +111,7 @@ impl App {
     fn save_key(self: &Rc<Self>, key: &str) {
         let provider = self.settings.borrow().provider;
         let saved = secrets::save_key(provider, key);
+        self.teams.key_changed(provider);
         self.load_key();
         if let Err(error) = saved {
             self.problem.replace(format!("Não consegui guardar a chave: {error}"));

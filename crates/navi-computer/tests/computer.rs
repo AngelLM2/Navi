@@ -184,7 +184,9 @@ async fn clicks_by_name_in_the_window_as_it_is_now() {
     assert_eq!(hands.done(), ["press 1 Left 1", "press 0 Left 1"]);
 
     assert!(!call(&computer, "wait", json!({"until": "TÍTULO"})).await.failed);
+    call(&computer, "read_window", json!({})).await;
     assert!(call(&computer, "wait", json!({"until": "nunca", "seconds": 1})).await.failed);
+    assert!(call(&computer, "click", json!({"element": 0})).await.failed, "the window was looked at in the meantime");
 }
 
 #[tokio::test]

@@ -204,6 +204,7 @@ fn tool(name: &str, title: &str, grant: &str, description: &str, properties: Val
         title: title.to_owned(),
         permission: Permission::AskEachConversation,
         grant: grant.to_owned(),
+        judged: true,
         ..ToolInfo::new(SERVER, name, description, schema)
     }
 }

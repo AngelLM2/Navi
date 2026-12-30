@@ -91,6 +91,11 @@ const BEFORE: &[&str] = &[
     "do",
 ];
 
+/// Since 1970.
+fn minute_now() -> i64 {
+    jiff::Timestamp::now().as_second().div_euclid(60)
+}
+
 impl Routines {
     pub fn open(path: Option<PathBuf>) -> Self {
         let kept = store::open(path);
@@ -122,6 +127,11 @@ impl Routines {
                 routine.when
             ));
         }
+        // What was just done by hand, or saved a little after its time, waits for the next one.
+        let same = self.list.iter().find(|other| plain(&other.name) == plain(&routine.name));
+        let last = same.filter(|same| same.when == routine.when).and_then(|same| same.last);
+        let last = last.or_else(|| Some(minute_now())).filter(|_| !routine.when.is_empty());
+        let routine = Routine { last, ..routine };
         match self.list.iter().position(|other| plain(&other.name) == plain(&routine.name)) {
             Some(same) => self.list[same] = routine,
             None if self.list.len() >= MOST => return Err("Já há rotinas demais: apague alguma.".to_owned()),
@@ -233,10 +243,12 @@ mod tests {
         assert_eq!(again.list().len(), 1);
         assert!(routines.save(Routine { when: "um dia desses".into(), ..routine("x") }).is_err());
         routines.save(Routine { when: "a cada 30 min".into(), ..routine("Checar") }).expect("saved");
-        let now = |absolute| Moment { day: 0, minute: 0, absolute };
-        assert_eq!(routines.due(now(100)).map(|routine| routine.name), Some("Checar".into()));
-        assert_eq!(routines.due(now(120)), None);
-        assert!(routines.due(now(130)).is_some());
+        let saved = minute_now();
+        let after = |minutes| Moment { day: 0, minute: 0, absolute: saved + minutes };
+        assert_eq!(routines.due(after(0)), None, "it was just saved");
+        assert_eq!(routines.due(after(31)).map(|routine| routine.name), Some("Checar".into()));
+        assert_eq!(routines.due(after(50)), None);
+        assert!(routines.due(after(62)).is_some());
         assert_eq!(again.told(), "- “foco”: Abre Spotify. Pergunta “o que tenho hoje?”.\n");
     }
 }

@@ -270,12 +270,12 @@ impl<H: Hands> Desk<H> {
                         return Err(Halt::Stopped);
                     }
                     if let Some(until) = until.as_ref().filter(|_| tenth % 5 == 0) {
+                        self.renumbered = true;
                         // While something loads it may not be readable for a moment.
                         let elements = self.hands.elements().unwrap_or_default();
                         let has = |text: &String| text.to_lowercase().contains(until);
                         if elements.iter().any(|element| has(&element.name) || has(&element.value)) {
                             self.known = self.hands.window().ok();
-                            self.renumbered = true;
                             return done("It is there.");
                         }
                     }
@@ -477,9 +477,9 @@ impl<H: Hands> Desk<H> {
     fn target(&mut self, arguments: &Map<String, Value>) -> Result<Option<Target>, String> {
         let number = |name: &str| arguments.get(name).and_then(Value::as_f64);
         if let Ok(name) = text(arguments, "name") {
-            let elements = self.hands.elements()?;
-            self.renumbered |= elements != self.elements;
-            self.elements = elements;
+            // The numbers the model has are of the reading before this one, even if all looks the same.
+            self.renumbered = true;
+            self.elements = self.hands.elements()?;
             let kind = text(arguments, "kind").unwrap_or_default();
             let all: Vec<(&str, &str)> =
                 self.elements.iter().map(|element| (element.kind.as_str(), element.name.as_str())).collect();

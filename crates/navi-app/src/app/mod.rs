@@ -222,6 +222,7 @@ impl App {
     ) -> Result<Rc<Self>, Failure> {
         let folder = keeps::folder(path.as_deref());
         let internet = Arc::new(Internet::default());
+        navi_core::ai::program::tidy(&folder.join("equipe"));
         let teams = team::Teams::new(&folder);
         let places = Arc::new(Mutex::new(Places::open(Some(folder.join("lugares.json")))));
         let app = Rc::new(Self {
@@ -651,7 +652,7 @@ impl App {
             trust: settings.trust,
             strong: conversation.strong,
             tainted: conversation.tainted,
-            places: self.places.clone(),
+            places: if settings.memory { self.places.clone() } else { Arc::default() },
             thread: thread.map(|thread| thread.id.clone()),
             target,
         }
@@ -763,7 +764,7 @@ impl App {
         self.running.take();
         self.close_question();
         self.touched();
-        let limit = ending.as_ref().is_err_and(ChatError::is_a_limit);
+        let limit = ending.as_ref().is_err_and(ChatError::is_over);
         // Another AI takes the question over, if the person said it may.
         if limit && self.is_over() {
             return;
@@ -845,9 +846,15 @@ impl App {
         if self.running.borrow().is_some() {
             return;
         }
+        self.retry_after(None);
+    }
+
+    /// `more` goes with the question this time.
+    fn retry_after(self: &Rc<Self>, more: Option<Attachment>) {
         let last = self.conversation.borrow_mut().take_last();
-        if let Some((question, attachments)) = last {
+        if let Some((question, mut attachments)) = last {
             self.exchanges.remove(self.exchanges.row_count() - 1);
+            attachments.extend(more);
             self.ask_with(&question, attachments);
         }
     }

@@ -40,6 +40,7 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
         title: title.to_owned(),
         permission: Permission::Free,
         lasting: true,
+        judged: true,
         ..ToolInfo::new(SERVER, name, description, schema)
     }
 }
@@ -67,11 +68,16 @@ fn routine(arguments: &Map<String, Value>) -> Result<Routine, String> {
 /// A table that Excel in Portuguese opens right: with `;` and the mark that says the accents are UTF-8.
 fn table(columns: &[Value], rows: &[Value]) -> String {
     let cell = |value: &Value| {
-        let text = value
-            .as_str()
-            .map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned);
+        let text = match value {
+            Value::String(text) => text.clone(),
+            Value::Null => String::new(),
+            // With a dot, Excel in Portuguese takes 1.234 for a thousand and something.
+            Value::Number(number) => number.to_string().replace('.', ","),
+            other => other.to_string(),
+        };
         // Excel would run what begins like this, and a page may have written it.
-        let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r']) && text.parse::<f64>().is_err();
+        let number = text.replace(',', ".").parse::<f64>().is_ok();
+        let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r']) && !number;
         let text = if formula { format!("'{text}") } else { text };
         if text.contains([';', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
     };
@@ -270,14 +276,14 @@ mod tests {
         let own = Own { tables: Some(folder.path().join("Navi")), ..Own::default() };
         let Value::Object(arguments) = json!({
             "name": "preços/hoje", "columns": ["Nome", "Preço"],
-            "rows": [["Fone; azul", 187.5], ["=HYPERLINK(\"http://x\")", "-5"], ["Diz \"oi\"", null]],
+            "rows": [["Fone; azul", 187.5], ["=HYPERLINK(\"http://x\")", "-12,50"], ["Diz \"oi\"", null]],
         }) else {
             unreachable!()
         };
         let said = own.run("save_table", &arguments).expect("written");
         assert!(said.ends_with("preços-hoje.csv"), "{said}");
         let text = std::fs::read_to_string(folder.path().join("Navi/preços-hoje.csv")).expect("read");
-        let wanted = "\u{FEFF}Nome;Preço\r\n\"Fone; azul\";187.5\r\n\"'=HYPERLINK(\"\"http://x\"\")\";-5\r\n\"Diz \"\"oi\"\"\";\r\n";
+        let wanted = "\u{FEFF}Nome;Preço\r\n\"Fone; azul\";187,5\r\n\"'=HYPERLINK(\"\"http://x\"\")\";-12,50\r\n\"Diz \"\"oi\"\"\";\r\n";
         assert_eq!(text, wanted);
         assert!(own.run("save_table", &arguments).expect("another").ends_with("preços-hoje 2.csv"));
     }

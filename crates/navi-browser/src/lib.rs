@@ -275,6 +275,7 @@ impl ToolSource for Pages {
             title: title.to_owned(),
             permission: Permission::AskEachConversation,
             grant: GRANT.to_owned(),
+            judged: true,
             ..ToolInfo::new(
                 SERVER,
                 name,

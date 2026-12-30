@@ -220,7 +220,7 @@ fn report(
         found: bench.toolbox.found().clone(),
         strong,
         model: model.to_owned(),
-        tainted: bench.tainted,
+        tainted: bench.outside.is_in(),
         tokens,
         thread: None,
     }
@@ -231,8 +231,9 @@ async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) 
     let Work { target, system, messages, toolbox, granted, trust, tainted, places, mut thread, .. } = work;
     let found = toolbox.found().clone();
     let has_tools = !toolbox.is_empty();
-    let bench =
-        Arc::new(tokio::sync::Mutex::new(Bench::new(toolbox, granted, trust, tainted, None, places, events.clone())));
+    let bench = Bench::new(toolbox, granted, trust, tainted, None, places, events.clone());
+    let outside = bench.outside.clone();
+    let bench = Arc::new(tokio::sync::Mutex::new(bench));
     let trouble = |error: std::io::Error| ChatError::Other(format!("Não consegui preparar as ferramentas: {error}"));
     let bridge = if has_tools { Some(Bridge::open(bench.clone()).await.map_err(trouble)?) } else { None };
     let Some((question, before)) = messages.split_last() else {
@@ -263,6 +264,8 @@ async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) 
             thread: thread.as_deref(),
             reach: Reach::Talk,
             bridge: bridge.as_ref(),
+            // Navi's own search is there, or the person does not want any.
+            searches: false,
             pictures: pictures.iter().map(|picture| picture.0.clone()).collect(),
         };
         let mut heard = |heard| match heard {
@@ -271,6 +274,8 @@ async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) 
                 drop(events.send(Event::Piece(piece)));
             }
             Heard::Doing(title) => {
+                // What it brings by itself is from outside as much as what a tool of Navi's brings.
+                outside.came(&events);
                 // Numbers of its own, that the tools of Navi do not use.
                 own += 1;
                 let line = ToolUse {
@@ -292,18 +297,20 @@ async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) 
         let answered = tokio::select! {
             answered = answering => answered,
             () = stopped => {
-                let tainted = bench.lock().await.tainted;
+                let tainted = outside.is_in();
                 let model = plan.program.name().to_owned();
                 return Ok(Report { ending: Ending::Stopped, work: Vec::new(), found, strong: false, model, tainted, tokens: [0; 2], thread: None });
             }
         };
         match answered {
             // The conversation it kept is gone (deleted, or of another account): it gets the words again.
-            Err(ChatError::Other(_)) if thread.is_some() && !said => thread = None,
+            Err(ChatError::Other(_)) if thread.is_some() && !said && own == 0 && bench.lock().await.uses() == 0 => {
+                thread = None;
+            }
             answered => break answered?,
         }
     };
-    let tainted = bench.lock().await.tainted;
+    let tainted = outside.is_in();
     Ok(Report {
         ending: Ending::Whole,
         work: vec![ChatMessage::assistant(answered.text.trim())],

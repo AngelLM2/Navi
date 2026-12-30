@@ -31,8 +31,49 @@ pub struct Moment {
     pub absolute: i64,
 }
 
+/// Said around the days and the hours, and changes nothing.
+const AROUND: &[&str] = &[
+    "todo",
+    "todos",
+    "toda",
+    "todas",
+    "o",
+    "os",
+    "a",
+    "as",
+    "dia",
+    "dias",
+    "de",
+    "da",
+    "do",
+    "e",
+    "em",
+    "no",
+    "na",
+    "nos",
+    "nas",
+    "ate",
+    "feira",
+    "feiras",
+    "hora",
+    "horas",
+    "h",
+    "on",
+    "at",
+    "every",
+    "day",
+    "daily",
+    "and",
+    "to",
+    "diariamente",
+    "sempre",
+    "manha",
+];
+const WORK: &[&str] = &["uteis", "util", "weekday", "weekdays"];
+const REST: &[&str] = &["fim", "fins", "semana", "semanas", "weekend", "weekends"];
+
 impl When {
-    /// Nothing for what it does not understand.
+    /// Nothing for what it does not understand whole: a routine at the wrong time is worse than none.
     pub fn read(text: &str) -> Option<Self> {
         let text = text.to_lowercase().replace("meio-dia", "12:00").replace("meio dia", "12:00");
         let text = text.replace("meia-noite", "00:00").replace("meia noite", "00:00");
@@ -45,24 +86,38 @@ impl When {
                 'ó' | 'ô' | 'õ' => 'o',
                 'ú' => 'u',
                 'ç' => 'c',
-                '-' => ' ',
+                '-' | ',' | '.' => ' ',
                 c => c,
             })
             .collect();
-        let words: Vec<&str> =
-            text.split(|c: char| !(c.is_alphanumeric() || c == ':')).filter(|w| !w.is_empty()).collect();
-        if words.windows(3).any(|w| w == ["hora", "em", "hora"]) {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words == ["de", "hora", "em", "hora"] {
             return Some(Self::Every(60));
         }
-        if let Some(at) = words.iter().position(|word| matches!(*word, "cada" | "every"))
-            && let Some(every) = words.get(at + 1).and_then(|word| interval(word, words.get(at + 2).copied()))
+        if let ["a", rest @ ..] | rest = words.as_slice()
+            && let ["cada" | "every", rest @ ..] = rest
         {
-            return (every >= 5).then_some(Self::Every(every));
+            let (word, next) = (rest.first()?, rest.get(1).copied());
+            let every = interval(word, next)?;
+            // All of it was the interval: “a cada 30 min, seg a sex” asks for more than this knows.
+            let glued = !word.chars().all(|c| c.is_ascii_digit());
+            return (every >= 5 && rest.len() == if glued { 1 } else { 2 }).then_some(Self::Every(every));
         }
         let mut minutes: Vec<i64> = Vec::new();
         for (at, word) in words.iter().enumerate() {
-            let after_at = at > 0 && matches!(words[at - 1], "as" | "at" | "a" | "e");
-            minutes.extend(time(word, after_at, words.get(at + 1).copied()));
+            let before = if at > 0 { words[at - 1] } else { "" };
+            let next = words.get(at + 1).copied();
+            if let Some(minute) = time(word, matches!(before, "as" | "at"), next) {
+                // “9h da noite”.
+                let part =
+                    words[at + 1..].iter().find(|word| !matches!(**word, "h" | "hora" | "horas" | "da" | "de" | "a"));
+                let later = part.is_some_and(|part| matches!(*part, "noite" | "tarde")) && minute < 12 * 60;
+                minutes.push(if later { minute + 12 * 60 } else { minute });
+            } else if !(AROUND.contains(word) || WORK.contains(word) || REST.contains(word) || day(word).is_some())
+                && !(matches!(*word, "noite" | "tarde") && matches!(before, "da" | "a" | "de"))
+            {
+                return None;
+            }
         }
         minutes.sort_unstable();
         minutes.dedup();
@@ -89,10 +144,10 @@ fn day(word: &str) -> Option<usize> {
 
 fn days(words: &[&str]) -> [bool; 7] {
     let has = |word: &str| words.contains(&word);
-    if has("uteis") || has("util") || has("weekday") || has("weekdays") {
+    if WORK.iter().any(|word| has(word)) {
         return [true, true, true, true, true, false, false];
     }
-    if has("semana") && has("fim") || has("weekend") {
+    if REST.iter().any(|word| has(word)) {
         return [false, false, false, false, false, true, true];
     }
     let mut days = [false; 7];
@@ -164,6 +219,9 @@ mod tests {
             ("sex a seg 10:00", on(&[4, 5, 6, 0]), vec![600]),
             ("fim de semana meio-dia", on(&[5, 6]), vec![720]),
             ("sábados 10h", on(&[5]), vec![600]),
+            ("todo dia às 9h da noite", every, vec![1260]),
+            ("às 3 da tarde", every, vec![900]),
+            ("às 9h da manhã", every, vec![540]),
         ] {
             assert_eq!(When::read(said), Some(When::At { days, minutes }), "{said}");
         }
@@ -176,7 +234,22 @@ mod tests {
         ] {
             assert_eq!(When::read(said), Some(When::Every(minutes)), "{said}");
         }
-        for said in ["", "quando der", "todo dia", "25:00", "a cada 1 min", "segunda"] {
+        for said in [
+            "",
+            "quando der",
+            "todo dia",
+            "25:00",
+            "a cada 1 min",
+            "segunda",
+            "amanhã às 9h",
+            "a cada 2 dias às 9h",
+            "dia 5 de cada mês às 9h",
+            "25/12 às 9h",
+            "a cada 30 min, seg a sex",
+            "a cada hora das 9h às 18h",
+            "às 9 e 15",
+            "todo dia às 9h menos domingo",
+        ] {
             assert_eq!(When::read(said), None, "{said}");
         }
     }

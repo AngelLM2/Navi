@@ -324,11 +324,18 @@ impl App {
             self.conversation.borrow_mut().stop();
             return self.routine_is_done(&Routine::default(), "Parei: você apertou Esc.");
         }
+        if output.refused {
+            return self.routine_is_done(&Routine::default(), "Tudo bem, não fiz.");
+        }
         if output.failed && self.window.get_ready() {
             self.routine_is_done(&Routine::default(), "Um passo não deu certo. Vou ver o que mudou.");
             let steps = serde_json::to_string(&routine.steps).unwrap_or_default();
+            let items = serde_json::to_string(&routine.items).unwrap_or_default();
             let ask = format!("Continue a rotina “{}” de onde ela parou.", routine.name);
-            let text = format!("Its steps: {steps}\nWhat happened: {}\nThen: {}", output.text, routine.ask);
+            let text = format!(
+                "Its steps: {steps}\nIts items: {items}\nWhat happened: {}\nThen: {}",
+                output.text, routine.ask
+            );
             return self.ask_with(&ask, vec![Attachment::Text { title: "routine".to_owned(), text }]);
         }
         let said = if output.failed { output.text.as_str() } else { "Pronto." };

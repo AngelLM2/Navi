@@ -79,6 +79,9 @@ pub struct ToolInfo {
     /// What it does is there in the next conversations.
     pub lasting: bool,
     pub longest: Duration,
+    /// Its source looks at each use and says when it is serious. Of the others nothing is known but what
+    /// they are called.
+    pub judged: bool,
 }
 
 impl ToolInfo {
@@ -96,7 +99,38 @@ impl ToolInfo {
             pictures: false,
             lasting: false,
             longest: LONGEST,
+            judged: false,
         }
+    }
+
+    /// Without the person's word for it, may it run when only what is serious is asked about?
+    pub(crate) fn is_known_harmless(&self) -> bool {
+        const LOOKS: &[&str] = &[
+            "get",
+            "list",
+            "read",
+            "search",
+            "find",
+            "fetch",
+            "view",
+            "show",
+            "describe",
+            "query",
+            "count",
+            "check",
+            "lookup",
+            "ler",
+            "listar",
+            "buscar",
+            "ver",
+            "procurar",
+            "consultar",
+        ];
+        let mut words = words(&self.name);
+        // By its first word, and only if no other says that it does something too.
+        self.judged
+            || words.next().is_some_and(|first| LOOKS.contains(&first.as_str()))
+                && words.all(|word| risk::of_press(Some(&word)).is_none())
     }
 }
 
@@ -121,6 +155,8 @@ pub struct ToolOutput {
     pub stopped: bool,
     /// Where this was seen: an app's name, a site's. Navi may have notes about it.
     pub place: Option<String>,
+    /// The person said no.
+    pub refused: bool,
 }
 
 impl ToolOutput {
@@ -158,6 +194,12 @@ impl Progress {
 
     pub fn said(&self, who: impl Into<String>, text: impl Into<String>) {
         (self.0)(Note::Said { who: who.into(), text: text.into() });
+    }
+}
+
+impl ToolOutput {
+    pub(crate) fn refusal() -> Self {
+        Self { refused: true, ..Self::failure("the person did not allow it") }
     }
 }
 
