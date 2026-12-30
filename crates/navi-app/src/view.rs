@@ -74,12 +74,42 @@ pub fn providers() -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from_iter(Provider::ALL.iter().map(|provider| provider.name().into())))
 }
 
+/// Without the marks, for who hears the answer instead of seeing it.
+fn spoken(text: &str) -> String {
+    let mut said = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        // "[name](address)" is its name.
+        if c == '['
+            && let Some((name, after)) = rest[1..].split_once("](")
+            && let Some((_, after)) = after.split_once(')')
+            && !name.contains('\n')
+        {
+            said.push_str(&spoken(name));
+            rest = after;
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '*' | '`' => {}
+            // Before a mark, it says that the mark is only a letter.
+            '\\' if rest.starts_with(|next: char| next.is_ascii_punctuation()) => {
+                said.extend(rest.chars().next());
+                rest = &rest[1..];
+            }
+            c => said.push(c),
+        }
+    }
+    said
+}
+
 fn block(block: Block) -> BlockView {
     let mut view = BlockView { kind: BlockKind::Text, ..BlockView::default() };
     match block {
         Block::Text(text) => {
             // A mark it does not know: the text as it came is better than none.
             view.styled = StyledText::from_markdown(&text).unwrap_or_else(|_| StyledText::from_plain_text(&text));
+            view.plain = spoken(&text).into();
         }
         Block::Heading(text) => {
             view.kind = BlockKind::Heading;
@@ -161,6 +191,13 @@ pub fn note(ending: Ending) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_can_be_heard() {
+        let heard =
+            spoken("**Anker P30i**: veja o [Compara *Aqui*](https://a.b/c_(d)) por `R$ 187`.\n- 5 \\* 3 [nota]");
+        assert_eq!(heard, "Anker P30i: veja o Compara Aqui) por R$ 187.\n- 5 * 3 [nota]");
+    }
 
     #[test]
     fn everything_an_answer_may_have_is_drawn_with_its_marks() {

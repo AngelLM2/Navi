@@ -10,7 +10,7 @@ export enum ToolState { running, done, failed, refused }
 export struct BlockView {
     kind: BlockKind,
     styled: styled-text,    // text
-    plain: string,          // heading, code, the tool's title
+    plain: string,          // heading, code, the tool's title; of a text, what is heard
     language: string,       // code; the tool's server
     state: ToolState,       // tool
 }
@@ -339,6 +339,8 @@ export component ExchangeView inherits VerticalLayout {
     for block in root.exchange.blocks: VerticalLayout {
         if block.kind == BlockKind.text: StyledText {
             text: block.styled;
+            accessible-role: AccessibleRole.text;
+            accessible-label: block.plain;
             default-color: Theme.ink;
             default-font-size: 15px;
             link-color: Theme.accent;
