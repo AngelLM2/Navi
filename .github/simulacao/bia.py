@@ -131,6 +131,33 @@ def espera(texto, segundos=45):
     raise AssertionError(f"nao apareceu “{texto}”. Na janela: {tudo()[-900:]}")
 
 
+def respondeu(texto, segundos=60):
+    """Ate a resposta estar inteira: ela so vai para o arquivo da conversa no fim."""
+    fim = time.time() + segundos
+    while time.time() < fim:
+        for arquivo in (PASTA / "conversas").glob("*.json"):
+            try:
+                if texto in arquivo.read_text(encoding="utf-8"):
+                    time.sleep(0.6)
+                    return
+            except OSError:
+                pass
+        time.sleep(0.3)
+    raise AssertionError(f"nao respondeu “{texto}”. Na janela: {tudo()[-600:]}")
+
+
+def na_frente():
+    """Chama o Navi pelo atalho, como ela faria."""
+    if navi().Exists(0.5, 0.1) and ctypes.windll.user32.GetForegroundWindow() == navi().NativeWindowHandle:
+        return
+    for tecla in (0x11, 0x10, 0x20):
+        ctypes.windll.user32.keybd_event(tecla, 0, 0, 0)
+    for tecla in (0x20, 0x10, 0x11):
+        ctypes.windll.user32.keybd_event(tecla, 0, 2, 0)
+    assert navi().Exists(6, 0.2), "o atalho nao chamou o Navi"
+    time.sleep(0.8)
+
+
 def tudo():
     janela = navi()
     if not janela.Exists(0.5, 0.1):
@@ -151,13 +178,13 @@ def cena(titulo):
         legenda = titulo
         inicio = time.time()
         try:
+            na_frente()
             faz()
             notas.append(f"ok    {titulo} ({time.time() - inicio:.0f} s)")
         except Exception as erro:
             falhas.append(titulo)
-            notas.append(f"FALHA {titulo}: {erro}")
+            notas.append(f"FALHA {titulo}: {' '.join(str(erro).split())[:700]}")
             traceback.print_exc()
-            aperta("{Esc}")
         print_da_tela(f"{len(notas):02}")
         print(notas[-1], flush=True)
         time.sleep(1.2)
@@ -209,7 +236,7 @@ def exemplos():
 def apresenta():
     pede("oi! me chame de Bia, e prefiro respostas curtas")
     espera("Guardar na memória: Quer ser chamada de Bia")
-    espera("Combinado, Bia!")
+    respondeu("Combinado, Bia!")
 
 
 @cena("4. Pesquisa de verdade na internet, com o modelo forte")
@@ -218,7 +245,7 @@ def pesquisa():
     espera("Pensar melhor")
     espera("Pesquisar:", 60)
     espera("Ler:", 60)
-    espera("Você vai usar mais no ônibus", 60)
+    respondeu("Você vai usar mais no ônibus", 90)
     time.sleep(3)
 
 
@@ -228,7 +255,7 @@ def site():
     espera("Permitir nesta conversa")
     time.sleep(1.5)
     clica("Permitir nesta conversa")
-    espera("Ela começa assim", 60)
+    respondeu("Ela começa assim", 90)
     time.sleep(3)
 
 
@@ -239,7 +266,7 @@ def cria():
     espera("https://www.youtube.com/results")
     time.sleep(2)
     clica("Permitir")
-    espera("é só dizer")
+    respondeu("é só dizer")
 
 
 @cena("7. Diz “modo foco” e abre tudo na hora, sem gastar IA")
@@ -254,15 +281,9 @@ def foco():
 
 @cena("8. Outro dia, outra conversa: ele lembra dela")
 def lembra():
-    aperta("{Ctrl}{Shift} ")
-    time.sleep(1)
-    if not navi().Exists(1, 0.1):
-        aperta("{Ctrl}{Shift} ")
-    navi().Exists(5, 0.2)
-    time.sleep(0.6)
     aperta("{Ctrl}n")
     pede("oi, lembra de mim?")
-    espera("Claro, Bia!")
+    respondeu("Claro, Bia!")
 
 
 @cena("9. Ela liga o uso do computador nos ajustes")
@@ -276,19 +297,23 @@ def ajustes():
     aperta("{Esc}")
 
 
+def escreveu():
+    return any("Escrevi no Notepad" in arquivo.read_text(encoding="utf-8") for arquivo in (PASTA / "conversas").glob("*.json"))
+
+
 @cena("10. Ele escreve num programa por ela, com permissão")
 def escreve():
     aperta("{Ctrl}n")
     pede("escreva no Notepad: comprar pão, leite e café")
     for _ in range(3):
         fim = time.time() + 25
-        while time.time() < fim and "Permitir nesta conversa" not in tudo() and "Escrevi no Notepad" not in tudo():
+        while time.time() < fim and "Permitir nesta conversa" not in tudo() and not escreveu():
             time.sleep(0.3)
-        if "Escrevi no Notepad" in tudo():
+        if escreveu():
             break
         time.sleep(1)
         clica("Permitir nesta conversa")
-    espera("Escrevi no Notepad")
+    respondeu("Escrevi no Notepad")
     bloco = auto.WindowControl(searchDepth=1, SubName="Notepad")
     achado = any("pão, leite e café" in (item.Name or "") or "pão, leite e café" in valor(item)
                  for item, _ in auto.WalkControl(bloco, maxDepth=12))
@@ -312,7 +337,7 @@ def limite():
     aperta("{Ctrl}n")
     pede("traduz: good morning, the meeting moved to 3pm")
     espera("Troquei de modelo")
-    espera("Bom dia, a reunião mudou")
+    respondeu("Bom dia, a reunião mudou")
     time.sleep(2)
 
 
