@@ -626,7 +626,7 @@ def projeto():
     time.sleep(2.5)
     print_da_tela("21-o-que-mudou")
     clica("Desfazer", "ButtonControl")
-    espera("Desfeito")
+    espera("Mudança desfeita")
     assert (SITE / "index.html").read_bytes() == PAGINA.encode(), "nao voltou como era"
     time.sleep(2)
     clica("Sair do projeto")
