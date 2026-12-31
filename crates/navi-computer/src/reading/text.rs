@@ -240,6 +240,8 @@ mod tests {
         assert_eq!(language("The shop opens at nine and it is on the corner of the street."), Some("en"));
         assert_eq!(language("La tienda abre a las nueve y está en la esquina, pero hoy no hay pan."), Some("es"));
         assert_eq!(language("Spotify Premium"), None);
+        assert_eq!(language("Hi! I am Navi, and this is how I read to you."), Some("en"));
+        assert_eq!(language("¡Hola! Soy Navi, y es así como leo para usted."), Some("es"));
     }
 
     #[test]

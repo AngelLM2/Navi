@@ -172,6 +172,8 @@ pub struct Access {
     pub captions: bool,
     /// How large Navi's own window is, in hundredths; 0 is as Windows shows its texts.
     pub size: u32,
+    /// Black, white and yellow, whatever the rice.
+    pub contrast: bool,
     /// It shows where to click, and leaves the clicking to the person.
     pub shows: bool,
 }
@@ -190,6 +192,7 @@ impl Default for Access {
             tone: Self::TONES[0].to_owned(),
             captions: false,
             size: Self::SIZES[0],
+            contrast: false,
             shows: false,
         }
     }

@@ -260,6 +260,7 @@ impl App {
         if self.does_at_once(said) {
             return;
         }
+        self.stay_hushed();
         let asks_now = at_once && self.window.get_ready();
         // To be read before it is sent, it has to be seen.
         if self.is_a_pet_now() && !asks_now {

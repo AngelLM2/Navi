@@ -26,7 +26,12 @@ const THE_END: Duration = Duration::from_millis(1800);
 /// After it is held, the bar is the person's for this long; and for this long after it last moved.
 const HELD: Duration = Duration::from_secs(5);
 const STOPPED_MOVING: Duration = Duration::from_millis(400);
-const SAMPLE: &str = "Oi! Eu sou o Navi, e é assim que eu leio para você.";
+/// In the language of the voice that was chosen: another one would say it if it were not.
+const SAMPLES: [(&str, &str); 3] = [
+    ("pt", "Oi! Eu sou o Navi, e é assim que eu leio para você."),
+    ("en", "Hi! I am Navi, and this is how I read to you."),
+    ("es", "¡Hola! Soy Navi, y es así como leo para usted."),
+];
 
 pub(super) struct Aloud {
     pub reader: Option<Reader>,
@@ -49,8 +54,8 @@ impl Aloud {
     pub(super) fn new(reader: Option<Reader>) -> Result<Self, slint::PlatformError> {
         Ok(Self {
             reader,
-            bar: Aside::new(ReaderWindow::new()?, false),
-            marks: Aside::new(MarkWindow::new()?, true),
+            bar: Aside::new(ReaderWindow::new, false)?,
+            marks: Aside::new(MarkWindow::new, true)?,
             lines: Rc::default(),
             voices: RefCell::default(),
             now: RefCell::default(),
@@ -96,7 +101,7 @@ pub(super) fn order(said: &str, reading: bool) -> Option<Order> {
         ((&["mais rapido", "mais depressa", "acelera"], &["le", "leia", "ler", "fala", "leitura"]), Step::Faster),
         ((&["mais devagar", "mais lento", "desacelera"], &["le", "leia", "ler", "fala", "leitura"]), Step::Slower),
         ((&["pausa", "pausar", "pause", "espera"], &["leitura", "ler"]), Step::Pause),
-        ((&["continua", "continuar", "continue", "segue"], &["leitura", "lendo", "ler", "lê"]), Step::GoOn),
+        ((&["continua", "continuar", "continue", "segue"], &["leitura", "lendo", "ler", "le"]), Step::GoOn),
         ((&["volta", "repete", "repetir", "de novo", "outra vez"], &["frase", "leitura", "ler", "le"]), Step::Back),
         ((&["pula", "pular", "proximo", "proxima", "avanca"], &["paragrafo", "parte", "leitura"]), Step::Skip),
         ((&["para", "pare", "parar", "chega", "silencio"], &["leitura", "ler", "lendo"]), Step::Stop),
@@ -162,7 +167,11 @@ impl App {
         window.on_read_window(self.then(|app| app.read_window()));
         window.on_read_answer(self.with(|app, index: i32| app.read_answer(index)));
         window.on_hear_voice(self.then(|app| {
-            app.read(What::Text { title: String::new(), text: SAMPLE.to_owned() });
+            let chosen = app.settings.borrow().access.voice.clone();
+            let voices = app.aloud.voices.borrow();
+            let language = voices.iter().find(|voice| voice.id == chosen).map(|voice| voice.language.as_str());
+            let sample = SAMPLES.iter().find(|(of, _)| language.is_some_and(|language| language.starts_with(of)));
+            app.read(What::Text(sample.unwrap_or(&SAMPLES[0]).1.to_owned()));
         }));
         window.on_pick_reading_voice(self.with(|app, index: i32| {
             // The first is none in particular.
@@ -182,6 +191,10 @@ impl App {
         window.on_pick_own_size(self.with(|app, index: i32| {
             let size = usize::try_from(index).ok().and_then(|index| Access::SIZES.get(index)).copied();
             app.change_access(|access| access.size = size.unwrap_or_default());
+        }));
+        window.on_set_contrast(self.with(|app, on: bool| {
+            app.change_access(|access| access.contrast = on);
+            app.wear();
         }));
         window.on_set_shows(self.with(|app, on: bool| {
             app.brake(on);
@@ -317,7 +330,7 @@ impl App {
             .ok()
             .and_then(|index| talk.conversation.borrow().exchanges().get(index).map(|exchange| exchange.text()));
         if let Some(text) = text {
-            self.read(What::Text { title: String::new(), text: view::read_aloud(&text) });
+            self.read(What::Text(view::read_aloud(&text)));
         }
     }
 
@@ -326,11 +339,19 @@ impl App {
         let Some(order) = order(asked, self.aloud.is_reading()).filter(|_| self.aloud.reader.is_some()) else {
             return false;
         };
-        self.aloud.hushed.set(false);
+        let was_hushed = self.aloud.hushed.replace(false);
         match order {
             Order::Read => self.read_window(),
             Order::Step(step) => self.aloud.step(step),
-            Order::Zoom(size) => self.zoom(size),
+            Order::Zoom(size) => {
+                self.zoom(size);
+                // To see what came of it.
+                self.step_out_of_the_way();
+            }
+        }
+        // It only waited to hear this.
+        if was_hushed && !matches!(order, Order::Read | Order::Step(Step::Pause | Step::Stop)) {
+            self.aloud.step(Step::GoOn);
         }
         true
     }
@@ -341,6 +362,11 @@ impl App {
         if reads && !self.aloud.hushed.replace(true) {
             self.aloud.step(Step::Pause);
         }
+    }
+
+    /// What they said is for an AI: they go on listening when they want to.
+    pub(super) fn stay_hushed(&self) {
+        self.aloud.hushed.set(false);
     }
 
     /// They said nothing after all.
@@ -364,14 +390,13 @@ impl App {
 
     pub(super) fn reading_told(self: &Rc<Self>, news: News) {
         match news {
-            News::Began { on_screen, .. } => {
+            News::Began { on_screen } => {
                 self.aloud.ending.stop();
                 self.aloud.now.replace(Some(Now::default()));
                 self.aloud.bar.window.set_look(self.window.get_look());
                 self.hotkeys.borrow_mut().take_the_music_keys(true);
                 // Its own window would be over what it reads.
                 if on_screen {
-                    self.window.set_question(SharedString::new());
                     self.step_out_of_the_way();
                 }
             }
@@ -421,7 +446,8 @@ impl App {
         };
         marks.place([over.left, over.top], [over.width(), over.height()]);
         marks.show();
-        let scale = marks.window.window().scale_factor();
+        let middle = [i32::midpoint(over.left, over.right), i32::midpoint(over.top, over.bottom)];
+        let scale = self.screen_at(Some(middle)).map_or(1.0, |screen| screen.scale);
         let mark = |area: &Area| MarkView {
             x: (area.left - over.left) as f32 / scale,
             y: (area.top - over.top) as f32 / scale,
@@ -475,8 +501,7 @@ impl App {
         let bar = &self.aloud.bar;
         let reads_at = self.aloud.now.borrow().as_ref().and_then(|now| now.view);
         let point = reads_at.map(|view| [i32::midpoint(view.left, view.right), i32::midpoint(view.top, view.bottom)]);
-        let screen = self.window.window().with_winit_window(|window| desktop::place_at(window, point)).flatten();
-        let Some(screen) = screen else { return };
+        let Some(screen) = self.screen_at(point) else { return };
         let (wide, high) = (bar.window.get_wanted_width(), bar.window.get_wanted_height());
         let [wide, high, foot] = [wide, high, FROM_THE_FOOT].map(|side| (side * screen.scale).round() as i32);
         let corner = [i32::midpoint(screen.left, screen.right) - wide / 2, screen.top + screen.height - high - foot];
@@ -514,6 +539,7 @@ impl App {
             hotkey: access.hotkey.as_str().into(),
             problem: self.aloud.problem.borrow().as_str().into(),
             size: index(Access::SIZES.iter().position(|size| *size == access.size)),
+            contrast: access.contrast,
             shows: access.shows,
             uses_computer: settings.computer,
         });

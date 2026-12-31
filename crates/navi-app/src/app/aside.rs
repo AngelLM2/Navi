@@ -24,14 +24,21 @@ struct State {
 }
 
 impl<W: ComponentHandle + 'static> Aside<W> {
-    pub(super) fn new(window: W, through: bool) -> Self {
-        Self { window, through, state: Rc::default() }
+    /// `window`: how it is made. How it will come to the screen is settled there already.
+    pub(super) fn new(
+        window: impl FnOnce() -> Result<W, slint::PlatformError>,
+        through: bool,
+    ) -> Result<Self, slint::PlatformError> {
+        Ok(Self { window: desktop::quietly(window)?, through, state: Rc::default() })
     }
 
     /// Its corner on the screen, and how large it is, in the screen's pixels.
     pub(super) fn place(&self, corner: [i32; 2], [wide, high]: [i32; 2]) {
         let side = |pixels: i32| pixels.max(1).unsigned_abs();
-        self.window.window().set_size(PhysicalSize::new(side(wide), side(high)));
+        let size = PhysicalSize::new(side(wide), side(high));
+        if self.window.window().size() != size {
+            self.window.window().set_size(size);
+        }
         if self.state.corner.replace(Some(corner)) != Some(corner) {
             self.window.window().with_winit_window(|window| put(window, corner));
         }
@@ -45,9 +52,8 @@ impl<W: ComponentHandle + 'static> Aside<W> {
             self.window.window().with_winit_window(|window| desktop::show_quietly(window, true));
             return;
         }
-        let front = desktop::front();
         // Without it, what it would show is not seen, and the rest goes on.
-        if desktop::quietly(|| self.window.show()).is_err() {
+        if self.window.show().is_err() {
             return;
         }
         let (weak, state, through) = (self.window.as_weak(), self.state.clone(), self.through);
@@ -62,7 +68,6 @@ impl<W: ComponentHandle + 'static> Aside<W> {
                     put(&window, corner);
                 }
                 desktop::show_quietly(&window, state.shown.get());
-                desktop::give_front(front);
             }
         });
         debug_assert!(settled.is_ok(), "there is an event loop");

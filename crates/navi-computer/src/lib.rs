@@ -115,6 +115,8 @@ pub trait Hands {
     fn resize(&mut self, larger: bool) -> Result<(), String>;
     /// The whole screen, by the system's own magnifier. How many times as large it is now.
     fn magnify(&mut self, to: Size) -> Result<f32, String>;
+    /// How many times as large as it is the screen is shown.
+    fn magnified(&mut self) -> f32;
     fn focus(&mut self) -> Focus;
     /// A few letters, all of one line.
     fn write(&mut self, text: &str) -> Result<(), String>;

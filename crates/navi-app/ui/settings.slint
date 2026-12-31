@@ -94,6 +94,7 @@ export component SettingsPage inherits VerticalLayout {
     callback set-captions(bool);
     callback save-reading-hotkey(string);
     callback pick-own-size(int);
+    callback set-contrast(bool);
     callback set-shows(bool);
     callback zoom-window(int);
     callback add-voices;
@@ -202,6 +203,7 @@ export component SettingsPage inherits VerticalLayout {
         set-captions(on) => { root.set-captions(on); }
         save-reading-hotkey(keys) => { root.save-reading-hotkey(keys); }
         pick-own-size(index) => { root.pick-own-size(index); }
+        set-contrast(on) => { root.set-contrast(on); }
         set-shows(on) => { root.set-shows(on); }
         zoom-window(step) => { root.zoom-window(step); }
         add-voices => { root.add-voices(); }

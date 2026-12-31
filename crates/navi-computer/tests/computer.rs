@@ -116,6 +116,9 @@ impl Hands for FakeHands {
         };
         Ok(room.magnified)
     }
+    fn magnified(&mut self) -> f32 {
+        self.room().magnified
+    }
     fn focus(&mut self) -> Focus {
         self.room().focus.clone()
     }
@@ -407,6 +410,12 @@ async fn things_get_larger_in_the_way_of_each_program_and_back() {
     computer.zoom(Size::Larger, false, Some(3)).await;
     computer.zoom(Size::Normal, false, None).await;
     assert_eq!(hands.done(), ["wheel true", "wheel true", "wheel true", "wheel false", "wheel false", "wheel false"]);
+
+    // Only what was changed goes back: the page they like at 125% stays so.
+    hands.room().program = "chrome";
+    computer.zoom(Size::Larger, true, None).await;
+    computer.zoom(Size::Normal, false, None).await;
+    assert!(hands.done().is_empty() && hands.room().magnified == 1.0);
 
     // One that does not do it by itself: the whole screen.
     hands.room().program = "sistema-antigo";

@@ -15,6 +15,7 @@ export struct AccessView {
     hotkey: string,
     problem: string,        // about the hotkey
     size: int,              // of Navi's own window
+    contrast: bool,
     shows: bool,            // where to click, in place of clicking
     uses-computer: bool,    // the AI may see and use it
 }
@@ -42,6 +43,7 @@ export component AccessPage inherits VerticalLayout {
     callback set-captions(bool);
     callback save-reading-hotkey(string);
     callback pick-own-size(int);
+    callback set-contrast(bool);
     callback set-shows(bool);
     callback zoom-window(int);
     callback add-voices;
@@ -227,6 +229,12 @@ export component AccessPage inherits VerticalLayout {
 
         Quiet {
             text: "O tamanho das letras e dos botões desta janela.";
+        }
+
+        Switch {
+            text: "Alto contraste: preto, branco e amarelo";
+            checked: root.view.contrast;
+            toggled => { root.set-contrast(self.checked); }
         }
     }
 

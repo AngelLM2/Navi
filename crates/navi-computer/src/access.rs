@@ -40,7 +40,7 @@ impl Access {
             return Ok("Done, if something was being read.".to_owned());
         }
         let what = if let Some(text) = text("text") {
-            What::Text { title: String::new(), text: text.to_owned() }
+            What::Text(text.to_owned())
         } else {
             let window = self.computer.context().await.ok_or("there is no active window: open one first")?.window;
             What::Window { window: window.id, from: text("from").map(str::to_owned) }

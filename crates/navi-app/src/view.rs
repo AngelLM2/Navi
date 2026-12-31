@@ -5,7 +5,7 @@ use navi_core::ai::chat::{ChatError, Ending};
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
 use navi_core::code::diff::{Kind, Line};
 use navi_core::code::snapshot::{Changes, How, Left};
-use navi_core::theme::{Color, RICES, Rice};
+use navi_core::theme::{Color, HIGH_CONTRAST, RICES, Rice};
 use slint::{Model, ModelRc, StyledText, VecModel};
 
 use crate::ui::{BlockKind, BlockView, FileView, LineKind, LineView, Look, Remedy, RiceView, ToolState};
@@ -104,7 +104,15 @@ fn color(Color(r, g, b): Color) -> slint::Color {
 }
 
 pub fn look(rice: &Rice) -> Look {
-    let look = rice.look();
+    dressed(rice.look())
+}
+
+/// Black, white and yellow, whatever the rice.
+pub fn high_contrast() -> Look {
+    dressed(HIGH_CONTRAST)
+}
+
+fn dressed(look: navi_core::theme::Look) -> Look {
     Look {
         dark: look.dark,
         bg: color(look.background),

@@ -25,7 +25,7 @@ ou com várias.
   A voz é a do Windows. As respostas do Navi continuam em silêncio; um botão em cada uma lê, se você quiser
 - **Aumentar** (“aumenta isso”, “volta ao normal”): a letra da página ou do documento; nos outros programas, a Lupa do Windows
 - **Mostrar onde clicar**: em vez de clicar por você, o mascote vai até o botão, diz o que fazer e espera, um passo de cada vez
-- A janela do Navi acompanha o tamanho de texto do Windows, ou o que você escolher
+- A janela do Navi acompanha o tamanho de texto do Windows, ou o que você escolher, e tem **alto contraste**
 
 **Usa a sua IA**
 - **Cole qualquer chave num campo só**: ele reconhece de quem é (Claude, OpenAI, Gemini, Groq, OpenRouter, Grok, DeepSeek,

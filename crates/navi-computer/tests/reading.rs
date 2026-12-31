@@ -18,18 +18,19 @@ use serde_json::json;
 const PAGE: &str = include_str!("feira.html");
 
 /// The page, from an address of this computer.
-fn serve() -> String {
+fn serve(page: &str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let address = format!("http://{}/", listener.local_addr().expect("its address"));
+    let page = page.to_owned();
     std::thread::spawn(move || {
         for mut socket in listener.incoming().map_while(Result::ok) {
             let mut asked = [0; 2048];
             let _ = socket.read(&mut asked);
             let head = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                PAGE.len()
+                page.len()
             );
-            let _ = socket.write_all(head.as_bytes()).and_then(|()| socket.write_all(PAGE.as_bytes()));
+            let _ = socket.write_all(head.as_bytes()).and_then(|()| socket.write_all(page.as_bytes()));
         }
     });
     address
@@ -92,7 +93,7 @@ fn listen(told: &mpsc::Receiver<News>, longest: Duration) -> (Vec<(Duration, Now
     loop {
         let left = longest.checked_sub(began.elapsed()).expect("it ended in time");
         match told.recv_timeout(left).expect("news") {
-            News::Began { title, .. } => println!("  began: {title}"),
+            News::Began { .. } => {}
             News::At(now) => {
                 println!("  {:5.2} s {}", began.elapsed().as_secs_f32(), in_short(&now));
                 seen.push((began.elapsed(), now));
@@ -106,7 +107,7 @@ fn listen(told: &mpsc::Receiver<News>, longest: Duration) -> (Vec<(Duration, Now
 }
 
 fn reads_a_page_in(name: &str) {
-    let Some(mut open) = browser(name, &serve()) else {
+    let Some(mut open) = browser(name, &serve(PAGE)) else {
         println!("{name} is not here");
         return;
     };
@@ -169,6 +170,33 @@ fn reads_a_page_in(name: &str) {
     std::thread::sleep(Duration::from_millis(800));
     println!("  the words were {normal} pixels high, then {larger}");
     assert!(larger > normal + 2 && read_again() == normal);
+    let _ = Command::new("taskkill").args(["/f", "/t", "/pid", &open.id().to_string()]).status();
+    let _ = open.wait();
+}
+
+/// A page that is only a picture of a text: Windows reads the picture.
+#[test]
+#[ignore = "opens a browser and speaks"]
+fn picture() {
+    let page = "<!doctype html><title>A foto da carta</title><body style='margin:0'><canvas id=c width=1000 height=520></canvas><script>\
+                const c = document.getElementById('c').getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, 1000, 520); c.fillStyle = '#222';\
+                c.font = 'bold 34px Arial'; c.fillText('Town market', 60, 80); c.font = '22px Georgia';\
+                c.fillText('The market opens at seven in the morning, and closes', 60, 150);\
+                c.fillText('at noon. Bring your own bag.', 60, 182);\
+                c.fillText('Ask for Anthony if something is broken.', 60, 270);</script>";
+    let mut open = browser("chrome", &serve(page)).expect("a browser");
+    let computer = Computer::new().expect("hands");
+    let window = wait_for_window(&computer, "A foto da carta").expect("its window");
+    let (tell, told) = mpsc::channel();
+    let reader = Reader::new(move |news| drop(tell.send(news))).expect("a reader");
+    reader.set_manner(Manner { speed: 3.0, ..Manner::default() });
+    println!("{:?}", futures::executor::block_on(reader.read(What::Window { window, from: None }, None)));
+    let (seen, _) = listen(&told, Duration::from_secs(60));
+    let said: Vec<&str> = seen.iter().map(|(_, now)| now.sentence.as_str()).collect();
+    assert!(said.contains(&"Bring your own bag.") && said.iter().any(|said| said.starts_with("Ask for Anthony")));
+    let place = seen.iter().find(|(_, now)| now.sentence.starts_with("Bring")).and_then(|(_, now)| now.word);
+    println!("“Bring” is at {place:?}");
+    assert!(place.is_some());
     let _ = Command::new("taskkill").args(["/f", "/t", "/pid", &open.id().to_string()]).status();
     let _ = open.wait();
 }

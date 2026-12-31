@@ -716,8 +716,13 @@ def sem_voz():
     espera("Ler a janela de trás")
     espera("Pôr uma voz")
     clica("Voz que lê", "ComboBoxControl")
-    aperta("baixo")
-    aperta("enter")
+    time.sleep(0.6)
+    # A lista abre embaixo; a primeira e a automatica.
+    caixa = controle("Voz que lê", "ComboBoxControl").BoundingRectangle
+    anda((caixa.left + caixa.right) // 2, caixa.bottom + 70)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    ate(lambda: "inglês" in valor(controle("Voz que lê", "ComboBoxControl")), 5, "a voz nao foi escolhida")
     time.sleep(1)
     print_da_tela("23-acessibilidade")
     aperta("esc")

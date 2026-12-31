@@ -297,7 +297,7 @@ impl App {
         });
         let window = &app.window;
         window.set_exchanges(ModelRc::from(app.talk().exchanges.clone()));
-        window.set_look(view::look(Rice::find(&app.settings.borrow().rice)));
+        app.wear();
         Theme::get(window).set_motion(desktop::motion());
 
         window.on_ask(app.with(|app, question: SharedString| app.ask(&question)));
@@ -474,14 +474,18 @@ impl App {
         desktop::Place { scale: place.scale * self.larger(&place), ..place }
     }
 
+    /// The screen this point is on, or the pointer. Its own window may not have been made yet.
+    fn screen_at(&self, point: Option<[i32; 2]>) -> Option<desktop::Place> {
+        let by = |window: &slint::Window| window.with_winit_window(|window| desktop::place_at(window, point)).flatten();
+        desktop::screen_at(point).or_else(|| by(self.window.window())).or_else(|| by(self.corner.window.window()))
+    }
+
     /// Everything in its window grows together, as a page does in a browser.
     fn settle_size(&self) {
+        let Some(place) = self.screen_at(None) else { return };
+        self.corner.window.set_larger(self.larger(&place));
         let window = self.window.window();
-        let place = window.with_winit_window(desktop::place).flatten();
-        let (Some(place), Some(system)) = (place, window.with_winit_window(|window| window.scale_factor() as f32))
-        else {
-            return;
-        };
+        let Some(system) = window.with_winit_window(|window| window.scale_factor() as f32) else { return };
         let wanted = system * self.larger(&place);
         if (window.scale_factor() - wanted).abs() < 0.001 {
             return;
@@ -493,7 +497,6 @@ impl App {
         });
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: wanted });
         self.resize(self.window.get_wanted_height());
-        self.corner.window.set_larger(self.larger(&place));
     }
 
     fn listen_to_sizes(self: &Rc<Self>, mut sizes: mpsc::UnboundedReceiver<Size>) {
@@ -618,6 +621,7 @@ impl App {
 
     fn quit(self: &Rc<Self>) {
         self.stop_all();
+        self.aloud.step(Step::Stop);
         if self.save_later.running() {
             self.save_now();
         }
@@ -626,7 +630,11 @@ impl App {
     }
 
     fn wear(&self) {
-        self.window.set_look(view::look(Rice::find(&self.settings.borrow().rice)));
+        let settings = self.settings.borrow();
+        let look =
+            if settings.access.contrast { view::high_contrast() } else { view::look(Rice::find(&settings.rice)) };
+        self.window.set_look(look.clone());
+        self.corner.window.set_look(look);
     }
 
     fn copy(&self, text: &str) {

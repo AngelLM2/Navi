@@ -477,11 +477,14 @@ impl<H: Hands> Desk<H> {
         let steps = self.resized.get(&window.id).copied().unwrap_or(0);
         if to == Size::Normal {
             // First what was changed here, back by the same steps: the person may like it at 125%.
-            let was = self.hands.magnify(Size::Normal)?;
+            let was_magnified = self.hands.magnified() > 1.0;
+            if was_magnified {
+                self.hands.magnify(Size::Normal)?;
+            }
             if steps != 0 && !whole_screen {
                 self.resize(way, steps < 0, steps.unsigned_abs())?;
                 self.resized.remove(&window.id);
-            } else if way == Way::Keys && was <= 1.0 {
+            } else if way == Way::Keys && !was_magnified {
                 self.hands.keys(&[Key::Ctrl, Key::Letter('0')])?;
             }
             return Ok(ToolOutput::text("It is back to its normal size."));

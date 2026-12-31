@@ -46,6 +46,11 @@ mod system {
         place_of(&window.current_monitor()?)
     }
 
+    /// Here a window is needed to know of the screens.
+    pub fn screen_at(_point: Option<[i32; 2]>) -> Option<Place> {
+        None
+    }
+
     pub fn place_at(window: &Window, point: Option<[i32; 2]>) -> Option<Place> {
         let holds = |monitor: &MonitorHandle| {
             let (at, size) = (monitor.position(), monitor.size());
@@ -166,8 +171,12 @@ mod system {
         place_at(window, None)
     }
 
-    /// The monitor this point is on, or the nearest; without a point, the pointer's.
     pub fn place_at(_window: &Window, point: Option<[i32; 2]>) -> Option<Place> {
+        screen_at(point)
+    }
+
+    /// The monitor this point is on, or the nearest; without a point, the pointer's.
+    pub fn screen_at(point: Option<[i32; 2]>) -> Option<Place> {
         let mut at = POINT::default();
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let (mut dpi, mut same) = (96, 96);
@@ -315,6 +324,6 @@ mod system {
 }
 
 pub use system::{
-    front, give_front, in_taskbar, is_locked, leave_the_keyboard, motion, place, place_at, show_quietly,
+    front, give_front, in_taskbar, is_locked, leave_the_keyboard, motion, place, place_at, screen_at, show_quietly,
     start_with_system, starts_with_system, text_size, undress,
 };

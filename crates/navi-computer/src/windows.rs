@@ -238,17 +238,8 @@ impl Hands for WindowsHands {
 
     fn shot(&mut self, whole_screen: bool) -> Result<Shot, String> {
         let window = self.go_there()?;
-        let failed = |error: xcap::XCapError| format!("the picture failed: {error}");
         if !whole_screen {
-            let id = window.0 as usize as u32;
-            let found = xcap::Window::all()
-                .map_err(failed)?
-                .into_iter()
-                .find(|other| other.id().is_ok_and(|other| other == id));
-            // Never the whole screen instead: it would show what nobody chose to show.
-            let found = found.ok_or("this window cannot be pictured")?;
-            let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
-            return Ok(Shot { image: found.capture_image().map_err(failed)?, left, top });
+            return picture_of(window);
         }
         let mut place = RECT::default();
         // SAFETY: `place` is written during the call.
@@ -369,6 +360,10 @@ impl Hands for WindowsHands {
         }
         // At its largest already; or this Windows does not have it.
         if before > 1.0 { Ok(before) } else { Err("the Windows Magnifier did not open".to_owned()) }
+    }
+
+    fn magnified(&mut self) -> f32 {
+        magnified().0
     }
 
     fn focus(&mut self) -> Focus {
@@ -566,8 +561,19 @@ pub(crate) fn handle(window: isize) -> HWND {
     HWND(window as *mut c_void)
 }
 
-pub(crate) fn title_of(window: isize) -> String {
-    title(handle(window))
+fn failed(error: xcap::XCapError) -> String {
+    format!("the picture failed: {error}")
+}
+
+/// Of this window alone, whatever is over it.
+pub(crate) fn picture_of(window: HWND) -> Result<Shot, String> {
+    let id = window.0 as usize as u32;
+    let found =
+        xcap::Window::all().map_err(failed)?.into_iter().find(|other| other.id().is_ok_and(|other| other == id));
+    // Never the whole screen instead: it would show what nobody chose to show.
+    let found = found.ok_or("this window cannot be pictured")?;
+    let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
+    Ok(Shot { image: found.capture_image().map_err(failed)?, left, top })
 }
 
 /// The window a thing is in, by the handle of any part of it.

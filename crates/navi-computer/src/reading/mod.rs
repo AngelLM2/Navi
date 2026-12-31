@@ -2,6 +2,8 @@
 //! shows on the screen. It needs no AI, and nothing of it leaves this computer.
 #![cfg_attr(not(windows), allow(dead_code, reason = "only Windows has a page and a voice for it"))]
 
+#[cfg(windows)]
+mod picture;
 mod text;
 #[cfg(windows)]
 mod voice;
@@ -57,6 +59,11 @@ impl Area {
         self.bottom - self.top
     }
 
+    #[must_use]
+    pub fn middle(&self) -> (i32, i32) {
+        (i32::midpoint(self.left, self.right), i32::midpoint(self.top, self.bottom))
+    }
+
     /// Is this point in it, or so many pixels around it?
     #[must_use]
     pub fn holds(&self, x: i32, y: i32, around: i32) -> bool {
@@ -83,7 +90,7 @@ pub enum What {
     /// from what is in sight.
     Window { window: isize, from: Option<String> },
     /// This, which is in no window.
-    Text { title: String, text: String },
+    Text(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +185,6 @@ fn no_voice(language: &str) -> String {
 pub enum News {
     /// `on_screen`: it is in a window, and not just a text.
     Began {
-        title: String,
         on_screen: bool,
     },
     At(Now),
@@ -220,7 +226,6 @@ pub(crate) struct Place {
 
 /// What is being read, a paragraph at a time. It begins at the first one that is to be read.
 pub(crate) trait Page {
-    fn title(&self) -> String;
     /// The paragraph it is in.
     fn text(&mut self) -> Result<String, String>;
     /// To the next one, or the one before; false if there is none.
@@ -360,7 +365,7 @@ fn attend(inbox: &mpsc::Receiver<Order>, first: Order, mut room: impl Room, mann
                 match Reading::begin(&mut room, &what, paragraphs, manner, now) {
                     Ok(begun) => {
                         let on_screen = matches!(what, What::Window { .. });
-                        tell(News::Began { title: begun.page.title(), on_screen });
+                        tell(News::Began { on_screen });
                         // Whoever asked may have given up waiting: it is read anyway.
                         let _ = answer.send(Ok(begun.text.clone()));
                         reading = Some(begun);
@@ -481,7 +486,7 @@ impl Reading {
     ) -> Result<Self, String> {
         let page = match (room.begin(what)?, what) {
             (Some(page), _) => page,
-            (None, What::Text { title, text }) => Box::new(Given::new(title, text)),
+            (None, What::Text(text)) => Box::new(Given::new(text)),
             (None, What::Window { .. }) => return Err("não consigo ler o texto desta janela".to_owned()),
         };
         let mut reading = Self {
@@ -817,24 +822,19 @@ pub fn next_speed(speed: f32, faster: bool) -> f32 {
 
 /// A text that is in no window.
 struct Given {
-    title: String,
     paragraphs: Vec<String>,
     at: usize,
 }
 
 impl Given {
-    fn new(title: &str, text: &str) -> Self {
+    fn new(text: &str) -> Self {
         let paragraphs: Vec<String> =
             text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-        Self { title: title.to_owned(), paragraphs, at: 0 }
+        Self { paragraphs, at: 0 }
     }
 }
 
 impl Page for Given {
-    fn title(&self) -> String {
-        self.title.clone()
-    }
-
     fn text(&mut self) -> Result<String, String> {
         Ok(self.paragraphs.get(self.at).cloned().unwrap_or_default())
     }
@@ -923,9 +923,6 @@ mod tests {
     }
 
     impl Page for Paper {
-        fn title(&self) -> String {
-            "Papel".to_owned()
-        }
         fn text(&mut self) -> Result<String, String> {
             Ok(self.paragraphs[self.at].to_owned())
         }
@@ -1070,7 +1067,7 @@ mod tests {
     #[test]
     fn only_so_many_paragraphs_when_asked() {
         let mut room = FakeRoom { voice: FakeVoice(Rc::default()), page: None };
-        let what = What::Text { title: String::new(), text: "Um.\n\nDois.\nTrês.".to_owned() };
+        let what = What::Text("Um.\n\nDois.\nTrês.".to_owned());
         let now = Instant::now();
         let mut reading = Reading::begin(&mut room, &what, Some(2), &Manner::default(), now).expect("a reading");
         room.voice.0.at.set(None);
@@ -1078,7 +1075,7 @@ mod tests {
         room.voice.0.at.set(None);
         assert!(matches!(reading.tick(&mut room, &Manner::default(), now), Going::Over(true)));
         assert_eq!(*room.voice.0.said.borrow(), ["Um.", "Dois."]);
-        let nothing = What::Text { title: String::new(), text: " \n".to_owned() };
+        let nothing = What::Text(" \n".to_owned());
         assert!(Reading::begin(&mut room, &nothing, None, &Manner::default(), now).is_err());
     }
 
@@ -1254,11 +1251,11 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let room = || Ok(FakeRoom { voice: FakeVoice(Rc::default()), page: None });
         let reader = Reader::with(room, move |news| drop(tell.send(news)));
-        let what = What::Text { title: "Resposta".to_owned(), text: "Olá. Tudo bem?".to_owned() };
+        let what = What::Text("Olá. Tudo bem?".to_owned());
         let words = futures::executor::block_on(reader.read(what, None));
         assert_eq!(words.as_deref(), Ok("Olá. Tudo bem?"));
         let next = || told.recv_timeout(Duration::from_secs(5)).expect("news");
-        assert_eq!(next(), News::Began { title: "Resposta".to_owned(), on_screen: false });
+        assert_eq!(next(), News::Began { on_screen: false });
         assert!(matches!(next(), News::At(now) if now.sentence == "Olá." && now.lines.is_empty()));
         // What cannot be read ends what was.
         let failed = futures::executor::block_on(reader.read(What::Window { window: 1, from: None }, None));

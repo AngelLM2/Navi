@@ -292,6 +292,9 @@ impl navi_computer::Hands for Empty {
     fn magnify(&mut self, _: Size) -> Result<f32, String> {
         Ok(1.0)
     }
+    fn magnified(&mut self) -> f32 {
+        1.0
+    }
     fn shot(&mut self, _: bool) -> Result<navi_computer::Shot, String> {
         Err("no picture".into())
     }
@@ -346,7 +349,7 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     let window = &app.window;
 
     // Asked once for the conversation, and not again.
-    window.invoke_ask("leia a janela".into());
+    window.invoke_ask("o que tem nesta janela?".into());
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("Computador__read_window"), "{asked}");
     uses(&mut socket, "Computador__read_window", "{}");
@@ -798,8 +801,9 @@ fn shows_what_it_reads(app: &Rc<App>) {
     let bar = &app.aloud.bar;
     app.window.show().expect("a window");
     app.window.set_question("lê para mim".into());
-    app.reading_told(News::Began { title: "A feira".into(), on_screen: true });
-    assert!(app.is_a_pet_now() && app.window.get_question().is_empty(), "its window is out of the way");
+    app.reading_told(News::Began { on_screen: true });
+    assert!(app.is_a_pet_now(), "its window is out of the way");
+    assert_eq!(app.window.get_question(), "lê para mim", "what they were writing is still there");
     let view = Area { left: 100, top: 50, right: 900, bottom: 650 };
     let line = |top: i32| Area { left: 120, top, right: 700, bottom: top + 24 };
     let now = Now {
@@ -846,6 +850,11 @@ fn shows_what_it_reads(app: &Rc<App>) {
     assert_eq!(app.window.get_access().size, 2);
     app.change_own_size(Size::Normal);
     assert_eq!(app.settings.borrow().access.size, 0);
+    let before = app.window.get_look();
+    app.window.invoke_set_contrast(true);
+    assert_eq!(app.window.get_look().bg, slint::Color::from_rgb_u8(0, 0, 0));
+    app.window.invoke_set_contrast(false);
+    assert_eq!(app.window.get_look(), before, "and the rice is back");
 }
 
 /// The character goes there with what to do, and comes back.

@@ -76,7 +76,7 @@ impl Corner {
             flying: Timer::default(),
             came_out: Cell::default(),
             mood: Cell::default(),
-            ring: Aside::new(PointWindow::new()?, true),
+            ring: Aside::new(PointWindow::new, true)?,
         })
     }
 }
@@ -446,7 +446,7 @@ impl App {
         self.touched();
         let ring = &self.corner.ring;
         let point = [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)];
-        let screen = self.window.window().with_winit_window(|window| desktop::place_at(window, Some(point))).flatten();
+        let screen = self.screen_at(Some(point));
         if let Some(screen) = screen {
             let around = (ring.window.get_margin() * screen.scale).round() as i32;
             let size = [area.width() + 2 * around, area.height() + 2 * around];

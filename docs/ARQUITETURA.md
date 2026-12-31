@@ -72,10 +72,11 @@ escreve o pedido. O resto é jogado fora enquanto é ouvido. Com o computador bl
 ## O caminho da leitura em voz alta
 
 `aloud.rs` pergunta em que janela a pessoa está, e `reading` a lê numa linha de execução própria, sem IA. `windows.rs` acha o
-texto como fazem os leitores de tela (UI Automation), pula os menus e entrega um parágrafo de cada vez; quando a janela não
-tem documento, lê o nome do que há nela. A voz do Windows fala e diz em que palavra está: daí saem a marca e a hora de a
-página descer. Se a pessoa rolar a página, ele a deixa em paz por alguns segundos. O que foi lido não vai para a IA nem para
-a internet.
+texto como fazem os leitores de tela (UI Automation), pula os menus e entrega um parágrafo de cada vez. Quando a janela não
+tem documento, lê o nome do que há nela; quando só há uma imagem, `picture.rs` pede ao Windows o texto da imagem.
+
+A voz do Windows fala e diz em que palavra está: daí saem a marca e a hora de a página descer. Se a pessoa rolar a página,
+ele a deixa em paz por alguns segundos. O que foi lido não vai para a IA nem para a internet.
 
 ## O que fica guardado
 

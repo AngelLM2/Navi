@@ -104,6 +104,21 @@ pub struct Look {
     pub alert: Color,
 }
 
+/// For who sees badly: nothing here is between black and white but what has to stand out.
+pub const HIGH_CONTRAST: Look = Look {
+    dark: true,
+    background: BLACK,
+    panel: Color::hex(0x161616),
+    line: Color::hex(0xA8A8A8),
+    ink: WHITE,
+    dim: Color::hex(0xE4E4E4),
+    accent: Color::hex(0xFFD500),
+    on_accent: BLACK,
+    accent2: Color::hex(0x4DE8FF),
+    accent3: Color::hex(0x8CFF7A),
+    alert: Color::hex(0xFF9A8F),
+};
+
 impl Rice {
     /// The rice with this id; the first one when there is none (a settings file from another version).
     pub fn find(id: &str) -> &'static Rice {
@@ -277,6 +292,18 @@ mod tests {
             assert!(contrast(look.on_accent, look.accent) >= TEXT_CONTRAST, "{}: on accent", rice.id);
             assert_ne!(look.panel, look.background, "{}: the panel is seen", rice.id);
         }
+    }
+
+    #[test]
+    fn high_contrast_is_what_it_says() {
+        let look = HIGH_CONTRAST;
+        for ground in [look.background, look.panel] {
+            assert!(contrast(look.ink, ground) >= 15.0 && contrast(look.dim, ground) >= 12.0);
+            for color in [look.accent, look.accent2, look.accent3, look.alert, look.line] {
+                assert!(contrast(color, ground) >= INK_CONTRAST, "{color:?}");
+            }
+        }
+        assert!(contrast(look.on_accent, look.accent) >= 12.0);
     }
 
     #[test]

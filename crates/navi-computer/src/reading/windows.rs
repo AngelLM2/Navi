@@ -11,6 +11,7 @@ use uiautomation::types::{
 use uiautomation::variants::Variant;
 use uiautomation::{UIAutomation, UIElement};
 
+use super::picture::{Picture, is_content};
 use super::voice::WindowsVoice;
 use super::{Area, Page, Place, Room, Voice, VoiceInfo, What, text, to_be_seen};
 use crate::windows::{self as system, areas_of};
@@ -64,8 +65,17 @@ impl Room for WindowsRoom {
         if let Some(page) = Written::open(&self.automation, *window, from.as_deref()).map_err(failed)? {
             return Ok(Some(Box::new(page?)));
         }
-        let things = Things::open(&self.automation, *window, from.as_deref()).map_err(failed)??;
-        Ok(Some(Box::new(things)))
+        let things = Things::open(&self.automation, *window, from.as_deref()).map_err(failed)?;
+        // In a browser, what is around the page says nothing of it.
+        let says_enough = |things: &Things| things.says_enough && !system::has_pages(*window);
+        if things.as_ref().is_ok_and(says_enough) {
+            return Ok(Some(Box::new(things?)));
+        }
+        // Only buttons, if that: what is written there may be in a picture.
+        match Picture::open(*window, from.as_deref()) {
+            Some(picture) => Ok(Some(Box::new(picture))),
+            None => Ok(Some(Box::new(things?))),
+        }
     }
 
     fn stopped(&mut self) -> bool {
@@ -102,7 +112,6 @@ type Uia<T> = uiautomation::Result<T>;
 /// A document that tells its text.
 struct Written {
     window: isize,
-    title: String,
     document: UIElement,
     scroller: Option<UIScrollPattern>,
     /// All that is to be read, and the paragraph it is in.
@@ -137,18 +146,7 @@ impl Written {
             (None, None) => begin_in_sight(automation, &document, &pattern, everything)?,
         };
         let scroller = document.get_pattern::<UIScrollPattern>().ok();
-        let title = document.get_name().unwrap_or_default();
-        Ok(Some(Ok(Self {
-            window,
-            title,
-            document,
-            scroller,
-            whole,
-            here,
-            picture: None,
-            sought: None,
-            wheeled: None,
-        })))
+        Ok(Some(Ok(Self { window, document, scroller, whole, here, picture: None, sought: None, wheeled: None })))
     }
 
     /// These letters of the paragraph.
@@ -191,10 +189,6 @@ impl Written {
 }
 
 impl Page for Written {
-    fn title(&self) -> String {
-        self.title.clone()
-    }
-
     fn text(&mut self) -> Result<String, String> {
         let gone = |_| "a janela que eu estava lendo fechou ou mudou".to_owned();
         let text = self.here.get_text(-1).map_err(gone)?;
@@ -235,7 +229,7 @@ impl Page for Written {
             .iter()
             .filter_map(|line| line.inside(&view))
             .next()
-            .is_some_and(|line| !system::shows(self.window, middle_of(line)));
+            .is_some_and(|line| !system::shows(self.window, line.middle()));
         let above = more * at / 100.0;
         Some(Place { lines, view, above: above.round() as i32, below: (more - above).round() as i32, covered })
     }
@@ -244,7 +238,7 @@ impl Page for Written {
         let Some(view) = self.view() else { return false };
         let Some((at, more)) = self.room(view.height()) else {
             self.wheeled = Some(Instant::now());
-            return self.scroller.is_none() && system::wheel(self.window, middle_of(view), down);
+            return self.scroller.is_none() && system::wheel(self.window, view.middle(), down);
         };
         // Where it was told to be a moment ago counts more than where it says it is: it may say it late.
         let at = self.sought.filter(|(_, when)| when.elapsed() < Duration::from_millis(400)).map_or(at, |(to, _)| to);
@@ -296,6 +290,8 @@ impl Page for Written {
     }
 }
 
+/// With fewer words than this, a window says little of what is in it.
+const ENOUGH_WORDS: usize = 6;
 const AROUND: [ControlType; 4] =
     [ControlType::TitleBar, ControlType::MenuBar, ControlType::StatusBar, ControlType::ScrollBar];
 
@@ -303,9 +299,10 @@ const AROUND: [ControlType; 4] =
 /// thing after the other, as it stands there.
 struct Things {
     window: isize,
-    title: String,
     things: Vec<(UIElement, String)>,
     at: usize,
+    /// There is something written in it, besides the names of buttons.
+    says_enough: bool,
 }
 
 impl Things {
@@ -335,7 +332,7 @@ impl Things {
         for thing in all.into_iter().filter(|thing| !thing.is_cached_offscreen().unwrap_or(false)) {
             let Some(said) = said_of(&thing) else { continue };
             let is_around = area_of(&thing).is_some_and(|area| {
-                let (x, y) = middle_of(area);
+                let (x, y) = area.middle();
                 around.iter().any(|other| other.holds(x, y, 0))
             });
             if is_around {
@@ -355,15 +352,13 @@ impl Things {
             None => Some(0),
         };
         let Some(at) = at else { return Ok(Err("não achei essas palavras nesta janela".to_owned())) };
-        Ok(Ok(Self { window, title: system::title_of(window), things, at }))
+        let written = things.iter().filter(|(thing, _)| is_content(thing));
+        let says_enough = written.map(|(_, said)| said.split_whitespace().count()).sum::<usize>() >= ENOUGH_WORDS;
+        Ok(Ok(Self { window, things, at, says_enough }))
     }
 }
 
 impl Page for Things {
-    fn title(&self) -> String {
-        self.title.clone()
-    }
-
     fn text(&mut self) -> Result<String, String> {
         Ok(self.things[self.at].1.clone())
     }
@@ -378,7 +373,7 @@ impl Page for Things {
     fn place(&mut self, _letters: &Range<usize>) -> Option<Place> {
         let line = area_of(&self.things[self.at].0)?;
         let view = system::area_of(self.window)?;
-        let covered = !system::shows(self.window, middle_of(line.inside(&view)?));
+        let covered = !system::shows(self.window, line.inside(&view)?.middle());
         Some(Place { lines: vec![line], view, above: 0, below: 0, covered })
     }
 
@@ -411,8 +406,8 @@ fn said_of(thing: &UIElement) -> Option<String> {
     };
     let has_name = name.chars().any(char::is_alphanumeric);
     let said = match kind.as_str() {
-        "Edit" | "Document" if thing.is_cached_password().unwrap_or(true) => format!("Campo de senha {name}."),
-        "Edit" | "Document" => match value() {
+        "Edit" if thing.is_cached_password().unwrap_or(true) => format!("Campo de senha {name}."),
+        "Edit" => match value() {
             // What matters is what is written, not what the box is called.
             text if text.chars().count() > 80 => text,
             text if text.is_empty() => format!("Campo {name}, vazio."),
@@ -442,10 +437,6 @@ fn area_of(element: &UIElement) -> Option<Area> {
     Some(Area { left, top, right: place.get_right(), bottom: place.get_bottom() })
 }
 
-fn middle_of(area: Area) -> (i32, i32) {
-    (i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom))
-}
-
 /// Where the text of a window is: the largest of its documents. Without one, the box that has the keyboard.
 fn document_of(automation: &UIAutomation, window: isize) -> Uia<Option<(UIElement, UITextPattern)>> {
     let has_pages = system::has_pages(window);
@@ -455,12 +446,16 @@ fn document_of(automation: &UIAutomation, window: isize) -> Uia<Option<(UIElemen
         None,
     )?;
     let began = Instant::now();
+    let mut seen: Option<Instant> = None;
     loop {
         // While a browser gets ready, what was just there may be gone.
         let found = automation
             .element_from_handle(Handle::from(system::handle(window)))
             .and_then(|root| root.find_all(TreeScope::Subtree, &is_document))
             .unwrap_or_default();
+        if !found.is_empty() {
+            seen = seen.or_else(|| Some(Instant::now()));
+        }
         let best = found
             .into_iter()
             .filter_map(|document| {
@@ -476,7 +471,9 @@ fn document_of(automation: &UIAutomation, window: isize) -> Uia<Option<(UIElemen
         if let Some((_, document, pattern)) = best {
             return Ok(Some((document, pattern)));
         }
-        if !has_pages || began.elapsed() > GETTING_READY {
+        // A page that is there and still has no text may be only a picture.
+        let is_only_a_picture = seen.is_some_and(|seen| seen.elapsed() > GETTING_READY / 3);
+        if !has_pages || is_only_a_picture || began.elapsed() > GETTING_READY {
             break;
         }
         std::thread::sleep(Duration::from_millis(120));
@@ -601,7 +598,7 @@ fn described(paragraph: &UITextRange) -> Option<String> {
 }
 
 /// Several of a line (a link in the middle of it) are one; the ends of lines are none.
-fn lines_of(areas: &[Area]) -> Vec<Area> {
+pub(super) fn lines_of(areas: &[Area]) -> Vec<Area> {
     let mut lines: Vec<Area> = Vec::new();
     for area in areas.iter().filter(|area| area.width() > 1 && area.height() > 1) {
         match lines.last_mut() {

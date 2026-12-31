@@ -780,6 +780,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         studio.wait(20);
     }
     studio.picture(&folder.join("65-acessibilidade-fim.png"))?;
+    ui.set_look(view::high_contrast());
+    ui.set_access(AccessView { contrast: true, ..access() });
+    studio.picture(&folder.join("65-alto-contraste.png"))?;
+    ui.set_look(view::look(Rice::find("tokyo-midnight")));
 
     ui.set_in_settings(false);
     ui.set_in_history(true);
