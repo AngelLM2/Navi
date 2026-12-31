@@ -178,6 +178,9 @@ pub(super) struct Teaching {
     rest: Option<(usize, Box)>,
     /// What was pressed last, and what the page was then: its address and its title.
     just: Option<(Thing, (String, String))>,
+    /// The step that was done by pressing a link; and the one that they were already taken back to.
+    link: Option<usize>,
+    again: Option<usize>,
     /// Enter was pressed in the box before: it may have sent all of it.
     sent: Option<Instant>,
     /// Where and when a press finished a step.
@@ -239,6 +242,8 @@ impl Teaching {
             passed: None,
             rest: None,
             just: None,
+            link: None,
+            again: None,
             sent: None,
             finished: None,
             early: Vec::new(),
@@ -257,6 +262,7 @@ impl Teaching {
     }
 
     pub(super) fn step(&mut self, step: Move, now: Instant) {
+        self.link = None;
         match step {
             Move::Next => {
                 self.just = None;
@@ -357,6 +363,7 @@ impl Teaching {
         let last = self.at + done.steps - 1;
         if let Some(Act::Press { thing, any: false, .. }) = self.guide.steps.get(last).map(|stage| &stage.act) {
             self.just = Some((thing.clone(), self.page.clone()));
+            self.link = (thing.kind == "Hyperlink").then_some(last);
         }
         let rest = self.writing.take().filter(|_| done.maybe).map(|writing| (self.at, writing));
         self.go(self.at + done.steps, done.settles, now);
@@ -689,6 +696,12 @@ impl Teaching {
             self.passed = Some(from);
             return;
         }
+        if waited >= LOST
+            && let Some(link) = self.link_that_was_lost(eyes, spot)
+        {
+            self.again = Some(link);
+            return self.go(link, Duration::ZERO, now);
+        }
         let state = match () {
             () if waited < ELSEWHERE => State::Looking,
             () if !spot.is_where(stage) => State::Elsewhere,
@@ -696,6 +709,13 @@ impl Teaching {
             () => State::Lost,
         };
         self.is_now(state, None);
+    }
+
+    /// Pressed while the page was changing, a link goes away with the page it was in, and nothing comes of it. If it
+    /// is here too, it can be pressed once more: that does no harm, as it could with a button.
+    fn link_that_was_lost(&self, eyes: &mut impl Eyes, spot: &Spot) -> Option<usize> {
+        let link = self.link.filter(|link| link + 1 == self.at && self.again != Some(*link) && self.just.is_none())?;
+        self.finds(eyes, link, spot).then_some(link)
     }
 
     fn is_now(&mut self, state: State, area: Option<Area>) {
@@ -1174,6 +1194,32 @@ mod tests {
             desk.eyes.spot.title = title.into();
             desk.wait(12_000);
             assert_eq!((desk.is(), stuck(&desk)), ((1, State::Lost), is_stuck), "{title}");
+        }
+    }
+
+    #[test]
+    fn a_link_pressed_while_the_page_changes_is_asked_for_again() {
+        for (kind, comes_back) in [("Hyperlink", true), ("Button", false)] {
+            let orders = Act::Press { thing: Thing::new(kind, "Pedidos"), how: Press::Once, any: false };
+            let mut desk = Desk::new(vec![stage(orders), write("Buscar", false)]).with(&[(kind, "Pedidos")]);
+            desk.wait(600).click("Pedidos").wait(300);
+            // What came was the page of the step before, late: it has the link too, and not the box.
+            desk.eyes.spot.title = "Painel".into();
+            desk.wait(6000);
+            assert_eq!(desk.is(), (1, State::Looking));
+            desk.wait(5000);
+            assert_eq!(desk.is(), if comes_back { (0, State::Show) } else { (1, State::Lost) }, "{kind}");
+            if !comes_back {
+                continue;
+            }
+            desk.click("Pedidos").wait(300);
+            desk.eyes.spot.title = "Pedidos".into();
+            // Once is enough: if it is not there now, it is somewhere else.
+            desk.wait(11000);
+            assert_eq!(desk.is(), (1, State::Lost));
+            desk.eyes.put("Edit", "Buscar", 10, 90);
+            desk.wait(600);
+            assert_eq!(desk.is(), (1, State::Show));
         }
     }
 

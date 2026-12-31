@@ -289,6 +289,23 @@ impl Told {
         panic!("it never said: {what}. In front: {}", who_is_in_front());
     }
 
+    /// Whoever presses a link while the page is still changing presses nothing, and is taken back to it.
+    fn shows_after_a_link(&self, person: &Person, step: usize) -> Option<Area> {
+        let shown = |news: &News, step: usize| match news {
+            News::At(now) if now.step == step && now.state == State::Show => Some(now.area),
+            _ => None,
+        };
+        let news = self.until(&format!("step {} is there, or the link before it", step + 1), |news| {
+            shown(news, step).or_else(|| shown(news, step - 1)).is_some()
+        });
+        if let Some(area) = shown(&news, step) {
+            return area;
+        }
+        println!("  the link was lost with its page: once more");
+        person.presses(middle(shown(&news, step - 1).flatten().expect("a place")), 1);
+        self.shows(step)
+    }
+
     fn shows(&self, step: usize) -> Option<Area> {
         let news = self.until(
             &format!("step {} is there", step + 1),
@@ -412,7 +429,7 @@ fn a_lesson_in(name: &str) {
     person.types("outrosegredo");
     person.presses(middle(told.shows(4).expect("a place")), 1);
     person.presses(middle(told.shows(5).expect("a place")), 1);
-    person.presses(middle(told.shows(6).expect("a place")), 1);
+    person.presses(middle(told.shows_after_a_link(&person, 6).expect("a place")), 1);
     person.types("bro{enter}");
     let second = told.shows(7).expect("a place");
     let theirs = person.sees("Baixar", 1);
