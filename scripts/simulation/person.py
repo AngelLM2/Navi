@@ -716,6 +716,8 @@ def vira_so_o_mascote():
     for _ in range(4):
         if mascote().Exists(0.8, 0.2) and not navi().Exists(0.2, 0.1):
             return
+        # Com outra janela na frente, o Esc seria dela.
+        na_frente()
         aperta("esc")
 
 

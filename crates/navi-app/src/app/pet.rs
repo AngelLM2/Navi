@@ -434,7 +434,7 @@ impl App {
         self.corner.window.set_balloon(SharedString::new());
     }
 
-    /// These lines are being read aloud, and it may be over them. The bar of the reading has its face meanwhile.
+    /// These lines are being said, and it may be over them. The bar of the reading has its face meanwhile.
     pub(super) fn give_way_to(&self, lines: &[Area]) {
         let corner = &self.corner;
         let is_wanted = corner.visiting.get().is_some() || !corner.window.get_balloon().is_empty();

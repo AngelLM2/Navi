@@ -458,7 +458,12 @@ impl App {
             self.show_access();
         }
         self.mark(&now);
-        self.give_way_to(&now.lines);
+        // Paused, they may be about to speak to it.
+        if now.paused {
+            self.come_out_again();
+        } else {
+            self.give_way_to(&now.lines);
+        }
         self.aloud.now.replace(Some(now));
         self.place_the_bar();
         self.aloud.bar.show();
