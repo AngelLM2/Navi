@@ -77,8 +77,8 @@ dela. Não usa IA, então funciona sem conta, sem chave e sem internet (a não s
 **Para mandar a alguém**
 
 - **Mandar** copia um arquivo `.aula`: cole no WhatsApp ou no e-mail. A outra pessoa só precisa do Navi, sem IA nenhuma.
-- Quando uma aula chega nos Downloads, o mascote avisa. Dois cliques no arquivo também abrem, ou arraste para o Navi. (Dá para
-  desligar os dois na página das aulas.)
+- Quando uma aula chega nos Downloads, o mascote avisa. Também dá para arrastar o arquivo para o Navi e, depois da primeira
+  aula guardada, abrir com dois cliques. (O aviso e os dois cliques desligam na página das aulas.)
 - **Aula de outra pessoa é só para ser mostrada:** a IA não a executa. Antes de começar, o Navi diz em que sites ela acontece e
   onde pede um dado seu. Se ela mexe com comandos do Windows ou com programas de acesso remoto, que é como muitos golpes
   funcionam, vem um alerta vermelho, toda vez. E na hora da senha ele mostra em que site você está *de verdade*, e não o que a
