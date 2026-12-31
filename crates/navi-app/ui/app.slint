@@ -15,14 +15,14 @@ import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
 import { ProjectBar, ProjectsPage, ProjectsView, ProjectView, WorkChip, WorkState, WorkView } from "projects.slint";
 import {
     AccessView, FactView, LessonView, WordView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
-    ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView,
+    GuardView, ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView,
     WakeView,
 } from "settings.slint";
 
 export {
     FileView, LessonView, LineKind, LineView, WordView, ProjectsView, ProjectView, WorkState, WorkView,
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
-    ToolState, ToolsView, VoiceModelView, VoiceView, WakeView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
+    ToolState, GuardView, ToolsView, VoiceModelView, VoiceView, WakeView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
     MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PetWindow, PlaceView, Mood,
     AccessView, MarkView, MarkWindow, PointWindow, ReaderWindow, GuideWindow, GuidesView, GuideView, StageView,
 }
@@ -112,6 +112,7 @@ export component AppWindow inherits Window {
     in property <bool> can-speak;           // there is a voice model
     in property <VoiceView> voice;
     in property <ToolsView> tools;
+    in property <GuardView> guard;
     in-out property <int> settings-tab <=> settings-page.tab;
     in-out property <string> pasted <=> settings-page.pasted;
     in-out property <string> pasted-key;
@@ -229,6 +230,9 @@ export component AppWindow inherits Window {
     callback forget-speech;                 // Esc: what was said is thrown away
     callback settings-opened;
     callback set-internet <=> settings-page.set-internet;
+    callback set-guard <=> settings-page.set-guard;
+    callback set-guard-firefox <=> settings-page.set-guard-firefox;
+    callback warn-again <=> settings-page.warn-again;
     callback set-browser <=> settings-page.set-browser;
     callback open-skills <=> settings-page.open-skills;
     callback set-memory <=> settings-page.set-memory;
@@ -945,6 +949,7 @@ export component AppWindow inherits Window {
                     voice: root.voice;
                     level: root.level;
                     tools: root.tools;
+                    guard: root.guard;
                     rices: root.rices;
                     memory: root.memory;
                     routines: root.routines;

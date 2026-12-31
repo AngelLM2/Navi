@@ -232,6 +232,7 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         shows_what_it_reads(&another(&settings, "leitura"));
         shows_where_to_click(&another(&settings, "aponta")).await;
         guide::a_lesson_goes_from_one_to_another(&another(&settings, "aulas"), folder.path());
+        guard::it_warns_and_can_be_hushed(&another(&settings, "guarda"));
         let (provider, other) = (FakeProvider::new(), FakeProvider::new());
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         settings.endpoints.insert(Provider::OpenAi, format!("{}v1/", other.address));

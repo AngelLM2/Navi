@@ -27,7 +27,7 @@ const LOOK: Duration = Duration::from_secs(5);
 const STOPPED_MOVING: Duration = Duration::from_millis(400);
 /// An answer stays in the balloon this long, and longer the longer it is.
 const READING: Duration = Duration::from_secs(9);
-const LONGEST_BALLOON: usize = 190;
+const LONGEST_BALLOON: usize = 200;
 /// From its corner to what it shows, and back.
 const FLIGHT: Duration = Duration::from_millis(520);
 
@@ -417,6 +417,24 @@ impl App {
     }
 
     pub(super) fn balloon(&self, text: &str, lasts: bool) {
+        // Nothing takes the place of a warning.
+        if !self.guarding.is_warning() {
+            self.puts(text, lasts);
+        }
+    }
+
+    pub(super) fn balloon_of_the_guard(&self, text: &str) {
+        self.puts(text, true);
+    }
+
+    /// As it was before it had something serious to say.
+    pub(super) fn calm_down(&self) {
+        if self.corner.visiting.get().is_none() {
+            self.corner.window.set_mood(self.corner.mood.get());
+        }
+    }
+
+    fn puts(&self, text: &str, lasts: bool) {
         let text = in_short(text);
         self.corner.window.set_balloon(text.as_str().into());
         self.corner.said.replace(text.clone());
@@ -527,6 +545,10 @@ impl App {
     }
 
     fn go_there(self: &Rc<Self>, area: Area, say: &str, is_same: bool) {
+        // It cannot say two things. In a lesson, the bar says that one.
+        if !self.lesson.is_on() {
+            self.warning_is_over();
+        }
         let point = [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)];
         let (face, screen) = (self.face(), self.screen_at(Some(point)));
         let (Some((face, _, _)), Some(screen)) = (face, screen) else {

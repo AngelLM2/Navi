@@ -13,6 +13,14 @@ export struct ServerView {
     note: string,           // how many tools, or what went wrong
 }
 
+// The guard against tricks.
+export struct GuardView {
+    can: bool,              // this system has what it takes
+    on: bool,
+    firefox: bool,          // there too
+    quiet: [string],        // what it says nothing of
+}
+
 export struct ToolsView {
     trust: int,             // 0 asks, 1 only what is serious, 2 nothing
     can-use-computer: bool, // this system lets it
@@ -38,6 +46,10 @@ component TrustBox inherits Segmented {
 export component ToolsPage inherits VerticalLayout {
     padding-top: 20px;
     in property <ToolsView> view;
+    in property <GuardView> guard;
+    callback set-guard(bool);
+    callback set-guard-firefox(bool);
+    callback warn-again(string);
     callback pick-trust(int);
     callback set-computer(bool);
     // Asking for nothing is confirmed before it counts.
@@ -164,6 +176,65 @@ export component ToolsPage inherits VerticalLayout {
         Quiet {
             text: "Ela lê as janelas, clica e digita, e repete uma tarefa para uma lista inteira. Para interromper, aperte Esc ou o atalho do Navi.";
         }
+    }
+
+    if root.guard.can: Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    if root.guard.can: VerticalLayout {
+        spacing: 4px;
+        Switch {
+            text: "Guarda contra golpe";
+            checked: root.guard.on;
+            toggled => {
+                root.set-guard(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "O mascote avisa se um site finge ser banco, loja ou governo, se você vai colar um comando perigoso e se alguém pode mexer aqui de longe. Tudo é conferido neste computador, sem IA. Ele não pega todos: sem aviso não quer dizer seguro.";
+        }
+
+        if root.guard.on: VerticalLayout {
+            padding-top: 6px;
+            spacing: 4px;
+            Switch {
+                text: "Olhar os sites também no Firefox";
+                checked: root.guard.firefox;
+                toggled => {
+                    root.set-guard-firefox(self.checked);
+                }
+            }
+
+            Quiet {
+                text: "No Chrome e no Edge ela não pesa. No Firefox, uma página muito cheia gasta uns 60 MB a mais.";
+            }
+        }
+
+        for name in root.guard.on ? root.guard.quiet : []: HorizontalLayout {
+            spacing: 12px;
+            padding-top: 4px;
+            Quiet {
+                horizontal-stretch: 1;
+                text: "Não avisa mais: " + name;
+                vertical-alignment: center;
+            }
+
+            Button {
+                text: "Avisar de novo";
+                label: "Avisar de novo: " + name;
+                clicked => {
+                    root.warn-again(name);
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
     }
 
     Row {

@@ -9,11 +9,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AccessView, AppWindow, ChipView, Exchange, FactView, GuideView, GuideWindow, GuidesView, LessonView, MarkView,
-    MarkWindow, MemberState, MemberView, MemoryView, MeterView, MindsView, Mood, OfferView, PastView, PermissionView,
-    PetView, PetWindow, Phase, PlaceView, PointWindow, ProjectView, ProjectsView, ReaderWindow, Remedy, RoutineView,
-    RoutinesView, ServerState, ServerView, SettingsView, Speech, StageView, ToolsView, VoiceModelView, VoiceView,
-    WakeView, WordView, WorkState, WorkView,
+    AccessView, AppWindow, ChipView, Exchange, FactView, GuardView, GuideView, GuideWindow, GuidesView, LessonView,
+    MarkView, MarkWindow, MemberState, MemberView, MemoryView, MeterView, MindsView, Mood, OfferView, PastView,
+    PermissionView, PetView, PetWindow, Phase, PlaceView, PointWindow, ProjectView, ProjectsView, ReaderWindow, Remedy,
+    RoutineView, RoutinesView, ServerState, ServerView, SettingsView, Speech, StageView, ToolsView, VoiceModelView,
+    VoiceView, WakeView, WordView, WorkState, WorkView,
 };
 use navi_app::view;
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
@@ -373,6 +373,24 @@ fn pets(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
     ui.set_balloon("Pronto: cadastrei os 20 clientes. Dois estavam sem telefone, a Ana Lima e o Rui Dias, e deixei o campo vazio neles.".into());
     studio.picture(&folder.join("33-mascote-terminou.png"))?;
     ui.set_look(view::look(Rice::find("sakura-dawn")));
+    ui.set_balloon("".into());
+    // A warning of the guard, with the real site to go to, and without one.
+    ui.set_serious(true);
+    ui.set_mood(Mood::Curious);
+    ui.set_hush("Não avisar aqui".into());
+    ui.set_act("Abrir o site oficial".into());
+    ui.set_balloon(
+        "Cuidado: este site parece o Itaú, mas o endereço não é o oficial. O de verdade é itau.com.br.".into(),
+    );
+    studio.picture(&folder.join("36-mascote-golpe.png"))?;
+    ui.set_act("".into());
+    ui.set_hush("Eu uso, não avisar".into());
+    ui.set_balloon("O AnyDesk deixa outra pessoa mexer neste computador. Banco e suporte de verdade não pedem isso por mensagem nem por telefone.".into());
+    ui.set_larger(1.5);
+    studio.picture(&folder.join("36-mascote-golpe-letra-maior.png"))?;
+    ui.set_larger(1.0);
+    ui.set_hush("".into());
+    ui.set_serious(false);
     ui.set_balloon("".into());
     ui.set_listening(true);
     ui.set_mood(Mood::Surprised);
@@ -822,6 +840,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("15-ei-navi-ligado.png"))?;
     ui.set_voice(voice);
 
+    ui.set_guard(GuardView {
+        can: true,
+        on: true,
+        firefox: false,
+        quiet: ModelRc::new(VecModel::from_iter(["lojadobairro.shop".into(), "AnyDesk".into()])),
+    });
     ui.set_settings_tab(3);
     let server = |name: &str, summary: &str, state, note: &str| ServerView {
         name: name.into(),
@@ -853,6 +877,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("16-ajustes-ferramentas.png"))?;
     studio.click(540.0, 183.0);
     studio.picture(&folder.join("16-sem-perguntas.png"))?;
+    for _ in 0..7 {
+        let (position, delta_x, delta_y) = (LogicalPosition::new(340.0, 400.0), 0.0, -60.0);
+        studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x, delta_y });
+        studio.wait(20);
+    }
+    studio.picture(&folder.join("16-guarda.png"))?;
 
     ui.set_settings_tab(4);
     let fact = |id, text: &str| FactView { id, text: text.into() };

@@ -882,6 +882,8 @@ impl App {
             None if in_large => (caption.to_owned(), words.note.clone()),
             None => (String::new(), String::new()),
         };
+        // What the guard has to say comes before any step.
+        let (caption, note) = self.guarding.in_words().map_or((caption, note), |danger| (danger, String::new()));
         bar.set_caption(caption.into());
         bar.set_note(note.into());
         bar.set_help(words.help.as_ref().map_or("", |(what, _)| what).into());
@@ -912,6 +914,19 @@ impl App {
         let Doing::Teaching { guide, now: Some(now), .. } = &*self.lesson.doing.borrow() else { return false };
         let Words { say, note, .. } = words(guide, now);
         self.say_aloud(format!("{say}. {note}").trim_end_matches([' ', '.']));
+        true
+    }
+
+    /// The guard has something to say, or not any more, and somebody is being taught: the bar says it. False if
+    /// nobody is.
+    pub(super) fn lesson_says_it(self: &Rc<Self>) -> bool {
+        let now = match &*self.lesson.doing.borrow() {
+            Doing::Teaching { now, .. } => now.clone(),
+            _ => return false,
+        };
+        if let Some(now) = now {
+            self.lesson_is_at(now);
+        }
         true
     }
 

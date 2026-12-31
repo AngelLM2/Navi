@@ -3,7 +3,7 @@
 import { Palette } from "std-widgets.slint";
 import { Look, Metrics, Theme } from "theme.slint";
 import { Mascot, Mood } from "mascot.slint";
-import { Waves } from "controls.slint";
+import { Button, Waves } from "controls.slint";
 import { Icon, Icons } from "icons.slint";
 
 // The z of someone asleep, one after the other.
@@ -55,6 +55,8 @@ export component PetWindow inherits Window {
     in property <float> level;
     in property <string> balloon;           // what it says; empty, nothing
     in property <bool> serious;             // it needs the person
+    in property <string> act;               // of a warning: what its first button does; empty, there is none
+    in property <string> hush;              // and the one to not hear of it again
     in property <bool> at-left;             // of the screen: the balloon goes to the other side
     in property <bool> alone;               // it asks nothing before doing things
     in property <bool> hears;               // its microphone is open, for whoever calls it
@@ -65,6 +67,9 @@ export component PetWindow inherits Window {
     callback open-settings;
     callback drag;
     callback fit(length, length);
+    callback do-it;
+    callback hush-it;
+    callback close-it;
 
     private property <float> unit: root.size / 96px;
     private property <length> face-height: root.size * 66 / 96;
@@ -73,9 +78,11 @@ export component PetWindow inherits Window {
     out property <length> above: 46px * root.unit;
     private property <length> face-box: root.size + 2 * root.margin;
     private property <bool> speaks: root.balloon != "" || root.listening;
-    private property <length> text-width: 224px * root.larger;
+    private property <bool> asks: root.hush != "" && root.balloon != "" && !root.listening;
+    private property <length> text-width: (root.asks ? 300px : 224px) * root.larger;
+    private property <length> buttons-height: root.asks ? (root.act != "" ? 2 : 1) * (Metrics.control + 8px) + 4px : 0px;
     private property <length> balloon-width: root.speaks ? root.text-width + 44px : 0px;
-    private property <length> balloon-height: root.listening ? 48px : text-size.preferred-height + 26px;
+    private property <length> balloon-height: root.listening ? 48px : text-size.preferred-height + 26px + root.buttons-height;
     out property <length> wanted-width: root.face-box + root.balloon-width;
     out property <length> wanted-height: max(root.above + root.face-height + root.margin, root.speaks ? root.balloon-height + 2 * root.margin : 0px);
     min-width: root.wanted-width;
@@ -216,6 +223,44 @@ export component PetWindow inherits Window {
         accessible-label: "Abrir o Navi";
         accessible-action-default => {
             root.open();
+        }
+    }
+
+    // Over the rest: the balloon is part of the character, and these are not.
+    if root.asks: Rectangle {
+        x: root.at-left ? root.face-box - 4px : 4px;
+        y: parent.height - self.height - root.margin;
+        width: root.balloon-width - 4px;
+        height: root.buttons-height + 9px;
+
+        // Between the buttons, nothing opens by mistake.
+        TouchArea { }
+
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 13px;
+            spacing: 8px;
+            alignment: end;
+            if root.act != "": Button {
+                text: root.act;
+                primary: true;
+                clicked => { root.do-it(); }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    horizontal-stretch: 1;
+                    text: root.hush;
+                    clicked => { root.hush-it(); }
+                }
+
+                Button {
+                    text: "Fechar";
+                    clicked => { root.close-it(); }
+                }
+            }
         }
     }
 }

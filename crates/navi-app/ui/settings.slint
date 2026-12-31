@@ -5,13 +5,13 @@ import { LooksPage, RiceView, SettingsView } from "settings/looks.slint";
 import { MemberState, MemberView, MindsPage, MindsView } from "settings/minds.slint";
 import { MeterView, OfferView } from "settings/parts.slint";
 import { VoiceModelView, VoiceView, VoicePage, WakeView } from "settings/voice.slint";
-import { ServerState, ServerView, ToolsView, ToolsPage } from "settings/tools.slint";
+import { GuardView, ServerState, ServerView, ToolsView, ToolsPage } from "settings/tools.slint";
 import { FactView, LessonView, MemoryView, MemoryPage, PlaceView, WordView } from "settings/memory.slint";
 import { PetView } from "settings/mascot.slint";
 import { RoutineView, RoutinesView, RoutinesPage } from "settings/routines.slint";
 
 export {
-    AccessView, RiceView, SettingsView, VoiceModelView, VoiceView, WakeView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
+    AccessView, GuardView, RiceView, SettingsView, VoiceModelView, VoiceView, WakeView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
     RoutinesView, LessonView, WordView, MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PlaceView,
 }
 
@@ -20,6 +20,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <VoiceView> voice;
     in property <float> level;
     in property <ToolsView> tools;
+    in property <GuardView> guard;
     in property <MemoryView> memory;
     in property <RoutinesView> routines;
     in property <MindsView> minds;
@@ -71,6 +72,9 @@ export component SettingsPage inherits VerticalLayout {
     callback open-base;
     callback set-computer(bool);
     callback set-internet(bool);
+    callback set-guard(bool);
+    callback set-guard-firefox(bool);
+    callback warn-again(string);
     callback set-browser(bool);
     callback open-skills;
     callback set-memory(bool);
@@ -157,6 +161,10 @@ export component SettingsPage inherits VerticalLayout {
 
     if root.tab == 3: ToolsPage {
         view: root.tools;
+        guard: root.guard;
+        set-guard(on) => { root.set-guard(on); }
+        set-guard-firefox(on) => { root.set-guard-firefox(on); }
+        warn-again(name) => { root.warn-again(name); }
         pasted <=> root.pasted;
         pick-trust(index) => { root.pick-trust(index); }
         set-computer(on) => { root.set-computer(on); }

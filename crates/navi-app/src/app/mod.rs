@@ -3,6 +3,7 @@
 
 mod aloud;
 mod aside;
+mod guard;
 mod guide;
 mod keeps;
 mod minds;
@@ -27,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use navi_browser::Pages;
+use navi_computer::guard::Guard;
 use navi_computer::guide::Teacher;
 use navi_computer::reading::{Reader, Step};
 use navi_computer::{Computer, Context, Size};
@@ -136,6 +138,7 @@ struct App {
     /// Tasks that somebody did once, for others to be taken through.
     guides: Arc<Mutex<Guides>>,
     lesson: guide::Lesson,
+    guarding: guard::Guarding,
     /// An AI may begin one, by its name.
     teach: mpsc::UnboundedSender<String>,
 }
@@ -275,6 +278,8 @@ impl App {
         let (tell, watched) = mpsc::unbounded_channel();
         let teacher = computer.as_ref().and_then(|_| Teacher::new(move |news| drop(tell.send(news))));
         let (teach, begun) = mpsc::unbounded_channel();
+        let (tell, dangers) = mpsc::unbounded_channel();
+        let guard = computer.as_ref().and_then(|_| Guard::new(move |news| drop(tell.send(news))));
         let pointed = computer.as_ref().and_then(Computer::pointed);
         let (own_size, sizes) = mpsc::unbounded_channel();
         let app = Rc::new(Self {
@@ -309,6 +314,7 @@ impl App {
             routines: Arc::new(Mutex::new(Routines::open(Some(folder.join("rotinas.json"))))),
             guides: Arc::new(Mutex::new(Guides::open(Some(folder.join("aulas.json"))))),
             lesson: guide::Lesson::new(teacher)?,
+            guarding: guard::Guarding::new(guard),
             teach,
             folder,
             aside: Cell::default(),
@@ -367,6 +373,7 @@ impl App {
         app.listen_to_pet()?;
         app.listen_to_aloud(news)?;
         app.listen_to_guides(watched, begun)?;
+        app.listen_to_guard(dangers)?;
         app.listen_to_sizes(sizes);
         if let Some(pointed) = pointed {
             app.listen_to_pointing(pointed);
