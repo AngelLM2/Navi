@@ -87,6 +87,12 @@ jobs:
       - name: Use a site in the browser that is here
         if: ${{ !cancelled() }}
         run: cargo test -p navi-browser --release --test site -- --ignored --nocapture
+      # These machines have no sound, and a voice has to have where to come out.
+      - uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
+        if: ${{ !cancelled() }}
+      - name: Read a page aloud in the browsers that are here
+        if: ${{ !cancelled() }}
+        run: cargo test -p navi-computer --release --test reading -- --ignored --nocapture --test-threads=1
       - uses: actions/cache@v6
         if: ${{ !cancelled() }}
         with:

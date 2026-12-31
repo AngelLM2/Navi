@@ -3,45 +3,54 @@
 
 use std::ffi::c_void;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use uiautomation::patterns::{
-    UIExpandCollapsePattern, UIInvokePattern, UISelectionItemPattern, UITextPattern, UITogglePattern, UIValuePattern,
+    UIExpandCollapsePattern, UIInvokePattern, UISelectionItemPattern, UITextPattern, UITextRange, UITogglePattern,
+    UIValuePattern,
 };
 use uiautomation::types::{Handle, Point, TreeScope, UIProperty};
 use uiautomation::{UIAutomation, UIElement};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetUBound, SafeArrayUnaccessData};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Accessibility::IUIAutomationTextRange;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
-    MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
-    VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE,
+    VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
+    VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
     VkKeyScanW,
 };
+use windows::Win32::UI::Magnification::{MagGetFullscreenTransform, MagInitialize, MagUninitialize};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    EnumChildWindows, EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetClientRect,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN,
     SMTO_ABORTIFHUNG, SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, SendMessageTimeoutW, SetCursorPos,
     SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WINDOW_DISPLAY_AFFINITY, WS_EX_TOOLWINDOW, WindowFromPoint,
+    WINDOW_DISPLAY_AFFINITY, WM_MOUSEWHEEL, WS_EX_TOOLWINDOW, WindowFromPoint,
 };
 use windows::core::{BOOL, HSTRING, PWSTR, w};
 
 use crate::keys::Key;
-use crate::{Button, Element, Focus, Hands, Shot, WindowInfo};
+use crate::reading::Area;
+use crate::{Button, Element, Focus, Hands, Shot, Size, WindowInfo};
 
 /// Kinds that hold others and say nothing themselves.
 const ONLY_HOLDERS: &[&str] = &["Pane", "Group", "Custom", "Window", "Separator", "Thumb", "ScrollBar", "TitleBar"];
@@ -56,14 +65,7 @@ pub(crate) struct WindowsHands {
 
 impl WindowsHands {
     pub(crate) fn new() -> Result<Self, String> {
-        // SAFETY: both only set how this thread, which is new, deals with the system.
-        unsafe {
-            // Places are real pixels on every monitor.
-            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
-                .ok()
-                .map_err(|error| error.to_string())?;
-        }
+        start_here()?;
         let automation = UIAutomation::new_direct().map_err(|error| error.to_string())?;
         let mut hands = Self { automation, window: HWND::default(), elements: Vec::new() };
         hands.look_who_is_in_front();
@@ -215,6 +217,25 @@ impl Hands for WindowsHands {
         self.elements.get(element)?.get_name().ok()
     }
 
+    fn area_of(&mut self, element: usize) -> Option<Area> {
+        let element = self.elements.get(element)?;
+        let place = element.get_bounding_rectangle().ok()?;
+        let area =
+            Area { left: place.get_left(), top: place.get_top(), right: place.get_right(), bottom: place.get_bottom() };
+        // A menu that is open may be larger than its window.
+        let is_out = element.is_offscreen().unwrap_or(false);
+        (!is_out && area.width() > 0 && area.height() > 0).then_some(area)
+    }
+
+    fn pressed(&mut self) -> Option<(i32, i32)> {
+        // SAFETY: it only asks about the two buttons. The low bit is "pressed since the last time you asked".
+        let states = [VK_LBUTTON, VK_RBUTTON].map(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) });
+        if states.iter().all(|state| *state & 1 == 0 && *state >= 0) {
+            return None;
+        }
+        pointer()
+    }
+
     fn shot(&mut self, whole_screen: bool) -> Result<Shot, String> {
         let window = self.go_there()?;
         let failed = |error: xcap::XCapError| format!("the picture failed: {error}");
@@ -229,7 +250,7 @@ impl Hands for WindowsHands {
             let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
             return Ok(Shot { image: found.capture_image().map_err(failed)?, left, top });
         }
-        let mut place = windows::Win32::Foundation::RECT::default();
+        let mut place = RECT::default();
         // SAFETY: `place` is written during the call.
         unsafe { GetWindowRect(window, &raw mut place) }.map_err(|error| error.to_string())?;
         let middle = (i32::midpoint(place.left, place.right), i32::midpoint(place.top, place.bottom));
@@ -289,7 +310,7 @@ impl Hands for WindowsHands {
         let (x, y) = match at {
             Some(place) => place,
             None => {
-                let mut place = windows::Win32::Foundation::RECT::default();
+                let mut place = RECT::default();
                 // SAFETY: `place` is written during the call.
                 unsafe { GetWindowRect(window, &raw mut place) }.map_err(|error| error.to_string())?;
                 (i32::midpoint(place.left, place.right), i32::midpoint(place.top, place.bottom))
@@ -307,6 +328,47 @@ impl Hands for WindowsHands {
             std::thread::sleep(Duration::from_millis(15));
             Ok(())
         })
+    }
+
+    fn resize(&mut self, larger: bool) -> Result<(), String> {
+        let window = self.go_there()?;
+        let place = area_of(window.0 as isize).ok_or("that window is not in sight")?;
+        let (x, y) = (i32::midpoint(place.left, place.right), i32::midpoint(place.top, place.bottom));
+        self.uncovered(x, y, || {
+            // SAFETY: it only moves the pointer.
+            unsafe { SetCursorPos(x, y) }.map_err(|error| error.to_string())?;
+            send(&[
+                keyboard(VK_CONTROL, KEYBD_EVENT_FLAGS(0)),
+                mouse(MOUSEEVENTF_WHEEL, if larger { NOTCH } else { -NOTCH }),
+                keyboard(VK_CONTROL, KEYEVENTF_KEYUP),
+            ])
+        })
+    }
+
+    fn magnify(&mut self, to: Size) -> Result<f32, String> {
+        let before = magnified().0;
+        let key = match to {
+            Size::Larger => VK_OEM_PLUS,
+            Size::Smaller if before > 1.0 => VK_OEM_MINUS,
+            Size::Normal if before > 1.0 => VK_ESCAPE,
+            _ => return Ok(before),
+        };
+        if key == VK_ESCAPE {
+            escape_is_ours();
+        }
+        press_all(&[VK_LWIN, key])?;
+        // The first time, it has to open; and then it gets there little by little.
+        let mut last = before;
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(80));
+            let now = magnified().0;
+            if (now - before).abs() > 0.01 && (now - last).abs() < 0.001 {
+                return Ok(now);
+            }
+            last = now;
+        }
+        // At its largest already; or this Windows does not have it.
+        if before > 1.0 { Ok(before) } else { Err("the Windows Magnifier did not open".to_owned()) }
     }
 
     fn focus(&mut self) -> Focus {
@@ -348,11 +410,10 @@ impl Hands for WindowsHands {
                 (code, true) => codes.extend([VK_SHIFT, code]),
             }
         }
-        press_all(&codes)?;
         if keys.contains(&Key::Escape) {
-            // Ours, not the person's.
-            self.stopped();
+            escape_is_ours();
         }
+        press_all(&codes)?;
         Ok(())
     }
 
@@ -413,14 +474,190 @@ impl Hands for WindowsHands {
     }
 
     fn stopped(&mut self) -> bool {
-        // SAFETY: it only asks about a key. The low bit is "pressed since the last time you asked".
-        let state = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) };
-        state & 1 != 0 || state < 0
+        escaped()
     }
 
     fn wait(&mut self, milliseconds: u64) {
         std::thread::sleep(Duration::from_millis(milliseconds));
     }
+}
+
+/// What a new thread needs before it asks Windows for anything.
+pub(crate) fn start_here() -> Result<(), String> {
+    // SAFETY: both only set how this thread deals with the system.
+    unsafe {
+        // Places are real pixels on every monitor.
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok().map_err(|error| error.to_string())
+    }
+}
+
+/// Did the person press Esc since the last time somebody asked? With the Windows key it is for the Magnifier.
+pub(crate) fn escaped() -> bool {
+    // SAFETY: it only asks about keys. The low bit is "pressed since the last time you asked".
+    let state = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) };
+    let escape = state(VK_ESCAPE);
+    let is_ours = lock(&OUR_ESCAPE).is_some_and(|when| when.elapsed() < Duration::from_millis(300));
+    (escape & 1 != 0 || escape < 0) && !is_ours && state(VK_LWIN) >= 0 && state(VK_RWIN) >= 0
+}
+
+/// When Navi itself last pressed Esc: that stops nothing.
+static OUR_ESCAPE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn escape_is_ours() {
+    lock(&OUR_ESCAPE).replace(Instant::now());
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn pointer() -> Option<(i32, i32)> {
+    let mut place = POINT::default();
+    // SAFETY: `place` is written during the call.
+    unsafe { GetCursorPos(&raw mut place) }.ok()?;
+    Some((place.x, place.y))
+}
+
+/// The one the Magnifier counts from.
+pub(crate) fn main_screen() -> Area {
+    // SAFETY: plain questions, with a number for an answer.
+    let (right, bottom) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    Area { left: 0, top: 0, right, bottom }
+}
+
+/// Moves the pointer as a hand does it: the Magnifier only follows that. Where it is then.
+pub(crate) fn point_to((x, y): (i32, i32)) -> Option<(i32, i32)> {
+    let screen = main_screen();
+    let (x, y) = (x.clamp(0, screen.right - 1), y.clamp(0, screen.bottom - 1));
+    let to = |x: i32| {
+        let along = |at: i32, whole: i32| ((f64::from(at) + 0.5) * 65536.0 / f64::from(whole.max(1))) as i32;
+        let place = MOUSEINPUT {
+            dx: along(x, screen.right),
+            dy: along(y, screen.bottom),
+            dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+            ..Default::default()
+        };
+        send(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: place } }])
+    };
+    // It goes where the pointer was in the move before.
+    to(x).ok()?;
+    std::thread::sleep(Duration::from_millis(12));
+    to(if x > 0 { x - 1 } else { x + 1 }).ok()?;
+    std::thread::sleep(Duration::from_millis(12));
+    pointer()
+}
+
+/// How many times larger the Magnifier makes the screen, and the corner of what it shows of it.
+pub(crate) fn magnified() -> (f32, i32, i32) {
+    let (mut times, mut left, mut top) = (1.0, 0, 0);
+    // SAFETY: the three are written during the call, between the two that go around it.
+    let asked = unsafe {
+        MagInitialize().as_bool() && {
+            let asked = MagGetFullscreenTransform(&raw mut times, &raw mut left, &raw mut top).as_bool();
+            let _ = MagUninitialize();
+            asked
+        }
+    };
+    if asked { (times, left, top) } else { (1.0, 0, 0) }
+}
+
+pub(crate) fn handle(window: isize) -> HWND {
+    HWND(window as *mut c_void)
+}
+
+pub(crate) fn title_of(window: isize) -> String {
+    title(handle(window))
+}
+
+/// The window a thing is in, by the handle of any part of it.
+pub(crate) fn root_of(part: HWND) -> isize {
+    // SAFETY: a plain question about a window, which answers with none for one that is not there.
+    unsafe { GetAncestor(part, GA_ROOT) }.0 as isize
+}
+
+/// What is inside its frame, on the screen; nothing if it is closed or put away.
+pub(crate) fn area_of(window: isize) -> Option<Area> {
+    let window = handle(window);
+    let (mut inside, mut corner) = (RECT::default(), POINT::default());
+    // SAFETY: both are written during their calls. A window that is gone fails.
+    unsafe {
+        if IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() {
+            return None;
+        }
+        GetClientRect(window, &raw mut inside).ok()?;
+        ClientToScreen(window, &raw mut corner).ok().ok()?;
+    }
+    Some(Area { left: corner.x, top: corner.y, right: corner.x + inside.right, bottom: corner.y + inside.bottom })
+}
+
+/// Is this window what the person sees at this point? What is of Navi's own does not count: it is there
+/// because of the window.
+pub(crate) fn shows(window: isize, (x, y): (i32, i32)) -> bool {
+    // SAFETY: plain questions about windows.
+    let there = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+    there.0 as isize == window || is_ours(there) || process_of(there) == process_of(handle(window))
+}
+
+/// Does it show pages, whole or in a part of it? Those get their text ready only when somebody asks.
+pub(crate) fn has_pages(window: isize) -> bool {
+    let is_of_pages = |window: HWND| {
+        let class = class_of(window);
+        class.starts_with("Chrome_") || class == "MozillaWindowClass"
+    };
+    let window = handle(window);
+    let mut parts: Vec<HWND> = Vec::new();
+    // SAFETY: as in `windows`. The answer of this one means nothing.
+    let _ = unsafe { EnumChildWindows(Some(window), Some(add), LPARAM(&raw mut parts as isize)) };
+    is_of_pages(window) || parts.into_iter().any(is_of_pages)
+}
+
+/// Another range over the same text. `clone` gives the same one again: moving it would move both.
+pub(crate) fn copy_of(text: &UITextRange) -> uiautomation::Result<UITextRange> {
+    let text: &IUIAutomationTextRange = text.as_ref();
+    // SAFETY: a plain request to the program that has the text.
+    Ok(unsafe { text.Clone() }?.into())
+}
+
+/// As if the wheel turned over this window, so many pixels, without the pointer going there.
+pub(crate) fn wheel(window: isize, (x, y): (i32, i32), down: i32) -> bool {
+    // Most programs go about a hundred pixels for each notch.
+    let turn = (-down * NOTCH / 100).clamp(-30_000, 30_000);
+    let two = |low: i32, high: i32| (low & 0xFFFF) | ((high & 0xFFFF) << 16);
+    // SAFETY: a message of two numbers for the window; if it is gone, the call says so.
+    unsafe {
+        PostMessageW(
+            Some(handle(window)),
+            WM_MOUSEWHEEL,
+            WPARAM(two(0, turn).cast_unsigned() as usize),
+            LPARAM(two(x, y) as isize),
+        )
+    }
+    .is_ok()
+}
+
+/// Where a piece of text is on the screen, a part for each line; what is out of sight may be left out.
+pub(crate) fn areas_of(text: &UITextRange) -> Vec<Area> {
+    let text: &IUIAutomationTextRange = text.as_ref();
+    let mut areas = Vec::new();
+    // SAFETY: the array is ours to destroy, and its numbers, four for each area, are only read while it is held.
+    unsafe {
+        let Ok(array) = text.GetBoundingRectangles() else { return areas };
+        if array.is_null() {
+            return areas;
+        }
+        let count = SafeArrayGetUBound(array, 1).ok().and_then(|last| usize::try_from(last + 1).ok()).unwrap_or(0);
+        let mut numbers = std::ptr::null_mut();
+        if count > 0 && SafeArrayAccessData(array, &raw mut numbers).is_ok() {
+            for area in std::slice::from_raw_parts(numbers.cast::<f64>(), count).as_chunks::<4>().0 {
+                let [left, top, wide, high] = area.map(|side| side.round() as i32);
+                areas.push(Area { left, top, right: left + wide, bottom: top + high });
+            }
+            let _ = SafeArrayUnaccessData(array);
+        }
+        let _ = SafeArrayDestroy(array);
+    }
+    areas
 }
 
 /// The old text boxes of Windows do not tell their selection as the others do, but answer when asked where

@@ -1,0 +1,245 @@
+// For who sees badly, reads badly, or would rather listen or be shown.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Button, IconButton, Pressable, Segmented, Switch } from "../controls.slint";
+import { Middle, ModelBox, Problem, Quiet, Row, ShownEdit } from "parts.slint";
+
+export struct AccessView {
+    reads: bool,            // this system has what it takes to read aloud
+    voices: [string],
+    voice: int,
+    no-voice: bool,         // none of them speaks Portuguese
+    speed: string,          // "1,25×"
+    tone: int,
+    captions: bool,
+    hotkey: string,
+    problem: string,        // about the hotkey
+    size: int,              // of Navi's own window
+    shows: bool,            // where to click, in place of clicking
+    uses-computer: bool,    // the AI may see and use it
+}
+
+component Tone inherits Pressable {
+    in property <color> tone;
+    in property <bool> selected;
+    width: 58px;
+    height: 34px;
+    ring-radius: 17px;
+    border-radius: 17px;
+    border-width: root.selected ? 3px : 1px;
+    border-color: root.selected ? Theme.ink : Theme.line;
+    background: root.tone;
+    accessible-item-selected: root.selected;
+}
+
+export component AccessPage inherits VerticalLayout {
+    in property <AccessView> view;
+    callback read-window;
+    callback hear-voice;
+    callback pick-reading-voice(int);
+    callback change-reading-speed(bool);
+    callback pick-tone(int);
+    callback set-captions(bool);
+    callback save-reading-hotkey(string);
+    callback pick-own-size(int);
+    callback set-shows(bool);
+    callback zoom-window(int);
+    callback add-voices;
+    padding-top: 20px;
+    spacing: 16px;
+
+    if root.view.reads: Row {
+        label: "Ler comigo";
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                primary: true;
+                icon: Icons.speaker;
+                text: "Ler a janela de trás";
+                clicked => { root.read-window(); }
+            }
+
+            Button {
+                text: "Ouvir a voz";
+                clicked => { root.hear-voice(); }
+            }
+        }
+
+        Quiet {
+            text: "Lê em voz alta a página ou o documento em que você estava, desce junto e marca cada palavra. Selecione um pedaço para ouvir só ele. Também dá para pedir: “lê para mim”. A voz é a do Windows: não gasta IA nem internet.";
+        }
+    }
+
+    if root.view.reads: Row {
+        label: "Atalho";
+        HorizontalLayout {
+            spacing: 8px;
+            keys := ShownEdit {
+                shown: root.view.hotkey;
+                mono: true;
+                icon: Icons.keys;
+                placeholder-text: "sem atalho";
+                accessible-label: "Atalho para ler em voz alta";
+                accepted(text) => { root.save-reading-hotkey(text); }
+            }
+
+            Button {
+                text: "Usar";
+                enabled: keys.text != root.view.hotkey;
+                clicked => { root.save-reading-hotkey(keys.text); }
+            }
+        }
+
+        if root.view.problem != "": Problem {
+            text: root.view.problem;
+        }
+
+        Quiet {
+            text: "Uma vez começa, de novo pausa e continua. Esc para. As teclas de música do teclado também funcionam enquanto ele lê.";
+        }
+    }
+
+    if root.view.reads: Row {
+        label: "Voz";
+        ModelBox {
+            horizontal-stretch: 1;
+            model: root.view.voices;
+            shown: root.view.voice;
+            accessible-label: "Voz que lê";
+            selected => { root.pick-reading-voice(self.current-index); }
+        }
+
+        if root.view.no-voice: HorizontalLayout {
+            spacing: 12px;
+            Quiet {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: "Este Windows ainda não tem voz em português. É de graça, e fica no seu computador.";
+            }
+
+            Button {
+                text: "Pôr uma voz";
+                clicked => { root.add-voices(); }
+            }
+        }
+    }
+
+    if root.view.reads: Row {
+        label: "Velocidade";
+        HorizontalLayout {
+            height: Metrics.control;
+            spacing: 4px;
+            alignment: start;
+            Middle {
+                IconButton {
+                    icon: Icons.minus;
+                    tone: Theme.ink;
+                    label: "Ler mais devagar";
+                    clicked => { root.change-reading-speed(false); }
+                }
+            }
+
+            Text {
+                width: 62px;
+                text: root.view.speed;
+                color: Theme.ink;
+                font-size: 17px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-label: "Velocidade " + root.view.speed;
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.plus;
+                    tone: Theme.ink;
+                    label: "Ler mais rápido";
+                    clicked => { root.change-reading-speed(true); }
+                }
+            }
+        }
+    }
+
+    if root.view.reads: Row {
+        label: "Marca-texto";
+        HorizontalLayout {
+            height: Metrics.control;
+            spacing: 8px;
+            alignment: start;
+            for choice[i] in [
+                { tone: #ffd21f, name: "Amarelo" }, { tone: #3ddc84, name: "Verde" },
+                { tone: #3fa9ff, name: "Azul" }, { tone: #ff6fb5, name: "Rosa" },
+            ]: Middle {
+                Tone {
+                    tone: choice.tone;
+                    label: choice.name;
+                    selected: root.view.tone == i;
+                    clicked => { root.pick-tone(i); }
+                }
+            }
+        }
+    }
+
+    if root.view.reads: Switch {
+        text: "Mostrar também a frase em letras grandes";
+        checked: root.view.captions;
+        toggled => { root.set-captions(self.checked); }
+    }
+
+    if root.view.reads: Row {
+        label: "Aumentar";
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                icon: Icons.plus;
+                text: "Aumentar";
+                clicked => { root.zoom-window(1); }
+            }
+
+            Button {
+                icon: Icons.minus;
+                text: "Diminuir";
+                clicked => { root.zoom-window(-1); }
+            }
+
+            Button {
+                text: "Normal";
+                clicked => { root.zoom-window(0); }
+            }
+        }
+
+        Quiet {
+            text: "Vale para a janela de trás, e também falando: “aumenta isso”, “volta ao normal”. Em páginas e documentos só o conteúdo cresce; nos outros programas entra a Lupa do Windows.";
+        }
+    }
+
+    Row {
+        label: "Este Navi";
+        Segmented {
+            horizontal-stretch: 1;
+            model: ["Como o Windows", "Normal", "Maior", "Grande", "Enorme"];
+            current-index: root.view.size;
+            selected => { root.pick-own-size(self.current-index); }
+        }
+
+        Quiet {
+            text: "O tamanho das letras e dos botões desta janela.";
+        }
+    }
+
+    if root.view.reads: Row {
+        label: "Mostrar";
+        Switch {
+            text: "Mostrar onde clicar, em vez de clicar por mim";
+            checked: root.view.shows;
+            toggled => { root.set-shows(self.checked); }
+        }
+
+        Quiet {
+            text: (root.view.uses-computer ? "" : "Primeiro ligue o uso do computador, na aba Ferramentas. ") + "Para aprender ou fazer com as suas mãos: o mascote vai até o botão, diz o que fazer e espera por você, um passo de cada vez.";
+        }
+    }
+}

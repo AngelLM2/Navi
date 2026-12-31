@@ -24,7 +24,7 @@ concurrency:
 jobs:
   person:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: "1"
@@ -53,6 +53,10 @@ jobs:
       - name: What the person needs
         if: ${{ steps.wait.outputs.later != 'true' }}
         run: pip install --quiet uiautomation pillow imageio-ffmpeg
+      # These machines have no sound, and a voice has to have where to come out.
+      - name: A sound card
+        if: ${{ steps.wait.outputs.later != 'true' }}
+        uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
       - name: A larger screen
         if: ${{ steps.wait.outputs.later != 'true' }}
         shell: pwsh

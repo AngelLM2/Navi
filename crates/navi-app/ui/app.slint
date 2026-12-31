@@ -4,6 +4,7 @@ import { Dye, Look, Metrics, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton, Pressable, ScrollView, Tip, TipLayer, Waves } from "controls.slint";
 import { PetWindow } from "pet.slint";
+import { MarkView, MarkWindow, PointWindow, ReaderWindow } from "reading.slint";
 import { Mascot, Mood } from "mascot.slint";
 import {
     BlockKind, BlockView, Exchange, ExchangeView, FileView, LineKind, LineView, PermissionCard, PermissionView, Remedy, ToolState,
@@ -11,7 +12,7 @@ import {
 import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
 import { ProjectBar, ProjectsPage, ProjectsView, ProjectView, WorkChip, WorkState, WorkView } from "projects.slint";
 import {
-    FactView, LessonView, WordView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
+    AccessView, FactView, LessonView, WordView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
     ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView,
     WakeView,
 } from "settings.slint";
@@ -21,6 +22,7 @@ export {
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
     ToolState, ToolsView, VoiceModelView, VoiceView, WakeView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
     MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PetWindow, PlaceView, Mood,
+    AccessView, MarkView, MarkWindow, PointWindow, ReaderWindow,
 }
 
 // Speaking: not now, being heard, being written down.
@@ -62,8 +64,8 @@ component Chip inherits Pressable {
 
         Text {
             text: root.view.label;
-            // Two of them, and what is before them, fit in the window.
-            max-width: 188px;
+            // Two of them, with what is before and after them, fit in the window.
+            max-width: 168px;
             color: root.view.on ? Theme.on : Theme.ink;
             font-size: Metrics.small-text;
             font-weight: 600;
@@ -117,6 +119,7 @@ export component AppWindow inherits Window {
     in property <[PastView]> past;
     in property <MindsView> minds;
     in property <PetView> pet;
+    in property <AccessView> access;
     in property <bool> on-top: true;
     in property <bool> tucks: true;         // it has somewhere to go while it works
     in property <string> other;             // the AI that can go on in the place of this one
@@ -225,6 +228,18 @@ export component AppWindow inherits Window {
     callback sign-in <=> settings-page.sign-in;
     callback remove-server <=> settings-page.remove-server;
     callback forget-allowed <=> settings-page.forget-allowed;
+    callback read-window;                   // aloud, the one the person was in
+    callback read-answer(int);
+    callback hear-voice <=> settings-page.hear-voice;
+    callback pick-reading-voice <=> settings-page.pick-reading-voice;
+    callback change-reading-speed <=> settings-page.change-reading-speed;
+    callback pick-tone <=> settings-page.pick-tone;
+    callback set-captions <=> settings-page.set-captions;
+    callback save-reading-hotkey <=> settings-page.save-reading-hotkey;
+    callback pick-own-size <=> settings-page.pick-own-size;
+    callback set-shows <=> settings-page.set-shows;
+    callback zoom-window <=> settings-page.zoom-window;
+    callback add-voices <=> settings-page.add-voices;
 
     private property <bool> busy: root.phase == Phase.waiting || root.phase == Phase.writing;
     private property <bool> glad;           // for a moment, when an answer is whole
@@ -707,6 +722,16 @@ export component AppWindow inherits Window {
                     input.focus();
                 }
             }
+
+            if root.access.reads: IconButton {
+                size: 30px;
+                icon: Icons.speaker;
+                tone: Theme.ink;
+                label: "Ler em voz alta" + (root.access.hotkey != "" ? " (" + root.access.hotkey + ")" : "");
+                clicked => {
+                    root.read-window();
+                }
+            }
         }
 
         notice-text := Text {
@@ -809,6 +834,8 @@ export component AppWindow inherits Window {
                         }
                         put-back(part, file) => { root.put-back(i, part, file); }
                         put-again(part, file) => { root.put-again(i, part, file); }
+                        reads: root.access.reads && !(root.busy && self.is-last);
+                        read => { root.read-answer(i); }
                         lines(part, file) => { root.changed-lines(i, part, file) }
                         other: root.other;
                         remedy(what) => {
@@ -852,6 +879,8 @@ export component AppWindow inherits Window {
                     routines: root.routines;
                     minds: root.minds;
                     pet: root.pet;
+                    access: root.access;
+                    read-window => { root.read-window(); }
                     pasted-key <=> root.pasted-key;
                     paste-key(text) => { root.paste-key(text); }
                     choose-company(id) => { root.choose-company(id); }
@@ -917,6 +946,7 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 visible: root.trying;
                 can-speak: root.can-speak;
+                reads: root.access.reads;
                 hotkey: root.settings.hotkey;
                 try(text) => {
                     input.text = text;
@@ -946,7 +976,9 @@ export component AppWindow inherits Window {
 export component TrayIcon inherits SystemTrayIcon {
     callback open;
     callback new-conversation;
+    callback read-window;
     callback quit;
+    in property <bool> reads;               // it can read aloud here
     in property <bool> hears;               // the microphone is open, for whoever calls it
     icon: root.hears ? @image-url("icon-ears.png") : @image-url("icon.png");
     tooltip: root.hears ? "Navi, atento ao “Ei, Navi”" : "Navi";
@@ -965,6 +997,13 @@ export component TrayIcon inherits SystemTrayIcon {
             title: "Nova conversa";
             activated => {
                 root.new-conversation();
+            }
+        }
+        MenuItem {
+            title: "Ler em voz alta";
+            enabled: root.reads;
+            activated => {
+                root.read-window();
             }
         }
         MenuSeparator { }

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use navi_computer::Access;
 use navi_core::ai::agent::{Decision, Question};
 use navi_core::data::{secrets, skills};
 use navi_core::tools::login;
@@ -255,6 +256,11 @@ impl App {
         }
         if let Some(computer) = self.computer.as_ref().filter(|_| settings.computer) {
             own.push(computer.clone());
+        }
+        // These are there for everybody: they show the model nothing, and change nothing.
+        if let (Some(computer), Some(reader)) = (&self.computer, &self.aloud.reader) {
+            let (computer, reader) = (computer.clone(), reader.clone());
+            own.push(Arc::new(Access { reader, computer, own_size: self.own_size.clone() }));
         }
         if let Some(projects) = self.projects_tool() {
             own.push(projects);

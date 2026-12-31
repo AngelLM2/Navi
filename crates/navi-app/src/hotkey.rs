@@ -1,8 +1,10 @@
-//! The keys that call Navi from anywhere.
+//! The keys that call Navi from anywhere, and those of the reading.
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use global_hotkey::hotkey::{Code, HotKey};
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,45 +13,111 @@ pub enum Press {
     Up,
 }
 
-pub struct Hotkey {
-    manager: Option<GlobalHotKeyManager>,
-    current: Option<HotKey>,
+/// What the keys are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Which {
+    /// Calls Navi, or sends it away.
+    Navi,
+    /// Reads the window aloud; then pauses, and goes on.
+    Read,
+    /// The keys for music that many keyboards have: they are Navi's only while it reads.
+    Toggle,
+    Back,
+    Skip,
 }
 
-impl Hotkey {
+const OF_MUSIC: [(Which, Code); 3] = [
+    (Which::Toggle, Code::MediaPlayPause),
+    (Which::Back, Code::MediaTrackPrevious),
+    (Which::Skip, Code::MediaTrackNext),
+];
+
+type Known = Arc<Mutex<BTreeMap<u32, Which>>>;
+
+pub struct Hotkeys {
+    manager: Option<GlobalHotKeyManager>,
+    current: BTreeMap<Which, HotKey>,
+    /// The same, for the system's thread: it only tells the id.
+    known: Known,
+}
+
+impl Hotkeys {
     /// `pressed` is called from the system's own thread.
-    pub fn new(pressed: impl Fn(Press) + Send + Sync + 'static) -> Self {
+    pub fn new(pressed: impl Fn(Which, Press) + Send + Sync + 'static) -> Self {
+        let known = Known::default();
+        let of = known.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            pressed(match event.state {
-                HotKeyState::Pressed => Press::Down,
-                HotKeyState::Released => Press::Up,
-            });
+            let Some(which) = lock(&of).get(&event.id).copied() else { return };
+            pressed(
+                which,
+                match event.state {
+                    HotKeyState::Pressed => Press::Down,
+                    HotKeyState::Released => Press::Up,
+                },
+            );
         }));
-        Self { manager: GlobalHotKeyManager::new().ok(), current: None }
+        Self { manager: GlobalHotKeyManager::new().ok(), current: BTreeMap::new(), known }
     }
 
     /// Takes these keys. The old ones are let go only when the new ones are ours.
-    pub fn take(&mut self, keys: &str) -> Result<(), String> {
+    pub fn take(&mut self, which: Which, keys: &str) -> Result<(), String> {
         let wanted = parse(keys)?;
-        if self.current == Some(wanted) {
+        if self.current.iter().any(|(other, taken)| *other != which && *taken == wanted) {
+            return Err(format!("{keys} já é outro atalho do Navi. Escolha outro."));
+        }
+        self.register(which, wanted, keys)
+    }
+
+    fn register(&mut self, which: Which, wanted: HotKey, keys: &str) -> Result<(), String> {
+        if self.current.get(&which) == Some(&wanted) {
             return Ok(());
         }
         let manager = self.manager.as_ref().ok_or("O sistema não deixou o Navi usar atalhos.")?;
         manager
             .register(wanted)
             .map_err(|_| format!("{keys} já é o atalho de outro programa. Escolha outro nos ajustes."))?;
-        if let Some(old) = self.current.replace(wanted) {
+        self.let_go(which);
+        self.current.insert(which, wanted);
+        lock(&self.known).insert(wanted.id(), which);
+        Ok(())
+    }
+
+    pub fn let_go(&mut self, which: Which) {
+        let Some(old) = self.current.remove(&which) else { return };
+        lock(&self.known).remove(&old.id());
+        if let Some(manager) = &self.manager {
             // Not ours to give back any more is as good as given back.
             let _ = manager.unregister(old);
         }
-        Ok(())
     }
+
+    pub fn take_the_music_keys(&mut self, on: bool) {
+        for (which, code) in OF_MUSIC {
+            if on {
+                // Another program may have them: the buttons and the other keys are still there.
+                let _ = self.register(which, HotKey::new(None, code), "");
+            } else {
+                self.let_go(which);
+            }
+        }
+    }
+}
+
+fn lock(known: &Known) -> MutexGuard<'_, BTreeMap<u32, Which>> {
+    known.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A key alone would stop working in every other program; only the F keys may come alone.
 fn parse(keys: &str) -> Result<HotKey, String> {
-    let hotkey = HotKey::from_str(keys.trim())
-        .map_err(|_| format!("Não entendi o atalho “{}”. Um exemplo: Ctrl+Shift+Space.", keys.trim()))?;
+    let keys = keys.trim();
+    // What people call it, and what the library does.
+    let named: Vec<&str> = keys
+        .split('+')
+        .map(str::trim)
+        .map(|key| if ["win", "windows"].contains(&key.to_lowercase().as_str()) { "Super" } else { key })
+        .collect();
+    let hotkey = HotKey::from_str(&named.join("+"))
+        .map_err(|_| format!("Não entendi o atalho “{keys}”. Um exemplo: Ctrl+Shift+Space."))?;
     let is_function = matches!(
         hotkey.key,
         Code::F1
@@ -65,7 +133,7 @@ fn parse(keys: &str) -> Result<HotKey, String> {
             | Code::F11
             | Code::F12
     );
-    let only_shift = hotkey.mods.is_empty() || hotkey.mods == global_hotkey::hotkey::Modifiers::SHIFT;
+    let only_shift = hotkey.mods.is_empty() || hotkey.mods == Modifiers::SHIFT;
     if only_shift && !is_function {
         return Err("Use Ctrl, Alt ou a tecla Windows junto, para não atrapalhar a digitação.".to_owned());
     }
@@ -74,15 +142,18 @@ fn parse(keys: &str) -> Result<HotKey, String> {
 
 #[cfg(test)]
 mod tests {
+    use navi_core::data::settings::{Access, DEFAULT_HOTKEY};
+
     use super::*;
 
     #[test]
     fn keys_that_would_break_typing_are_refused() {
-        for keys in ["A", "Shift+A", "Space", "", "Ctrl+", "banana"] {
+        for keys in ["A", "Shift+A", "Space", "", "Ctrl+", "banana", "Win"] {
             assert!(parse(keys).is_err(), "{keys}");
         }
-        for keys in [navi_core::data::settings::DEFAULT_HOTKEY, "Alt+N", "F9", " ctrl+alt+k ", "Super+J"] {
+        for keys in [DEFAULT_HOTKEY, &Access::default().hotkey, "Alt+N", "F9", " ctrl+alt+k ", "Super+J", "windows+j"] {
             assert!(parse(keys).is_ok(), "{keys}");
         }
+        assert_eq!(parse("Win+J"), parse("Super+J"));
     }
 }

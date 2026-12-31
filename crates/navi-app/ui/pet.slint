@@ -59,6 +59,7 @@ export component PetWindow inherits Window {
     in property <bool> alone;               // it asks nothing before doing things
     in property <bool> hears;               // its microphone is open, for whoever calls it
     in property <bool> seen: true;          // hidden, nothing in it moves
+    in property <float> larger: 1;          // the letters of the balloon, for who sees badly
 
     callback open;
     callback open-settings;
@@ -72,7 +73,8 @@ export component PetWindow inherits Window {
     out property <length> above: 46px * root.unit;
     private property <length> face-box: root.size + 2 * root.margin;
     private property <bool> speaks: root.balloon != "" || root.listening;
-    private property <length> balloon-width: root.speaks ? 268px : 0px;
+    private property <length> text-width: 224px * root.larger;
+    private property <length> balloon-width: root.speaks ? root.text-width + 44px : 0px;
     private property <length> balloon-height: root.listening ? 48px : text-size.preferred-height + 26px;
     out property <length> wanted-width: root.face-box + root.balloon-width;
     out property <length> wanted-height: max(root.above + root.face-height + root.margin, root.speaks ? root.balloon-height + 2 * root.margin : 0px);
@@ -100,10 +102,10 @@ export component PetWindow inherits Window {
     // To measure the text, before there is a balloon for it.
     text-size := Text {
         visible: false;
-        width: 224px;
+        width: root.text-width;
         height: 0px;
         text: root.balloon;
-        font-size: Metrics.body-text;
+        font-size: Metrics.body-text * root.larger;
         wrap: word-wrap;
     }
 
@@ -128,10 +130,10 @@ export component PetWindow inherits Window {
         if !root.listening: Text {
             x: 18px;
             y: 13px;
-            width: 224px;
+            width: root.text-width;
             text: root.balloon;
             color: Theme.ink;
-            font-size: Metrics.body-text;
+            font-size: Metrics.body-text * root.larger;
             wrap: word-wrap;
             accessible-role: AccessibleRole.none;
         }

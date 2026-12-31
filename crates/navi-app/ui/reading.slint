@@ -1,0 +1,316 @@
+// What shows while Navi reads aloud: the bar with its buttons, and the marks over what is being read. And
+// the ring around what the person is shown.
+import { Palette } from "std-widgets.slint";
+import { Look, Metrics, Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, Pressable } from "controls.slint";
+import { Mascot, Mood } from "mascot.slint";
+
+// A part of a window, in its own measure.
+export struct MarkView {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
+export component ReaderWindow inherits Window {
+    title: "Navi, leitura";
+    icon: @image-url("icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Theme.text-font;
+
+    in property <Look> look;
+    in property <bool> seen: true;          // hidden, nothing in it moves
+    in property <bool> paused;
+    in property <string> speed: "1×";
+    in property <string> caption;           // the sentence, in large letters; empty, none
+
+    callback toggle;
+    callback back;
+    callback skip;
+    callback slower;
+    callback faster;
+    callback stop;
+    callback drag;
+    callback fit(length, length);
+
+    out property <length> margin: 8px;
+    private property <length> bar-width: 404px;
+    private property <length> bar-height: 60px;
+    private property <length> text-width: 560px;
+    private property <length> caption-height: root.caption != "" ? caption-size.preferred-height + 36px : 0px;
+    out property <length> wanted-width: (root.caption != "" ? root.text-width + 48px : root.bar-width) + 2 * root.margin;
+    out property <length> wanted-height: root.bar-height + 2 * root.margin + (root.caption != "" ? root.caption-height + 8px : 0px);
+    min-width: root.wanted-width;
+    max-width: root.wanted-width;
+    min-height: root.wanted-height;
+    max-height: root.wanted-height;
+
+    private property <{x: length, y: length}> wanted: { x: root.wanted-width, y: root.wanted-height };
+    changed wanted => {
+        root.fit(root.wanted-width, root.wanted-height);
+    }
+
+    function wear() {
+        Theme.look = root.look;
+        Palette.color-scheme = root.look.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        root.wear();
+    }
+    changed look => {
+        root.wear();
+    }
+
+    // To measure the sentence, before there is a place for it.
+    caption-size := Text {
+        visible: false;
+        width: root.text-width;
+        height: 0px;
+        text: root.caption;
+        font-size: 23px;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+
+    if root.caption != "": Rectangle {
+        y: root.margin;
+        x: root.margin;
+        width: root.width - 2 * root.margin;
+        height: root.caption-height;
+        border-radius: 26px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+        Text {
+            x: 24px;
+            y: 18px;
+            width: root.text-width;
+            text: root.caption;
+            color: Theme.ink;
+            font-size: 23px;
+            font-weight: 600;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - root.margin;
+        width: root.bar-width;
+        height: root.bar-height;
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+
+        // Anywhere without a button moves it.
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.drag();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 4px;
+
+            VerticalLayout {
+                alignment: center;
+                padding-right: 10px;
+                Mascot {
+                    width: 46px;
+                    playful: false;
+                    alive: root.seen;
+                    edge: Theme.line;
+                    mood: root.paused ? Mood.idle : Mood.back;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.back;
+                    tone: Theme.ink;
+                    label: "Voltar uma frase";
+                    clicked => { root.back(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Pressable {
+                    width: 42px;
+                    height: 42px;
+                    border-radius: 21px;
+                    ring-radius: 21px;
+                    label: root.paused ? "Continuar a leitura" : "Pausar a leitura";
+                    background: self.has-hover ? Theme.accent.mix(Theme.ink, 86%) : Theme.accent;
+                    animate background { duration: Theme.quick; }
+                    clicked => { root.toggle(); }
+                    Icon {
+                        size: 22px;
+                        source: root.paused ? Icons.play : Icons.pause;
+                        color: Theme.on;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.skip;
+                    tone: Theme.ink;
+                    label: "Pular para o próximo parágrafo";
+                    clicked => { root.skip(); }
+                }
+            }
+
+            Rectangle { width: 6px; }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.minus;
+                    tone: Theme.ink;
+                    label: "Mais devagar";
+                    clicked => { root.slower(); }
+                }
+            }
+
+            Text {
+                width: 48px;
+                text: root.speed;
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-label: "Velocidade " + root.speed;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.plus;
+                    tone: Theme.ink;
+                    label: "Mais rápido";
+                    clicked => { root.faster(); }
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.close;
+                    tone: Theme.ink;
+                    label: "Parar de ler (Esc)";
+                    clicked => { root.stop(); }
+                }
+            }
+        }
+    }
+}
+
+// Over the whole part of the window that shows the text. Clicks go through it.
+export component MarkWindow inherits Window {
+    title: "Navi, marca-texto";
+    icon: @image-url("icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    in property <color> tone: #ffd21f;
+    in property <[MarkView]> lines;
+    in property <bool> has-word;
+    in property <MarkView> word;
+
+    for line in root.lines: Rectangle {
+        x: line.x - 4px;
+        y: line.y - 1px;
+        width: line.width + 8px;
+        height: line.height + 2px;
+        border-radius: 6px;
+        background: root.tone.with-alpha(0.24);
+    }
+
+    if root.has-word: Rectangle {
+        x: root.word.x - 3px;
+        y: root.word.y - 1px;
+        width: root.word.width + 6px;
+        height: root.word.height + 2px;
+        border-radius: 5px;
+        background: root.tone.with-alpha(0.34);
+        clip: true;
+        Rectangle {
+            y: parent.height - self.height;
+            height: 3px;
+            background: root.tone.darker(35%);
+        }
+    }
+}
+
+// Around what the person is shown. Clicks go through it, to what is under it.
+export component PointWindow inherits Window {
+    title: "Navi, aqui";
+    icon: @image-url("icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    in property <bool> seen: true;
+    in property <bool> motion: true;
+    // From the edge of the window to what it is about.
+    out property <length> margin: 20px;
+    private property <bool> out-there;
+
+    Rectangle {
+        property <length> gap: root.out-there ? 2px : 12px;
+        animate gap { duration: root.motion ? 620ms : 0ms; easing: ease-in-out; }
+        x: self.gap;
+        y: self.gap;
+        width: root.width - 2 * self.gap;
+        height: root.height - 2 * self.gap;
+        border-radius: min(20px, self.height / 2);
+        border-width: 3px;
+        border-color: #ff6a2b.with-alpha(root.out-there ? 0.15 : 0.6);
+    }
+
+    // On what is light and on what is dark, one of the two is seen.
+    Rectangle {
+        x: root.margin - 7px;
+        y: root.margin - 7px;
+        width: root.width - 2 * self.x;
+        height: root.height - 2 * self.y;
+        border-radius: min(14px, self.height / 2);
+        border-width: 6px;
+        border-color: white;
+    }
+
+    Rectangle {
+        x: root.margin - 6px;
+        y: root.margin - 6px;
+        width: root.width - 2 * self.x;
+        height: root.height - 2 * self.y;
+        border-radius: min(13px, self.height / 2);
+        border-width: 4px;
+        border-color: #ff6a2b;
+    }
+
+    Timer {
+        interval: 700ms;
+        running: root.seen && root.motion;
+        triggered => {
+            root.out-there = !root.out-there;
+        }
+    }
+}

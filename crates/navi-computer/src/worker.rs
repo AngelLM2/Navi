@@ -1,5 +1,6 @@
 //! One job at a time, with whatever hands there are.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::mpsc;
 
@@ -9,9 +10,11 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use navi_core::tools::{Picture, ToolOutput, called};
 use serde_json::{Map, Value};
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::keys::Key;
-use crate::{Button, Context, Element, Focus, Hands, Job, Shot, WindowInfo, keys, risk};
+use crate::reading::Area;
+use crate::{Button, Context, Element, Focus, Hands, Job, Pointed, Shot, Size, WindowInfo, keys, risk};
 
 /// Larger pictures are made smaller by the providers anyway, and then the places in them move.
 const LONGEST_SIDE: u32 = 1568;
@@ -24,10 +27,16 @@ const SETTLE: u64 = 350;
 const LONGEST_WAIT: u32 = 60;
 /// Letters typed between one look at the person and the next.
 const BITE: usize = 20;
+/// Pressing this close to what was shown is pressing it, in pixels.
+const AROUND: i32 = 8;
 const PASSWORD: &str = "this is a password field: only the person types there. Ask them to";
 
-pub(crate) fn work<H: Hands>(inbox: &mpsc::Receiver<Job>, hands: Result<H, String>) {
-    let mut desk = hands.map(Desk::new);
+pub(crate) fn work<H: Hands>(
+    inbox: &mpsc::Receiver<Job>,
+    hands: Result<H, String>,
+    point: UnboundedSender<Option<Pointed>>,
+) {
+    let mut desk = hands.map(|hands| Desk::new(hands, point));
     while let Ok(job) = inbox.recv() {
         // Whoever asked may have given up: then nobody gets the answer.
         match (job, &mut desk) {
@@ -41,7 +50,11 @@ pub(crate) fn work<H: Hands>(inbox: &mpsc::Receiver<Job>, hands: Result<H, Strin
                 }
             }
             (
-                Job::Call { answer, .. } | Job::Picture(answer) | Job::Reading(answer) | Job::Open(_, answer),
+                Job::Call { answer, .. }
+                | Job::Picture(answer)
+                | Job::Reading(answer)
+                | Job::Open(_, answer)
+                | Job::Zoom { answer, .. },
                 Err(why),
             ) => {
                 let _ = answer.send(ToolOutput::failure(why.clone()));
@@ -66,6 +79,9 @@ pub(crate) fn work<H: Hands>(inbox: &mpsc::Receiver<Job>, hands: Result<H, Strin
             }
             (Job::Open(what, answer), Ok(desk)) => {
                 let _ = answer.send(desk.open(&what).unwrap_or_else(ToolOutput::failure));
+            }
+            (Job::Zoom { to, whole_screen, times, answer }, Ok(desk)) => {
+                let _ = answer.send(desk.zoom(to, whole_screen, times).unwrap_or_else(ToolOutput::failure));
             }
         }
     }
@@ -119,6 +135,9 @@ struct Desk<H> {
     renumbered: bool,
     /// The person pressed Esc since the question was asked.
     stopped: bool,
+    point: UnboundedSender<Option<Pointed>>,
+    /// How many steps larger (or smaller) than it was each window is: the way back.
+    resized: HashMap<isize, i32>,
 }
 
 enum Target {
@@ -127,12 +146,22 @@ enum Target {
 }
 
 fn acts(name: &str) -> bool {
-    !matches!(name, "list_windows" | "read_window" | "look_at_screen" | "wait")
+    !matches!(name, "list_windows" | "read_window" | "look_at_screen" | "wait" | "point_at")
 }
 
 impl<H: Hands> Desk<H> {
-    fn new(hands: H) -> Self {
-        Self { hands, elements: Vec::new(), view: None, known: None, judged: None, renumbered: false, stopped: false }
+    fn new(hands: H, point: UnboundedSender<Option<Pointed>>) -> Self {
+        Self {
+            hands,
+            elements: Vec::new(),
+            view: None,
+            known: None,
+            judged: None,
+            renumbered: false,
+            stopped: false,
+            point,
+            resized: HashMap::new(),
+        }
     }
 
     fn begin(&mut self) {
@@ -372,8 +401,128 @@ impl<H: Hands> Desk<H> {
                 }
                 done("Scrolled.")
             }
+            "point_at" => {
+                let target = self.target(arguments)?.ok_or("say which element, or x and y")?;
+                let say = text(arguments, "say")?.to_owned();
+                let seconds = arguments.get("seconds").and_then(Value::as_f64).unwrap_or(60.0).clamp(5.0, 150.0);
+                let how = self.show(&target, &say, seconds, given_up);
+                // Whatever came of it, the mark goes away. Without a window to show it, nobody saw it.
+                let _ = self.point.send(None);
+                done(how?)
+            }
             _ => Err("there is no such tool".into()),
         }
+    }
+
+    /// Until the person presses there, or something else happens.
+    fn show(
+        &mut self,
+        target: &Target,
+        say: &str,
+        seconds: f64,
+        given_up: &dyn Fn() -> bool,
+    ) -> Result<&'static str, Halt> {
+        let window = self.hands.window()?.id;
+        let mut shown = None;
+        // What they pressed until now was about something else.
+        self.hands.pressed();
+        for tenth in 0..(seconds * 10.0).round() as u32 {
+            if given_up() || self.hands.stopped() {
+                return Err(Halt::Stopped);
+            }
+            // The window may be moved, or what is in it.
+            if tenth % 5 == 0 {
+                let Some(area) = self.where_is(target) else {
+                    return if shown.is_none() {
+                        Err("it is out of sight: scroll to it and read_window again".into())
+                    } else {
+                        Ok("It is not there any more: maybe they did it. Look again.")
+                    };
+                };
+                if shown != Some(area) {
+                    shown = Some(area);
+                    let _ = self.point.send(Some(Pointed { area, say: say.to_owned() }));
+                }
+            }
+            if let (Some(area), Some((x, y))) = (shown, self.hands.pressed())
+                && area.holds(x, y, AROUND)
+            {
+                self.hands.wait(SETTLE);
+                return Ok("The person clicked there. Look again before the next step.");
+            }
+            if tenth % 5 == 4 && !self.hands.is_there(window) && self.hands.window()?.id != window {
+                return Ok("Another window is in front now: maybe they did it. Look again.");
+            }
+            self.hands.wait(100);
+        }
+        Ok("They have not clicked there yet, and the mark is gone. Ask whether they found it.")
+    }
+
+    fn where_is(&mut self, target: &Target) -> Option<Area> {
+        match target {
+            Target::Element(index) => {
+                let name = self.elements.get(*index)?.name.clone();
+                self.hands.name_of(*index).filter(|now| *now == name)?;
+                self.hands.area_of(*index)
+            }
+            // A picture does not tell how large the thing is.
+            Target::Place(x, y) => Some(Area { left: x - 24, top: y - 24, right: x + 24, bottom: y + 24 }),
+        }
+    }
+
+    /// The page or the document, when the program does that; or the whole screen.
+    fn zoom(&mut self, to: Size, whole_screen: bool, times: Option<u32>) -> Result<ToolOutput, String> {
+        let window = self.hands.window()?;
+        let way = if whole_screen { Way::Screen } else { way_of(&window.app) };
+        let steps = self.resized.get(&window.id).copied().unwrap_or(0);
+        if to == Size::Normal {
+            // First what was changed here, back by the same steps: the person may like it at 125%.
+            let was = self.hands.magnify(Size::Normal)?;
+            if steps != 0 && !whole_screen {
+                self.resize(way, steps < 0, steps.unsigned_abs())?;
+                self.resized.remove(&window.id);
+            } else if way == Way::Keys && was <= 1.0 {
+                self.hands.keys(&[Key::Ctrl, Key::Letter('0')])?;
+            }
+            return Ok(ToolOutput::text("It is back to its normal size."));
+        }
+        let larger = to == Size::Larger;
+        if way == Way::Screen {
+            let mut size = 1.0;
+            for _ in 0..times.unwrap_or(1).clamp(1, 4) {
+                size = self.hands.magnify(to)?;
+            }
+            return Ok(ToolOutput::text(if size > 1.0 {
+                format!(
+                    "The whole screen is at {:.0}% now, by the Windows Magnifier, and goes with the mouse. \
+                     Win+Esc ends it, or zoom with “normal”.",
+                    size * 100.0
+                )
+            } else {
+                "The Magnifier is off: the screen is at its normal size.".to_owned()
+            }));
+        }
+        let count = times.unwrap_or(2).clamp(1, 10);
+        self.resize(way, larger, count)?;
+        let change = i32::try_from(count).unwrap_or(1) * if larger { 1 } else { -1 };
+        self.resized.insert(window.id, steps + change);
+        Ok(ToolOutput::text(format!(
+            "What “{}” shows is {} now, by {count} steps. If they want more, ask for more; “normal” goes back.",
+            window.title,
+            if larger { "larger" } else { "smaller" }
+        )))
+    }
+
+    fn resize(&mut self, way: Way, larger: bool, times: u32) -> Result<(), String> {
+        for _ in 0..times {
+            if way == Way::Wheel {
+                self.hands.resize(larger)?;
+            } else {
+                self.hands.keys(&[Key::Ctrl, Key::Letter(if larger { '+' } else { '-' })])?;
+            }
+            self.hands.wait(60);
+        }
+        Ok(())
     }
 
     /// In small bites, each only if the person still wants it and is still there.
@@ -509,6 +658,59 @@ impl<H: Hands> Desk<H> {
         }
         let place = |at: f64, corner: i32| corner + ((at + 0.5) * view.scale) as i32;
         Ok(Some(Target::Place(place(x, view.left), place(y, view.top))))
+    }
+}
+
+/// How a program makes what it shows larger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Ctrl and the plus key.
+    Keys,
+    /// Ctrl and the wheel.
+    Wheel,
+    /// It does not: the whole screen is made larger.
+    Screen,
+}
+
+fn way_of(app: &str) -> Way {
+    const KEYS: &[&str] = &[
+        "chrome",
+        "msedge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "arc",
+        "thorium",
+        "librewolf",
+        "zen",
+        "code",
+        "cursor",
+        "windsurf",
+        "notepad",
+        "windowsterminal",
+        "discord",
+        "slack",
+        "ms-teams",
+        "teams",
+        "whatsapp",
+        "whatsapp.root",
+        "obsidian",
+        "notion",
+        "spotify",
+        "figma",
+        "acrobat",
+        "acrord32",
+        "sumatrapdf",
+    ];
+    const WHEEL: &[&str] = &["winword", "excel", "powerpnt", "outlook", "soffice", "soffice.bin", "explorer"];
+    let app = app.to_lowercase();
+    if KEYS.contains(&app.as_str()) {
+        Way::Keys
+    } else if WHEEL.contains(&app.as_str()) {
+        Way::Wheel
+    } else {
+        Way::Screen
     }
 }
 

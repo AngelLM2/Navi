@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use image::RgbaImage;
-use navi_computer::{Button, Computer, Element, Focus, Hands, Key, Shot, WindowInfo};
+use navi_computer::reading::Area;
+use navi_computer::{Button, Computer, Element, Focus, Hands, Key, Pointed, Shot, Size, WindowInfo};
 use navi_core::tools::{Permission, ToolOutput, ToolSource};
 use serde_json::{Map, Value, json};
 
@@ -17,6 +18,12 @@ struct Room {
     escape: bool,
     /// After this many things done, the person goes to window 9.
     leaves_after: usize,
+    /// Where the second element is.
+    place: Option<Area>,
+    /// Where the person will have pressed the mouse, each time it is asked.
+    presses: Vec<Option<(i32, i32)>>,
+    program: &'static str,
+    magnified: f32,
 }
 
 #[derive(Clone)]
@@ -43,8 +50,8 @@ impl FakeHands {
 
 impl Hands for FakeHands {
     fn window(&mut self) -> Result<WindowInfo, String> {
-        let (id, process) = self.room().window;
-        Ok(WindowInfo { id, title: "Nota".into(), app: "notepad".into(), process })
+        let Room { window: (id, process), program: app, .. } = *self.room();
+        Ok(WindowInfo { id, title: "Nota".into(), app: app.into(), process })
     }
     fn windows(&mut self) -> Result<Vec<WindowInfo>, String> {
         let window = |id, title: &str, app: &str| WindowInfo { id, title: title.into(), app: app.into(), process: 1 };
@@ -77,6 +84,13 @@ impl Hands for FakeHands {
     fn press(&mut self, element: usize, button: Button, times: u32) -> Result<(), String> {
         self.note(format!("press {element} {button:?} {times}"))
     }
+    fn area_of(&mut self, _element: usize) -> Option<Area> {
+        self.room().place
+    }
+    fn pressed(&mut self) -> Option<(i32, i32)> {
+        let mut room = self.room();
+        if room.presses.is_empty() { None } else { room.presses.remove(0) }
+    }
     fn shot(&mut self, whole_screen: bool) -> Result<Shot, String> {
         let (width, height) = if whole_screen { (3136, 1764) } else { (800, 600) };
         Ok(Shot { image: RgbaImage::new(width, height), left: -100, top: 50 })
@@ -89,6 +103,18 @@ impl Hands for FakeHands {
     }
     fn scroll(&mut self, at: Option<(i32, i32)>, right: i32, down: i32) -> Result<(), String> {
         self.note(format!("scroll {at:?} {right},{down}"))
+    }
+    fn resize(&mut self, larger: bool) -> Result<(), String> {
+        self.note(format!("wheel {larger}"))
+    }
+    fn magnify(&mut self, to: Size) -> Result<f32, String> {
+        let mut room = self.room();
+        room.magnified = match to {
+            Size::Larger => room.magnified + 1.0,
+            Size::Smaller => (room.magnified - 1.0).max(1.0),
+            Size::Normal => 1.0,
+        };
+        Ok(room.magnified)
     }
     fn focus(&mut self) -> Focus {
         self.room().focus.clone()
@@ -130,6 +156,10 @@ fn computer() -> (Computer, FakeHands) {
         second: Some("Próximo".into()),
         escape: false,
         leaves_after: usize::MAX,
+        place: Some(Area { left: 100, top: 100, right: 180, bottom: 130 }),
+        presses: Vec::new(),
+        program: "notepad",
+        magnified: 1.0,
     };
     let hands = FakeHands(Arc::new(Mutex::new(room)));
     let theirs = hands.clone();
@@ -316,10 +346,84 @@ async fn opens_apps_by_name_and_places_as_they_are() {
 }
 
 #[tokio::test]
-async fn nothing_is_free_but_waiting() {
+async fn it_shows_where_to_click_and_waits_for_them() {
+    let (computer, hands) = computer();
+    let mut pointed = computer.pointed().expect("what is shown");
+    assert!(computer.pointed().is_none(), "there is one who shows it");
+    // They press somewhere else, and then there.
+    hands.room().presses = vec![None, None, Some((5, 5)), None, Some((185, 134))];
+    let output = call(&computer, "point_at", json!({"name": "Próximo", "say": "Clique em Próximo"})).await;
+    assert!(!output.failed && output.text.contains("clicked"), "{}", output.text);
+    let shown = Pointed { area: hands.room().place.expect("a place"), say: "Clique em Próximo".into() };
+    assert_eq!(pointed.try_recv(), Ok(Some(shown)));
+    assert_eq!(pointed.try_recv(), Ok(None), "and the mark goes away");
+    assert!(hands.done().is_empty(), "it did nothing itself");
+
+    // Nobody presses anything.
+    let output = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 5})).await;
+    assert!(output.text.contains("have not clicked"), "{}", output.text);
+    hands.room().place = None;
+    assert!(call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali"})).await.failed, "it is out of sight");
+    assert!(call(&computer, "point_at", json!({"name": "Próximo"})).await.failed, "nothing to say");
+    while let Ok(last) = pointed.try_recv() {
+        assert!(last.is_none() || last.is_some_and(|last| last.say == "Ali"));
+    }
+
+    // Shown and gone: maybe they did it with the keyboard.
+    hands.room().place = Some(Area { left: 0, top: 0, right: 9, bottom: 9 });
+    hands.room().escape = true;
+    let output = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali"})).await;
+    assert!(output.stopped, "Esc ends it");
+}
+
+#[tokio::test]
+async fn who_wants_to_do_it_themselves_is_only_shown() {
+    let (computer, _) = computer();
+    let names = |computer: &Computer| computer.tools().into_iter().map(|tool| tool.name).collect::<Vec<_>>();
+    assert!(names(&computer).contains(&"click".to_owned()) && names(&computer).contains(&"point_at".to_owned()));
+    computer.only_shows(true);
+    let shown = names(&computer);
+    for acts in ["click", "type_text", "press_keys"] {
+        assert!(!shown.contains(&acts.to_owned()), "{acts}");
+    }
+    assert!(shown.contains(&"point_at".to_owned()) && shown.contains(&"read_window".to_owned()));
+}
+
+#[tokio::test]
+async fn things_get_larger_in_the_way_of_each_program_and_back() {
+    let (computer, hands) = computer();
+    let plus = "keys [Ctrl, Letter('+')]";
+    assert!(!computer.zoom(Size::Larger, false, None).await.failed);
+    assert_eq!(hands.done(), [plus, plus]);
+    computer.zoom(Size::Larger, false, Some(1)).await;
+    hands.done();
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!(hands.done(), ["keys [Ctrl, Letter('-')]"; 3], "back to where it was, whatever that is");
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!(hands.done(), ["keys [Ctrl, Letter('0')]"]);
+
+    hands.room().program = "WINWORD";
+    hands.room().window = (2, 2);
+    computer.zoom(Size::Larger, false, Some(3)).await;
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!(hands.done(), ["wheel true", "wheel true", "wheel true", "wheel false", "wheel false", "wheel false"]);
+
+    // One that does not do it by itself: the whole screen.
+    hands.room().program = "sistema-antigo";
+    hands.room().window = (3, 3);
+    let output = computer.zoom(Size::Larger, false, None).await;
+    assert!(output.text.contains("200%") && hands.done().is_empty(), "{}", output.text);
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!(hands.room().magnified, 1.0);
+    assert!(computer.zoom(Size::Larger, true, Some(2)).await.text.contains("300%"), "asked for by name");
+}
+
+#[tokio::test]
+async fn only_waiting_and_pointing_are_free() {
     let (computer, _) = computer();
     for tool in computer.tools() {
-        let wanted = if tool.name == "wait" { Permission::Free } else { Permission::AskEachConversation };
+        let is_free = ["wait", "point_at"].contains(&tool.name.as_str());
+        let wanted = if is_free { Permission::Free } else { Permission::AskEachConversation };
         assert_eq!(tool.permission, wanted, "{}", tool.name);
     }
     let context = computer.context().await.expect("a context");

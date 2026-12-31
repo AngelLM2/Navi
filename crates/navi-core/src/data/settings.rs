@@ -61,6 +61,7 @@ pub struct Settings {
     pub started: bool,
     pub voice: Voice,
     pub pet: Pet,
+    pub access: Access,
 }
 
 /// Who works in the person's projects, and how.
@@ -155,6 +156,45 @@ impl Default for Voice {
     }
 }
 
+/// For who sees badly, reads badly, or would rather listen or be shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Access {
+    /// The keys that read the window aloud, and then pause and go on; empty is none.
+    pub hotkey: String,
+    /// The voice of the system that reads, by its id; empty is one of the language of the text.
+    pub voice: String,
+    /// How fast, in hundredths: 100 is as people talk.
+    pub speed: u32,
+    /// The color of the marks over what is being read.
+    pub tone: String,
+    /// The sentence being read, in large letters.
+    pub captions: bool,
+    /// How large Navi's own window is, in hundredths; 0 is as Windows shows its texts.
+    pub size: u32,
+    /// It shows where to click, and leaves the clicking to the person.
+    pub shows: bool,
+}
+
+impl Access {
+    pub const TONES: [&str; 4] = ["yellow", "green", "blue", "pink"];
+    pub const SIZES: [u32; 5] = [0, 100, 115, 130, 150];
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self {
+            hotkey: "Win+Alt+L".to_owned(),
+            voice: String::new(),
+            speed: 100,
+            tone: Self::TONES[0].to_owned(),
+            captions: false,
+            size: Self::SIZES[0],
+            shows: false,
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -182,6 +222,7 @@ impl Default for Settings {
             started: false,
             voice: Voice::default(),
             pet: Pet::default(),
+            access: Access::default(),
         }
     }
 }

@@ -5,6 +5,7 @@ O que nao e: quem decide o que responder. Aqui e este arquivo, no lugar de um mo
 """
 
 import json
+import pathlib
 import re
 import threading
 import time
@@ -12,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LEVE, FORTE = "gemini-3.5-flash-lite", "gemini-helium"
 ESCRITORIO = "http://127.0.0.1:8765/escritorio/v1"  # outra IA, que fala a lingua da API da OpenAI
+FEIRA = pathlib.Path(__file__).parents[2] / "crates" / "navi-computer" / "tests" / "feira.html"  # a pagina que ela le
 acabou = set()  # os modelos que passaram do limite gratis
 visto = []  # o que chegou, para o relatorio
 
@@ -96,6 +98,12 @@ def responde(modelo, pedido, sistema, respostas):
     if "lembra de mim" in pedido:
         lembra = "Quer ser chamada de Bia" in sistema
         return [fala("Claro, Bia! E sei que você gosta de respostas curtas." if lembra else "Ainda não sei nada sobre você.")]
+    if "onde eu clico" in pedido:
+        if feito == 0:
+            return [chama("Computador__read_window")]
+        if feito == 1:
+            return [chama("Computador__point_at", name="Entrar", kind="Button", say="Clique em Entrar", seconds=60)]
+        return [fala("Isso, Bia! Agora a página sabe quem é você." if "clicked there" in ultima else f"Não deu: {ultima[:200]}")]
     if "cadastre" in pedido:
         if feito == 0:
             return [chama("Computador__switch_to_window", window="Notepad")]
@@ -150,6 +158,8 @@ class Porta(BaseHTTPRequestHandler):
         self.wfile.write(corpo.encode())
 
     def do_GET(self):
+        if self.path == "/feira":
+            return self.manda(200, "text/html; charset=utf-8", FEIRA.read_text(encoding="utf-8"))
         if self.path.startswith("/escritorio/v1/models"):
             return self.manda(200, "application/json", json.dumps({"object": "list", "data": [{"id": "atendente-7b", "object": "model"}]}))
         nomes = ["gemini-2.5-flash-lite", LEVE, "gemini-3.8-flash", FORTE, "gemini-helium-live"]

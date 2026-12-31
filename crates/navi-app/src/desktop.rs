@@ -1,6 +1,28 @@
 //! What depends on the system: where the window goes, its frame, whether things move.
 
-use slint::winit_030::winit::window::Window;
+use std::cell::Cell;
+
+use slint::winit_030::winit::window::{Window, WindowAttributes};
+
+thread_local! {
+    static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The windows that are made meanwhile do not take the keyboard from who has it.
+pub fn quietly<T>(make: impl FnOnce() -> T) -> T {
+    QUIET.set(true);
+    let made = make();
+    QUIET.set(false);
+    made
+}
+
+/// How each window of Navi's begins: out of the taskbar, and quiet if it is to be.
+pub fn dress(attributes: WindowAttributes) -> WindowAttributes {
+    #[cfg(windows)]
+    let attributes =
+        slint::winit_030::winit::platform::windows::WindowAttributesExtWindows::with_skip_taskbar(attributes, true);
+    if QUIET.get() { attributes.with_active(false) } else { attributes }
+}
 
 /// The top of the screen the person is on, in physical pixels.
 #[derive(Debug, Clone, Copy)]
@@ -56,6 +78,15 @@ mod system {
         window.set_visible(shown);
     }
 
+    pub fn leave_the_keyboard(window: &Window, through: bool) {
+        // Here it is only for trying it out.
+        let _ = window.set_cursor_hittest(!through);
+    }
+
+    pub fn text_size() -> f32 {
+        1.0
+    }
+
     pub type Front = Option<()>;
 
     pub fn front() -> Front {
@@ -92,15 +123,16 @@ mod system {
     };
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
     use windows::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
     };
     use windows::Win32::System::StationsAndDesktops::{
         CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetForegroundWindow, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+        GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
+        SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+        SystemParametersInfoW, WS_EX_NOACTIVATE,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
@@ -169,6 +201,37 @@ mod system {
             // SAFETY: it is a window of this program, in its own thread.
             let _ = unsafe { ShowWindow(window, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         }
+    }
+
+    /// A click in it does not take the keyboard from the window the person is in; or, if they go `through`
+    /// it, clicks are not for it at all.
+    pub fn leave_the_keyboard(window: &Window, through: bool) {
+        // First: it writes the whole style again.
+        let _ = window.set_cursor_hittest(!through);
+        let Some(window) = handle(window) else { return };
+        // SAFETY: it is a window of this program, in its own thread, and only one more trait is added to it.
+        unsafe {
+            let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+            SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+    }
+
+    /// How much larger the person made the texts of Windows (Settings > Accessibility > Text size).
+    pub fn text_size() -> f32 {
+        let (mut hundredths, mut size) = (100_u32, size_of::<u32>() as u32);
+        // SAFETY: the number and its size are written during the call. Where nobody chose, nothing is there.
+        let asked = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                w!(r"Software\Microsoft\Accessibility"),
+                w!("TextScaleFactor"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&raw mut hundredths).cast()),
+                Some(&raw mut size),
+            )
+        };
+        if asked.is_ok() { hundredths.clamp(100, 225) as f32 / 100.0 } else { 1.0 }
     }
 
     pub type Front = Option<HWND>;
@@ -252,6 +315,6 @@ mod system {
 }
 
 pub use system::{
-    front, give_front, in_taskbar, is_locked, motion, place, place_at, show_quietly, start_with_system,
-    starts_with_system, undress,
+    front, give_front, in_taskbar, is_locked, leave_the_keyboard, motion, place, place_at, show_quietly,
+    start_with_system, starts_with_system, text_size, undress,
 };

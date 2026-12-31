@@ -575,6 +575,8 @@ export component ExchangeView inherits VerticalLayout {
     callback put-back(int, int);            // which part of the answer, which file of it
     callback put-again(int, int);
     pure callback lines(int, int) -> [LineView];
+    in property <bool> reads;               // it may be read aloud
+    callback read;
     spacing: 14px;
 
     HorizontalLayout {
@@ -653,6 +655,18 @@ export component ExchangeView inherits VerticalLayout {
             language: block.language;
             copy(text) => {
                 root.copy(text);
+            }
+        }
+    }
+
+    if root.reads && !root.exchange.waiting && root.exchange.problem == "" && root.exchange.blocks.length > 0: HorizontalLayout {
+        alignment: start;
+        IconButton {
+            size: 30px;
+            icon: Icons.speaker;
+            label: "Ouvir esta resposta";
+            clicked => {
+                root.read();
             }
         }
     }

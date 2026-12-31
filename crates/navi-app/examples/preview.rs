@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AppWindow, ChipView, Exchange, FactView, LessonView, MemberState, MemberView, MemoryView, MeterView, MindsView,
-    Mood, OfferView, PastView, PermissionView, PetView, PetWindow, Phase, PlaceView, ProjectView, ProjectsView, Remedy,
-    RoutineView, RoutinesView, ServerState, ServerView, SettingsView, Speech, ToolsView, VoiceModelView, VoiceView,
-    WakeView, WordView, WorkState, WorkView,
+    AccessView, AppWindow, ChipView, Exchange, FactView, LessonView, MarkView, MarkWindow, MemberState, MemberView,
+    MemoryView, MeterView, MindsView, Mood, OfferView, PastView, PermissionView, PetView, PetWindow, Phase, PlaceView,
+    PointWindow, ProjectView, ProjectsView, ReaderWindow, Remedy, RoutineView, RoutinesView, ServerState, ServerView,
+    SettingsView, Speech, ToolsView, VoiceModelView, VoiceView, WakeView, WordView, WorkState, WorkView,
 };
 use navi_app::view;
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
@@ -164,6 +164,55 @@ const ANSWER: &str = "Dá, com o **PowerShell**:\n\n```powershell\nGet-ChildItem
 Sort-Object Length -Descending |\n    Select-Object -First 10 Name, Length\n```\n\n\
 ### O que ele faz\n\n1. Lista os arquivos de `Downloads`\n2. Põe os maiores primeiro\n3. Mostra só os 10 primeiros\n\n\
 Quer que eu inclua as subpastas? Veja a [documentação](https://learn.microsoft.com).";
+
+fn access() -> AccessView {
+    let voices = ["Automática, pela língua do texto", "Maria, português", "Daniel, português", "Zira, inglês"];
+    AccessView {
+        reads: true,
+        voices: ModelRc::new(VecModel::from_iter(voices.map(SharedString::from))),
+        speed: "1,25×".into(),
+        hotkey: "Win+Alt+L".into(),
+        uses_computer: true,
+        ..AccessView::default()
+    }
+}
+
+/// What shows while it reads aloud, and what shows where to click.
+fn reading(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
+    let ui = ReaderWindow::new()?;
+    let screen = last.take().ok_or("no screen")?;
+    screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+    ui.set_look(view::look(Rice::find("blink")));
+    ui.show()?;
+    let studio = Studio { screen, ui, size: |ui: &ReaderWindow| (ui.get_wanted_width(), ui.get_wanted_height()) };
+    let ui = &studio.ui;
+    studio.picture(&folder.join("60-leitura.png"))?;
+    ui.set_paused(true);
+    ui.set_speed("1,25×".into());
+    ui.set_caption("Se chover, a feira passa para o domingo, e as barracas de fruta ficam na quadra da escola.".into());
+    studio.picture(&folder.join("61-leitura-frase.png"))?;
+    ui.set_look(view::look(Rice::find("sakura-dawn")));
+    ui.set_paused(false);
+    studio.picture(&folder.join("62-leitura-clara.png"))?;
+
+    let ui = MarkWindow::new()?;
+    let screen = last.take().ok_or("no screen")?;
+    screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+    ui.show()?;
+    let line = |x: f32, y: f32, width: f32| MarkView { x, y, width, height: 24.0 };
+    ui.set_lines(ModelRc::new(VecModel::from(vec![line(40.0, 30.0, 420.0), line(40.0, 62.0, 300.0)])));
+    ui.set_has_word(true);
+    ui.set_word(line(130.0, 30.0, 84.0));
+    let studio = Studio { screen, ui, size: |_: &MarkWindow| (520.0, 120.0) };
+    studio.picture(&folder.join("63-marcas.png"))?;
+
+    let ui = PointWindow::new()?;
+    let screen = last.take().ok_or("no screen")?;
+    screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+    ui.show()?;
+    let studio = Studio { screen, ui, size: |_: &PointWindow| (160.0, 76.0) };
+    studio.picture(&folder.join("64-onde-clicar.png"))
+}
 
 /// The character by itself, in what it may be doing.
 fn pets(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
@@ -361,6 +410,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     slint::platform::set_platform(Box::new(Screens(last.clone())))?;
     view::use_code_font();
     pets(folder, &last)?;
+    reading(folder, &last)?;
     let ui = AppWindow::new()?;
     let screen = last.take().ok_or("no screen")?;
     screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
@@ -368,6 +418,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_look(view::look(Rice::find("blink")));
     ui.set_settings(settings("blink"));
     ui.set_minds(minds(Vec::new()));
+    ui.set_access(access());
     ui.show()?;
     screen.dispatch_event(WindowEvent::WindowActiveChanged(true));
     let studio = Studio { screen, ui, size: |ui: &AppWindow| (680.0, ui.get_wanted_height()) };
@@ -412,8 +463,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("03-escrevendo.png"))?;
     ui.set_question("".into());
     let chip = |label: &str, on, is_picture| ChipView { label: label.into(), on, is_picture };
-    let chips =
-        vec![chip("Texto selecionado (312 letras)", true, false), chip("Janela: Proposta.docx - Word", false, true)];
+    let chips = vec![chip("Seleção (312 letras)", true, false), chip("Janela: Proposta.docx - Word", false, true)];
     ui.set_chips(ModelRc::new(VecModel::from(chips)));
     ui.set_can_speak(true);
     studio.picture(&folder.join("10-contexto.png"))?;
@@ -711,6 +761,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         problem: "".into(),
     });
     studio.picture(&folder.join("18-ajustes-rotinas.png"))?;
+
+    ui.set_settings_tab(6);
+    studio.picture(&folder.join("65-ajustes-acessibilidade.png"))?;
+    let voices = ["Automática, pela língua do texto", "Zira, inglês"].map(SharedString::from);
+    ui.set_access(AccessView {
+        no_voice: true,
+        voices: ModelRc::new(VecModel::from_iter(voices)),
+        problem: "Win+Alt+L já é o atalho de outro programa. Escolha outro nos ajustes.".into(),
+        shows: true,
+        tone: 2,
+        ..access()
+    });
+    studio.picture(&folder.join("65-acessibilidade-sem-voz.png"))?;
+    for _ in 0..30 {
+        let (position, delta_x, delta_y) = (LogicalPosition::new(340.0, 400.0), 0.0, -60.0);
+        studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x, delta_y });
+        studio.wait(20);
+    }
+    studio.picture(&folder.join("65-acessibilidade-fim.png"))?;
 
     ui.set_in_settings(false);
     ui.set_in_history(true);

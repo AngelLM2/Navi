@@ -158,6 +158,7 @@ impl App {
         }
         // A call that was being listened to, or looked into, gives way to the key.
         self.wake.never_mind();
+        self.hush_the_reading();
         let turn = self.next_turn();
         self.wake.rest(true);
         self.window.set_level(0.0);
@@ -256,6 +257,9 @@ impl App {
                 None => self.window.set_notice(format!("Ouvi “{said}”. Diga sim ou não.").into()),
             };
         }
+        if self.does_at_once(said) {
+            return;
+        }
         let asks_now = at_once && self.window.get_ready();
         // To be read before it is sent, it has to be seen.
         if self.is_a_pet_now() && !asks_now {
@@ -291,6 +295,7 @@ impl App {
         self.voice.microphone.take();
         self.window.set_speech(Speech::None);
         self.window.invoke_focus_question();
+        self.read_on();
     }
 
     fn speech_failed(&self, why: &str) {

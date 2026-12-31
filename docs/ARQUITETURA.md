@@ -5,7 +5,7 @@ Um workspace do Cargo com cinco partes. Cada uma só conhece as que estão abaix
 ```
 navi-app         a janela, o mascote e o que cada clique faz (Slint)
   ├─ navi-voice      microfone, transcrição e o “Ei, Navi”, no próprio computador
-  ├─ navi-computer   ver e usar as janelas do Windows
+  ├─ navi-computer   ver e usar as janelas do Windows, ler em voz alta
   ├─ navi-browser    usar sites, pelo protocolo DevTools
   └─ navi-core       a IA, as ferramentas, os projetos, as permissões e o que fica guardado
 ```
@@ -33,7 +33,9 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 | as ferramentas do Navi para outro programa | `navi-core/src/tools/bridge.rs` |
 | memória, rotinas, horários, mapas, ajustes, segredos | `navi-core/src/data/` |
 | habilidades | `navi-core/skills/*.md` |
-| ler janelas, clicar, digitar | `navi-computer/src/worker.rs`; o Windows em `windows.rs` |
+| ler janelas, clicar, digitar, aumentar, apontar | `navi-computer/src/worker.rs`; o Windows em `windows.rs` |
+| ler em voz alta | `navi-computer/src/reading/`: quando a página desce em `mod.rs`, as frases em `text.rs`, o texto das janelas em `windows.rs`, as vozes em `voice.rs` |
+| a barra da leitura, as marcas e os pedidos sem IA (“lê para mim”) | `navi-app/src/app/aloud.rs` e `ui/reading.slint` |
 | o “Ei, Navi” | `navi-voice/src/name.rs` (o som), `attention.rs` (quando), `call.rs` (as palavras) |
 | o mascote | `navi-app/src/app/pet.rs` e `ui/pet.slint` |
 | várias conversas ao mesmo tempo | `navi-app/src/app/talk.rs` |
@@ -66,6 +68,14 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 O microfone só fica aberto se a pessoa ligou. `attention.rs` percebe quando alguém começa a falar e `name.rs` compara o
 começo com as gravações dela, em milésimos de segundo. Só o que parece um chamado acorda o modelo de voz, que confirma e
 escreve o pedido. O resto é jogado fora enquanto é ouvido. Com o computador bloqueado, ele não atende.
+
+## O caminho da leitura em voz alta
+
+`aloud.rs` pergunta em que janela a pessoa está, e `reading` a lê numa linha de execução própria, sem IA. `windows.rs` acha o
+texto como fazem os leitores de tela (UI Automation), pula os menus e entrega um parágrafo de cada vez; quando a janela não
+tem documento, lê o nome do que há nela. A voz do Windows fala e diz em que palavra está: daí saem a marca e a hora de a
+página descer. Se a pessoa rolar a página, ele a deixa em paz por alguns segundos. O que foi lido não vai para a IA nem para
+a internet.
 
 ## O que fica guardado
 

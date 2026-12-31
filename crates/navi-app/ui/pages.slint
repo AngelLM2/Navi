@@ -322,6 +322,7 @@ component Example inherits Pressable {
 
 export component Examples inherits VerticalLayout {
     in property <bool> can-speak;
+    in property <bool> reads;
     in property <string> hotkey;
     callback try(string);
     callback projects;
@@ -347,6 +348,14 @@ export component Examples inherits VerticalLayout {
         icon: example.icon;
         clicked => {
             root.try(example.text);
+        }
+    }
+
+    if root.reads: Example {
+        text: "Leia para mim a página que está aberta";
+        icon: Icons.speaker;
+        clicked => {
+            root.try("Leia para mim");
         }
     }
 

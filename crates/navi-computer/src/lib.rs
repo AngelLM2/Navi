@@ -3,22 +3,28 @@
 //!
 //! What Windows does is behind [`Hands`], so everything that decides is tested without it.
 
+mod access;
 mod keys;
+pub mod reading;
 mod risk;
 #[cfg(windows)]
 mod windows;
 mod worker;
 
-use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use futures::future::BoxFuture;
 use image::RgbaImage;
 use navi_core::tools::internet::Internet;
 use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 use serde_json::{Map, Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
 
+pub use access::Access;
 pub use keys::Key;
+use reading::Area;
 
 pub const SERVER: &str = "Computador";
 const SEE: &str = "Navi/ver";
@@ -62,6 +68,21 @@ pub enum Button {
     Right,
 }
 
+/// Of what is on the screen: larger, smaller, or as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Larger,
+    Smaller,
+    Normal,
+}
+
+/// Something shown to the person: where it is, and what to do with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pointed {
+    pub area: Area,
+    pub say: String,
+}
+
 /// A picture of the screen, and where its corner is there.
 pub struct Shot {
     pub image: RgbaImage,
@@ -81,11 +102,19 @@ pub trait Hands {
     /// What the element is called now, which may not be what the list says. Nothing if it is gone.
     fn name_of(&mut self, element: usize) -> Option<String>;
     fn press(&mut self, element: usize, button: Button, times: u32) -> Result<(), String>;
+    /// Where it is on the screen; nothing if it is gone or out of sight.
+    fn area_of(&mut self, element: usize) -> Option<Area>;
+    /// Where the person pressed the mouse since the last time this was asked, if they did.
+    fn pressed(&mut self) -> Option<(i32, i32)>;
     fn shot(&mut self, whole_screen: bool) -> Result<Shot, String>;
     /// What would be pressed at a place. Nothing if the system cannot tell.
     fn name_at(&mut self, x: i32, y: i32) -> Option<String>;
     fn click(&mut self, x: i32, y: i32, button: Button, times: u32) -> Result<(), String>;
     fn scroll(&mut self, at: Option<(i32, i32)>, right: i32, down: i32) -> Result<(), String>;
+    /// One step of the size of what the window shows, as Ctrl and the wheel do it.
+    fn resize(&mut self, larger: bool) -> Result<(), String>;
+    /// The whole screen, by the system's own magnifier. How many times as large it is now.
+    fn magnify(&mut self, to: Size) -> Result<f32, String>;
     fn focus(&mut self) -> Focus;
     /// A few letters, all of one line.
     fn write(&mut self, text: &str) -> Result<(), String>;
@@ -124,11 +153,21 @@ pub(crate) enum Job {
     Picture(oneshot::Sender<ToolOutput>),
     Reading(oneshot::Sender<ToolOutput>),
     Open(String, oneshot::Sender<ToolOutput>),
+    Zoom {
+        to: Size,
+        whole_screen: bool,
+        times: Option<u32>,
+        answer: oneshot::Sender<ToolOutput>,
+    },
 }
 
 /// This computer. What it does happens in a thread of its own, one thing at a time.
 pub struct Computer {
     jobs: mpsc::Sender<Job>,
+    /// What is being shown to the person, or nothing any more.
+    pointed: Mutex<Option<UnboundedReceiver<Option<Pointed>>>>,
+    /// It shows the person what to press, and presses nothing itself.
+    only_shows: AtomicBool,
     /// Which addresses came from somewhere.
     internet: Option<Arc<Internet>>,
 }
@@ -145,8 +184,19 @@ impl Computer {
     /// The hands are made in their thread: Windows' accessibility stays in the thread it began in.
     pub fn with<H: Hands>(hands: impl FnOnce() -> Result<H, String> + Send + 'static) -> Self {
         let (jobs, inbox) = mpsc::channel();
-        std::thread::spawn(move || worker::work(&inbox, hands()));
-        Self { jobs, internet: None }
+        let (point, pointed) = unbounded_channel();
+        std::thread::spawn(move || worker::work(&inbox, hands(), point));
+        Self { jobs, pointed: Mutex::new(Some(pointed)), only_shows: AtomicBool::new(false), internet: None }
+    }
+
+    /// What is to be marked on the screen, as it comes. Only the first who asks gets it.
+    pub fn pointed(&self) -> Option<UnboundedReceiver<Option<Pointed>>> {
+        self.pointed.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// For who wants to do things themselves: the tools that click and type are not there.
+    pub fn only_shows(&self, on: bool) {
+        self.only_shows.store(on, Ordering::Relaxed);
     }
 
     /// With what is known of addresses, to tell the ones the model made up.
@@ -186,6 +236,11 @@ impl Computer {
         self.ask(|answer| Job::Open(what, answer)).await.unwrap_or_else(gone)
     }
 
+    /// Makes what the person is looking at larger or smaller. `times`: how many steps, if not the usual.
+    pub async fn zoom(&self, to: Size, whole_screen: bool, times: Option<u32>) -> ToolOutput {
+        self.ask(|answer| Job::Zoom { to, whole_screen, times, answer }).await.unwrap_or_else(gone)
+    }
+
     async fn ask<T>(&self, job: impl FnOnce(oneshot::Sender<T>) -> Job) -> Option<T> {
         let (answer, wait) = oneshot::channel();
         self.jobs.send(job(answer)).ok()?;
@@ -212,7 +267,7 @@ fn tool(name: &str, title: &str, grant: &str, description: &str, properties: Val
 impl ToolSource for Computer {
     fn tools(&self) -> Vec<ToolInfo> {
         let place = json!({"type": "integer", "description": "In the last picture of look_at_screen, in its pixels"});
-        vec![
+        let mut tools = vec![
             tool("list_windows", "Ver as janelas abertas", SEE, "Lists the open windows.", json!({}), &[]),
             tool(
                 "read_window",
@@ -308,7 +363,30 @@ impl ToolSource for Computer {
                     &[],
                 )
             },
-        ]
+            ToolInfo {
+                permission: Permission::Free,
+                ..tool(
+                    "point_at",
+                    "Mostrar onde clicar",
+                    SEE,
+                    "Shows the person where to click instead of clicking: a mark over it, with your words beside, until they do it. \
+                     For who asks where or how, or wants to learn or do it themselves. One step at a time: look, point, and look again.",
+                    json!({
+                        "element": {"type": "integer"}, "name": {"type": "string"},
+                        "kind": {"type": "string", "description": "With name, if several share it"},
+                        "nth": {"type": "integer", "description": "With name, which of the ones alike, from 0"},
+                        "x": place, "y": place,
+                        "say": {"type": "string", "description": "What to do there, in a few words and in their language: “Clique em Salvar”"},
+                        "seconds": {"type": "number", "minimum": 5, "maximum": 150, "description": "How long to wait for them; 60 if not said"},
+                    }),
+                    &["say"],
+                )
+            },
+        ];
+        if self.only_shows.load(Ordering::Relaxed) {
+            tools.retain(|tool| !["click", "type_text", "press_keys"].contains(&tool.name.as_str()));
+        }
+        tools
     }
 
     fn label(&self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
@@ -320,6 +398,7 @@ impl ToolSource for Computer {
             "press_keys" => Some(format!("Apertar {}", text("keys")?)),
             "switch_to_window" => Some(format!("Ir para {}", text("window")?)),
             "wait" => Some(format!("Esperar aparecer “{}”", text("until")?)),
+            "point_at" => Some(text("say")?.to_owned()),
             _ => None,
         }
     }

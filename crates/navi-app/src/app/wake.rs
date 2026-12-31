@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use navi_computer::reading::Step;
 use navi_core::ai::agent::Decision;
 use navi_core::data::store::{self, plain};
 use navi_core::tools::Trust;
@@ -273,6 +274,7 @@ impl App {
             return;
         }
         self.touched();
+        self.hush_the_reading();
         if !self.is_a_pet_now() && !self.is_in_front() {
             self.show();
         }
@@ -303,7 +305,7 @@ impl App {
             match asked {
                 Ok(Some(asked)) if !plain(&asked).is_empty() => app.heard_in_a_call(&asked),
                 // Nobody was calling, or they changed their mind.
-                Ok(_) => {}
+                Ok(_) => app.read_on(),
                 Err(why) => app.tell_the_person(&why),
             }
         });
@@ -321,6 +323,9 @@ impl App {
             self.take_down(said, true);
         } else if is_a_stop(said) {
             self.stop_where(|_| true);
+            self.aloud.step(Step::Stop);
+        } else if self.does_at_once(said) {
+            // It needs no AI, not even one that is free.
         } else if talk.is_running() {
             self.tell_the_person("Ainda estou no outro pedido. Para eu parar, diga “Ei, Navi, para”.");
         } else {
@@ -328,7 +333,7 @@ impl App {
         }
     }
 
-    fn tell_the_person(&self, what: &str) {
+    pub(super) fn tell_the_person(&self, what: &str) {
         self.window.set_notice(what.into());
         self.say(what, false);
     }

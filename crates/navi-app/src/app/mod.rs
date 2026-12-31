@@ -1,6 +1,8 @@
 //! Navi running: what each thing the person does leads to. All of it lives in the window's thread; what
 //! takes time is elsewhere, and comes back through [`App::later`].
 
+mod aloud;
+mod aside;
 mod keeps;
 mod minds;
 mod paste;
@@ -24,7 +26,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use navi_browser::Pages;
-use navi_computer::{Computer, Context};
+use navi_computer::reading::{Reader, Step};
+use navi_computer::{Computer, Context, Size};
 use navi_core::ai::agent::{self, Decision, Event, Report, Work};
 use navi_core::ai::chat::{Abilities, ChatError, Ending};
 use navi_core::ai::conversation::{Attachment, Part, TODAY, ToolUse, UseState};
@@ -38,8 +41,9 @@ use navi_core::data::settings::{Rest, Settings};
 use navi_core::theme::Rice;
 use navi_core::tools::ToolOutput;
 use navi_core::tools::internet::Internet;
-use slint::winit_030::{WinitWindowAccessor, winit};
-use slint::{ComponentHandle, Global, LogicalSize, Model, ModelRc, SharedString, Timer, VecModel};
+use slint::platform::WindowEvent;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use slint::{ComponentHandle, Global, Model, ModelRc, PhysicalSize, SharedString, Timer, VecModel};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -47,7 +51,7 @@ use tokio::task::AbortHandle;
 use talk::{Talk, Thread};
 
 use crate::ear::Transcriber;
-use crate::hotkey::{Hotkey, Press};
+use crate::hotkey::{Hotkeys, Press, Which};
 use crate::ui::{AppWindow, ChipView, Phase, Remedy, Speech, Theme, TrayIcon};
 use crate::{desktop, view};
 
@@ -83,7 +87,7 @@ struct App {
     save_later: Timer,
     /// The key of the provider in use.
     key: RefCell<Option<String>>,
-    hotkey: RefCell<Hotkey>,
+    hotkeys: RefCell<Hotkeys>,
     /// The conversation in the window.
     here: RefCell<Rc<Talk>>,
     /// Others, where work goes on by itself, or ended and was not seen yet.
@@ -117,6 +121,9 @@ struct App {
     chosen: Cell<[bool; 2]>,
     voice: speech::Voice,
     wake: wake::Wake,
+    aloud: aloud::Aloud,
+    /// The AI may make Navi's own window larger, for who does not see it well.
+    own_size: mpsc::UnboundedSender<Size>,
     /// By the clock, which shows whether the microphone is open; there is none in the tests.
     tray: RefCell<Option<slint::Weak<TrayIcon>>>,
     corner: pet::Corner,
@@ -135,7 +142,7 @@ pub fn run() -> Result<(), Failure> {
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("software".into())
-        .with_winit_window_attributes_hook(out_of_the_taskbar)
+        .with_winit_window_attributes_hook(desktop::dress)
         .select()?;
     view::use_code_font();
 
@@ -146,11 +153,11 @@ pub fn run() -> Result<(), Failure> {
     };
 
     let (called, mut calls) = mpsc::unbounded_channel();
-    let hotkey = Hotkey::new(move |press| {
+    let hotkeys = Hotkeys::new(move |which, press| {
         // It fails only when Navi is closing.
-        let _ = called.send(press);
+        let _ = called.send((which, press));
     });
-    let app = App::new(settings, path, hotkey, Runtime::new()?, Computer::new())?;
+    let app = App::new(settings, path, hotkeys, Runtime::new()?, Computer::new())?;
     let troubles = [
         keeps::lock(&app.memory).trouble.take(),
         keeps::lock(&app.routines).trouble.take(),
@@ -161,7 +168,7 @@ pub fn run() -> Result<(), Failure> {
         [Some(notice).filter(|notice| !notice.is_empty())].into_iter().chain(troubles).flatten().collect();
     app.window.set_notice(notices.join("\n").into());
     let keys = app.settings.borrow().hotkey.clone();
-    if let Err(problem) = app.hotkey.borrow_mut().take(&keys) {
+    if let Err(problem) = app.hotkeys.borrow_mut().take(Which::Navi, &keys) {
         app.window.set_notice(problem.into());
     }
 
@@ -171,11 +178,20 @@ pub fn run() -> Result<(), Failure> {
         app.new_conversation();
         app.show();
     }));
+    tray.set_reads(app.aloud.reader.is_some());
+    tray.on_read_window(app.then(App::read_or_pause));
     tray.on_quit(app.then(App::quit));
     tray.show()?;
     app.tray.replace(Some(tray.as_weak()));
 
-    let pressed = app.with(App::pressed);
+    let pressed = app.with(|app, (which, press): (Which, Press)| match (which, press) {
+        (Which::Navi, press) => app.pressed(press),
+        (Which::Read, Press::Down) => app.read_or_pause(),
+        (Which::Toggle, Press::Down) => app.aloud.step(Step::Toggle),
+        (Which::Back, Press::Down) => app.aloud.step(Step::Back),
+        (Which::Skip, Press::Down) => app.aloud.step(Step::Skip),
+        (_, Press::Up) => {}
+    });
     slint::spawn_local(async move {
         while let Some(press) = calls.recv().await {
             pressed(press);
@@ -218,17 +234,11 @@ fn the_only_one(settings: Option<&PathBuf>) -> Result<Option<File>, Failure> {
     }
 }
 
-fn out_of_the_taskbar(attributes: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
-    #[cfg(windows)]
-    let attributes = winit::platform::windows::WindowAttributesExtWindows::with_skip_taskbar(attributes, true);
-    attributes
-}
-
 impl App {
     fn new(
         settings: Settings,
         path: Option<PathBuf>,
-        hotkey: Hotkey,
+        hotkeys: Hotkeys,
         runtime: Runtime,
         computer: Option<Computer>,
     ) -> Result<Rc<Self>, Failure> {
@@ -240,17 +250,24 @@ impl App {
         let mut places = Places::open(Some(folder.join("lugares.json")));
         places.with_base = settings.base;
         let lessons = Lessons::open(Some(folder.join("licoes.json")), settings.base);
+        let (tell, news) = mpsc::unbounded_channel();
+        // It fails only when Navi is closing.
+        let reader = Reader::new(move |news| drop(tell.send(news)));
+        let pointed = computer.as_ref().and_then(Computer::pointed);
+        let (own_size, sizes) = mpsc::unbounded_channel();
         let app = Rc::new(Self {
             window: AppWindow::new()?,
             runtime,
             settings: RefCell::new(settings),
             voice: speech::Voice::new(&folder),
             wake: wake::Wake::new(&folder),
+            aloud: aloud::Aloud::new(reader)?,
+            own_size,
             tray: RefCell::default(),
             path,
             save_later: Timer::default(),
             key: RefCell::default(),
-            hotkey: RefCell::new(hotkey),
+            hotkeys: RefCell::new(hotkeys),
             here: RefCell::default(),
             beside: RefCell::default(),
             projects: RefCell::new(Projects::open(Some(folder.join("projetos.json")))),
@@ -318,6 +335,11 @@ impl App {
         app.listen_to_projects();
         app.hear_what_is_wanted(hears_wanted);
         app.listen_to_pet()?;
+        app.listen_to_aloud(news)?;
+        app.listen_to_sizes(sizes);
+        if let Some(pointed) = pointed {
+            app.listen_to_pointing(pointed);
+        }
 
         app.load_key();
         app.show_settings();
@@ -400,6 +422,7 @@ impl App {
         // The system's window comes a moment after it is asked for.
         let settled = slint::spawn_local(async move {
             if let Ok(window) = app.window.window().winit_window().await {
+                app.settle_size();
                 window.set_minimized(false);
                 desktop::in_taskbar(&window, app.rests() == Rest::Window);
                 // As a window of its own, it is where the person left it.
@@ -417,29 +440,94 @@ impl App {
     /// The window follows what is in it. Coming out of a character at the foot of the screen, it grows
     /// upwards.
     fn fit(self: &Rc<Self>, height: f32) {
+        let high = (height * self.window.window().scale_factor()).round() as i32;
         self.window.window().with_winit_window(|window| {
             if let Some(floor) = self.corner.floor.get().filter(|_| !self.corner.dragged.get() && !self.aside.get())
                 && let Ok(at) = window.outer_position()
             {
-                let high = (f64::from(height) * window.scale_factor()).round() as i32;
                 window.set_outer_position(winit::dpi::PhysicalPosition::new(at.x, floor - high));
             }
         });
-        self.window.window().set_size(LogicalSize::new(WIDTH, height));
+        self.resize(height);
+    }
+
+    /// In the screen's pixels: the system does not know of the size the person chose for its texts.
+    fn resize(&self, height: f32) {
+        let window = self.window.window();
+        let [wide, high] = [WIDTH, height].map(|side| (side * window.scale_factor()).round() as u32);
+        window.set_size(PhysicalSize::new(wide, high));
+    }
+
+    /// How much larger than the rest of the screen its own window is: what the person chose, or as the texts
+    /// of Windows are; as far as the screen goes.
+    fn larger(&self, place: &desktop::Place) -> f32 {
+        let wanted = match self.settings.borrow().access.size {
+            0 => desktop::text_size(),
+            size => size as f32 / 100.0,
+        };
+        let fits = (place.right - place.left) as f32 / place.scale / (WIDTH + 2.0 * GAP);
+        wanted.min(fits).max(1.0)
+    }
+
+    /// A screen in the measure of its own window.
+    fn in_its_size(&self, place: desktop::Place) -> desktop::Place {
+        desktop::Place { scale: place.scale * self.larger(&place), ..place }
+    }
+
+    /// Everything in its window grows together, as a page does in a browser.
+    fn settle_size(&self) {
+        let window = self.window.window();
+        let place = window.with_winit_window(desktop::place).flatten();
+        let (Some(place), Some(system)) = (place, window.with_winit_window(|window| window.scale_factor() as f32))
+        else {
+            return;
+        };
+        let wanted = system * self.larger(&place);
+        if (window.scale_factor() - wanted).abs() < 0.001 {
+            return;
+        }
+        // The limits of before are of the size of before.
+        window.with_winit_window(|window| {
+            window.set_min_inner_size(None::<winit::dpi::PhysicalSize<u32>>);
+            window.set_max_inner_size(None::<winit::dpi::PhysicalSize<u32>>);
+        });
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: wanted });
+        self.resize(self.window.get_wanted_height());
+        self.corner.window.set_larger(self.larger(&place));
+    }
+
+    fn listen_to_sizes(self: &Rc<Self>, mut sizes: mpsc::UnboundedReceiver<Size>) {
+        // On another screen the system tells its measure again, without the size that was chosen.
+        let again = self.then(|app| app.settle_size());
+        let again = Rc::new(again);
+        self.window.window().on_winit_window_event(move |_, event| {
+            if let winit::event::WindowEvent::ScaleFactorChanged { .. } = event {
+                let again = again.clone();
+                Timer::single_shot(Duration::ZERO, move || again());
+            }
+            EventResult::Propagate
+        });
+        let app = Rc::downgrade(self);
+        let listening = slint::spawn_local(async move {
+            while let Some(to) = sizes.recv().await {
+                let Some(app) = app.upgrade() else { return };
+                app.change_own_size(to);
+            }
+        });
+        debug_assert!(listening.is_ok(), "there is an event loop");
     }
 
     /// Where the character was; or at the top of the screen the person is on, in its scale; or at its
     /// side, leaving room for the browser it is using.
     fn settle(&self, window: &winit::window::Window) {
         desktop::undress(window);
-        if let Some(place) = desktop::place(window) {
+        if let Some(place) = desktop::place(window).map(|place| self.in_its_size(place)) {
             let from_pet = if self.aside.get() { None } else { self.beside_the_pet() };
             let room = (place.height as f32 / place.scale - 2.0 * GAP).min(TALLEST);
             self.window.set_room(from_pet.map_or(room, |opening| opening.room));
             self.corner.floor.set(from_pet.and_then(|opening| opening.floor));
             let (left, top) = if let Some(pet::Opening { left, top, floor, .. }) = from_pet {
-                let tall =
-                    (self.window.get_wanted_height() * self.corner.window.window().scale_factor()).round() as i32;
+                let tall = (self.window.get_wanted_height() * place.scale).round() as i32;
                 (left, floor.map_or(top, |floor| floor - tall))
             } else {
                 let left = if self.aside.get() {
@@ -451,14 +539,14 @@ impl App {
             };
             window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
         }
-        self.window.window().set_size(LogicalSize::new(WIDTH, self.window.get_wanted_height()));
+        self.resize(self.window.get_wanted_height());
     }
 
     /// Where a browser window fits beside Navi's, in the measures browsers take; nothing on a screen
     /// too small for both.
     fn beside_the_browser(&self) -> Option<[i32; 4]> {
         let place = self.window.window().with_winit_window(desktop::place).flatten()?;
-        let width = (place.right - place.left) as f32 / place.scale - WIDTH - 3.0 * GAP;
+        let width = (place.right - place.left) as f32 / place.scale - WIDTH * self.larger(&place) - 3.0 * GAP;
         let height = place.height as f32 / place.scale - 2.0 * GAP;
         let (left, top) = (place.left as f32 / place.scale + GAP, place.top as f32 / place.scale + GAP);
         (width >= NARROWEST).then(|| [left, top, width, height].map(|side| side as i32))
@@ -554,7 +642,7 @@ impl App {
         let [selection, picture] = self.chosen.get();
         let mut chips = Vec::new();
         if let Some(text) = context.as_ref().and_then(|context| context.selection.as_ref()) {
-            let label = format!("Texto selecionado ({} letras)", text.chars().count()).into();
+            let label = format!("Seleção ({} letras)", text.chars().count()).into();
             chips.push(ChipView { label, on: selection, is_picture: false });
         }
         let name = |context: &Context| {
@@ -597,6 +685,9 @@ impl App {
         let routine = keeps::lock(&self.routines).called(question).cloned();
         if let Some(routine) = routine {
             return self.run_routine(question.trim(), routine);
+        }
+        if self.does_at_once(question) {
+            return;
         }
         self.internet.heard(question);
         self.learn_from_the_voice(question);

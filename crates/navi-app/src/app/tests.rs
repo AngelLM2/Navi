@@ -3,6 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc as threads;
 use std::time::Instant;
 
+use navi_computer::reading::{Area, News, Now};
 use navi_core::ai::provider::Provider;
 
 use super::*;
@@ -110,7 +111,7 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
     let mut settings = Settings { provider: Provider::Ollama, ..Settings::default() };
     settings.set_model("m");
     settings.endpoints.insert(Provider::Ollama, provider.address.clone());
-    let app = App::new(settings, Some(path.clone()), Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), None)
+    let app = App::new(settings, Some(path.clone()), Hotkeys::new(|_, _| {}), Runtime::new().expect("a runtime"), None)
         .expect("the window");
     assert!(app.window.get_ready());
 
@@ -194,13 +195,13 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         let another = |settings: &Settings, name: &str| {
             let path = Some(folder.path().join(name).join("settings.toml"));
-            App::new(settings.clone(), path, Hotkey::new(|_| {}), Runtime::new().expect("a runtime"), None)
+            App::new(settings.clone(), path, Hotkeys::new(|_, _| {}), Runtime::new().expect("a runtime"), None)
                 .expect("the window")
         };
         let with_hands = App::new(
             settings.clone(),
             Some(folder.path().join("maos").join("s.toml")),
-            Hotkey::new(|_| {}),
+            Hotkeys::new(|_, _| {}),
             Runtime::new().expect("a runtime"),
             Some(hands),
         )
@@ -218,6 +219,8 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         let provider = FakeProvider::new();
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         rests_as_a_character(another(&settings, "mascote"), provider).await;
+        shows_what_it_reads(&another(&settings, "leitura"));
+        shows_where_to_click(&another(&settings, "aponta")).await;
         let (provider, other) = (FakeProvider::new(), FakeProvider::new());
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         settings.endpoints.insert(Provider::OpenAi, format!("{}v1/", other.address));
@@ -276,6 +279,18 @@ impl navi_computer::Hands for Empty {
     }
     fn press(&mut self, _: usize, _: navi_computer::Button, _: u32) -> Result<(), String> {
         panic!("it was refused")
+    }
+    fn area_of(&mut self, _: usize) -> Option<Area> {
+        Some(Area { left: 300, top: 200, right: 380, bottom: 230 })
+    }
+    fn pressed(&mut self) -> Option<(i32, i32)> {
+        None
+    }
+    fn resize(&mut self, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn magnify(&mut self, _: Size) -> Result<f32, String> {
+        Ok(1.0)
     }
     fn shot(&mut self, _: bool) -> Result<navi_computer::Shot, String> {
         Err("no picture".into())
@@ -778,6 +793,76 @@ async fn rests_as_a_character(app: Rc<App>, provider: FakeProvider) {
 }
 
 /// Work in a project: the plan, going on beside another conversation, what changed and the way back.
+/// The bar and the marks follow what the reading tells, whoever asked for it.
+fn shows_what_it_reads(app: &Rc<App>) {
+    let bar = &app.aloud.bar;
+    app.window.show().expect("a window");
+    app.window.set_question("lê para mim".into());
+    app.reading_told(News::Began { title: "A feira".into(), on_screen: true });
+    assert!(app.is_a_pet_now() && app.window.get_question().is_empty(), "its window is out of the way");
+    let view = Area { left: 100, top: 50, right: 900, bottom: 650 };
+    let line = |top: i32| Area { left: 120, top, right: 700, bottom: top + 24 };
+    let now = Now {
+        sentence: "A feira voltou.".into(),
+        view: Some(view),
+        lines: vec![line(90), line(120)],
+        word: Some(Area { right: 180, ..line(90) }),
+        paused: false,
+        speed: 1.25,
+    };
+    app.reading_told(News::At(now.clone()));
+    assert!(bar.is_shown() && app.aloud.marks.is_shown());
+    assert_eq!((bar.window.get_speed().as_str(), bar.window.get_caption().as_str()), ("1,25×", ""));
+    assert_eq!((app.aloud.lines.row_count(), app.aloud.marks.window.get_has_word()), (2, true));
+    assert_eq!(app.settings.borrow().access.speed, 125, "the speed of the buttons stays");
+
+    // In large letters if the person wants it, or if it is nowhere to be seen.
+    app.window.invoke_set_captions(true);
+    assert_eq!(bar.window.get_caption(), "A feira voltou.");
+    app.window.invoke_set_captions(false);
+    assert_eq!(bar.window.get_caption(), "");
+    app.reading_told(News::At(Now { view: None, lines: Vec::new(), word: None, paused: true, ..now.clone() }));
+    assert!(!app.aloud.marks.is_shown() && bar.window.get_paused());
+    assert_eq!(bar.window.get_caption(), "A feira voltou.");
+
+    // A few words to it are no question for an AI.
+    app.reading_told(News::At(now));
+    app.window.invoke_pick_tone(2);
+    assert_eq!(app.settings.borrow().access.tone, "blue");
+    app.reading_told(News::Over { whole: false });
+    assert!(!bar.is_shown() && !app.aloud.marks.is_shown() && !app.aloud.is_reading());
+    app.reading_told(News::Failed("não achei alto-falante nem fone neste computador".into()));
+    assert_eq!(app.window.get_notice(), "Não achei alto-falante nem fone neste computador.");
+
+    app.window.invoke_save_reading_hotkey("banana".into());
+    assert!(app.window.get_access().problem.contains("banana"));
+    app.window.invoke_save_reading_hotkey("".into());
+    let access = app.window.get_access();
+    assert!(access.problem.is_empty() && access.hotkey.is_empty(), "none is a choice too");
+    app.change_own_size(Size::Larger);
+    app.change_own_size(Size::Larger);
+    assert_eq!(app.settings.borrow().access.size, 130);
+    app.change_own_size(Size::Smaller);
+    assert_eq!(app.window.get_access().size, 2);
+    app.change_own_size(Size::Normal);
+    assert_eq!(app.settings.borrow().access.size, 0);
+}
+
+/// The character goes there with what to do, and comes back.
+async fn shows_where_to_click(app: &Rc<App>) {
+    app.window.show().expect("a window");
+    assert!(!app.is_a_pet_now());
+    app.show_there(Area { left: 300, top: 200, right: 380, bottom: 230 }, "Clique em Salvar");
+    assert!(app.is_a_pet_now() && app.corner.ring.is_shown(), "it is out, and the ring is there");
+    app.come_back();
+    assert!(!app.corner.ring.is_shown());
+    app.window.invoke_set_shows(true);
+    app.settings.borrow_mut().computer = true;
+    assert!(app.settings.borrow().access.shows && app.told().contains("their own hands"), "the AI knows it");
+    app.window.invoke_set_shows(false);
+    assert!(!app.told().contains("their own hands"));
+}
+
 async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::path::Path) {
     let window = &app.window;
     let shop = folder.join("loja");

@@ -11,6 +11,7 @@ use navi_core::data::secrets;
 use slint::{ModelRc, SharedString, TimerMode, VecModel};
 
 use super::App;
+use crate::hotkey::Which;
 use crate::ui::{MindsView, SettingsView};
 use crate::view;
 
@@ -51,6 +52,7 @@ impl App {
             app.load_models();
             app.look_at_plans(true);
             app.show_pet_settings();
+            app.load_reading_voices();
         }));
         window.on_pick_model(self.with(|app, model: SharedString| {
             let model = if model == AUTOMATIC || model == OF_THE_PLAN { "" } else { model.as_str() };
@@ -121,7 +123,7 @@ impl App {
     }
 
     fn save_hotkey(self: &Rc<Self>, keys: &str) {
-        let taken = self.hotkey.borrow_mut().take(keys);
+        let taken = self.hotkeys.borrow_mut().take(Which::Navi, keys);
         match taken {
             Ok(()) => {
                 self.settings.borrow_mut().hotkey = keys.trim().to_owned();

@@ -42,6 +42,36 @@ pub fn when(when: u64) -> String {
     }
 }
 
+/// With a capital and a point: a reason, said by itself.
+pub fn sentence(why: &str) -> String {
+    let mut letters = why.trim().chars();
+    let first: String = letters.next().map(|first| first.to_uppercase().collect()).unwrap_or_default();
+    let whole = first + letters.as_str();
+    if whole.is_empty() || whole.ends_with(['.', '!', '?', '…']) { whole } else { whole + "." }
+}
+
+/// "1×", "1,25×".
+pub fn speed(times: f32) -> String {
+    let times = format!("{times:.2}");
+    format!("{}×", times.trim_end_matches('0').trim_end_matches('.').replace('.', ","))
+}
+
+/// A voice of the system, by its name and what it speaks: "Maria, português".
+pub fn voice(name: &str, language: &str) -> String {
+    let language = match language.split_once('-').unwrap_or((language, "")) {
+        ("pt", "PT") => "português de Portugal",
+        ("pt", _) => "português",
+        ("en", _) => "inglês",
+        ("es", _) => "espanhol",
+        ("fr", _) => "francês",
+        ("it", _) => "italiano",
+        ("de", _) => "alemão",
+        ("ja", _) => "japonês",
+        _ => language,
+    };
+    if language.is_empty() { name.to_owned() } else { format!("{name}, {language}") }
+}
+
 /// When something comes back: "às 18:00", "amanhã às 9:00", "sexta às 9:00", "em 12/01".
 pub fn until(when: i64) -> String {
     let now = jiff::ZonedDateTime::now();
@@ -96,6 +126,23 @@ pub fn rices() -> ModelRc<RiceView> {
         RiceView { id: rice.id.into(), name: rice.name.into(), bg: look.bg, line: look.line, accent: look.accent }
     });
     ModelRc::new(VecModel::from_iter(views))
+}
+
+/// An answer for a voice: without its marks, and without reading a program letter by letter.
+pub fn read_aloud(text: &str) -> String {
+    let mut in_code = false;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            if in_code {
+                lines.push("Aqui há um trecho de código.".to_owned());
+            }
+        } else if !in_code {
+            lines.push(spoken(line.trim_start().trim_start_matches(['#', '>', '-', '*', '+', ' '])));
+        }
+    }
+    lines.join("\n")
 }
 
 /// Without the marks, for who hears the answer instead of seeing it.
@@ -359,6 +406,22 @@ mod tests {
             let Block::Text(text) = found else { panic!("only text: {found:?}") };
             StyledText::from_markdown(&text).unwrap_or_else(|error| panic!("{error}\n{text}"));
         }
+    }
+
+    #[test]
+    fn a_voice_reads_the_words_and_not_the_marks() {
+        let answer = "## Feira\n\n- **Pão**: veja [aqui](https://x.y)\n* Ovos\n```rust\nlet a = 1;\n```\n> Bom dia";
+        let said = read_aloud(answer);
+        assert_eq!(said, "Feira\n\nPão: veja aqui\nOvos\nAqui há um trecho de código.\nBom dia");
+    }
+
+    #[test]
+    fn small_things_are_written_as_people_write_them() {
+        assert_eq!((speed(1.0), speed(1.25), speed(0.5)), ("1×".into(), "1,25×".into(), "0,5×".into()));
+        assert_eq!(sentence("não achei texto para ler aqui"), "Não achei texto para ler aqui.");
+        assert_eq!((sentence("Pronto!"), sentence("")), ("Pronto!".into(), String::new()));
+        assert_eq!(voice("Maria", "pt-BR"), "Maria, português");
+        assert_eq!(voice("Letícia", ""), "Letícia");
     }
 
     #[test]

@@ -250,6 +250,7 @@ impl App {
             skills: skills::told(&skills::all(Some(&self.skills_folder()))),
             routines: lock(&self.routines).told(),
             alone: settings.trust == Trust::Full,
+            shows: settings.access.shows && settings.computer,
         })
     }
 

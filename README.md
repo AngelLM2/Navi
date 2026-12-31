@@ -19,6 +19,14 @@ ou com várias.
 - **Aprende quando você corrige**: “não, o total sempre na última linha” vira regra para as próximas vezes. Já chega
   sabendo o básico de 25 apps e sites e como fazer bem feito; o que você ensinar vence
 
+**Lê com você, aumenta e mostra onde clicar** (sem gastar IA nas duas primeiras)
+- **Ler comigo** (`Win+Alt+L`, ou “lê para mim”): lê em voz alta a página, o documento ou a janela em que você está, desce
+  junto e marca cada palavra. Dá para pausar, voltar uma frase, pular e mudar a velocidade, nos botões, no teclado ou falando.
+  A voz é a do Windows. As respostas do Navi continuam em silêncio; um botão em cada uma lê, se você quiser
+- **Aumentar** (“aumenta isso”, “volta ao normal”): a letra da página ou do documento; nos outros programas, a Lupa do Windows
+- **Mostrar onde clicar**: em vez de clicar por você, o mascote vai até o botão, diz o que fazer e espera, um passo de cada vez
+- A janela do Navi acompanha o tamanho de texto do Windows, ou o que você escolher
+
 **Usa a sua IA**
 - **Cole qualquer chave num campo só**: ele reconhece de quem é (Claude, OpenAI, Gemini, Groq, OpenRouter, Grok, DeepSeek,
   Mistral, Kimi e outras, 18 ao todo), testa só com a dona dela e escolhe os modelos. Também aceita o **endereço** de uma
@@ -100,6 +108,7 @@ cargo run -p navi-app --example preview -- prints   # desenha as telas em PNG, s
 | `Esc` | recusa, para, fecha os ajustes ou volta a ser o mascote |
 | `Ctrl+N` | nova conversa |
 | `Ctrl+,` | ajustes |
+| `Win+Alt+L` | lê em voz alta; de novo, pausa e continua. `Esc` para |
 
 Os ajustes ficam em `%APPDATA%\Navi\config\settings.toml`, se preferir mexer pelo arquivo.
 
@@ -109,7 +118,7 @@ Os ajustes ficam em `%APPDATA%\Navi\config\settings.toml`, se preferir mexer pel
 |---|---|
 | `crates/navi-app` | a janela, o mascote e as telas |
 | `crates/navi-core` | a IA, as ferramentas, os projetos, as permissões e o que fica guardado; não conhece janela nem Windows |
-| `crates/navi-computer` | ver e usar as janelas do Windows |
+| `crates/navi-computer` | ver e usar as janelas do Windows, ler em voz alta |
 | `crates/navi-browser` | usar sites no navegador da pessoa |
 | `crates/navi-voice` | microfone, transcrição e o “Ei, Navi” |
 | `scripts` | o que abre o Navi num Windows de verdade e confere, com vídeo |

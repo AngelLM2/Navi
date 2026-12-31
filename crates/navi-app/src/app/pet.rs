@@ -5,14 +5,18 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use navi_computer::Pointed;
+use navi_computer::reading::Area;
 use navi_core::data::schedule::Moment;
 use navi_core::data::settings::{Pet, Rest};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, LogicalSize, SharedString, Timer, TimerMode};
+use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::aside::Aside;
 use super::keeps::lock;
 use super::{App, Failure, GAP, TALLEST, WIDTH};
-use crate::ui::{PetView, PetWindow, Speech};
+use crate::ui::{Mood, PetView, PetWindow, PointWindow, Speech};
 use crate::{desktop, view};
 
 /// Between the character and the edges of the screen, when nobody has moved it.
@@ -23,6 +27,8 @@ const STOPPED_MOVING: Duration = Duration::from_millis(400);
 /// An answer stays in the balloon this long, and longer the longer it is.
 const READING: Duration = Duration::from_secs(9);
 const LONGEST_BALLOON: usize = 190;
+/// From its corner to what it shows, and back.
+const FLIGHT: Duration = Duration::from_millis(520);
 
 pub(super) struct Corner {
     pub window: PetWindow,
@@ -42,6 +48,14 @@ pub(super) struct Corner {
     /// The window's lower edge, in the screen's pixels, when it grows upwards.
     pub floor: Cell<Option<i32>>,
     said: RefCell<String>,
+    /// Where it went to show something, away from its corner; and how it gets there and back.
+    visiting: Cell<Option<[i32; 2]>>,
+    flying: Timer,
+    /// It came out only for that.
+    came_out: Cell<bool>,
+    /// How it is when it is not showing anything.
+    mood: Cell<Mood>,
+    pub ring: Aside<PointWindow>,
 }
 
 impl Corner {
@@ -58,6 +72,11 @@ impl Corner {
             dragged: Cell::default(),
             floor: Cell::default(),
             said: RefCell::default(),
+            visiting: Cell::default(),
+            flying: Timer::default(),
+            came_out: Cell::default(),
+            mood: Cell::default(),
+            ring: Aside::new(PointWindow::new()?, true),
         })
     }
 }
@@ -88,6 +107,41 @@ fn opening(face: [i32; 2], size: [i32; 2], screen: desktop::Place) -> Opening {
         let floor = (face[1] + size[1]).max(first + tall).min(last);
         Opening { left, top: floor - tall, floor: Some(floor), room }
     }
+}
+
+/// Where the character stands to show something: beside it, without covering it, whole on the screen with
+/// its balloon. `window`: how wide and tall it is with the balloon, and what is left around the face.
+fn beside(shown: Area, size: [i32; 2], window: [i32; 3], screen: desktop::Place) -> [i32; 2] {
+    let [wide, high, margin] = window;
+    let gap = (10.0 * screen.scale) as i32;
+    let (middle, bottom) = (i32::midpoint(screen.left, screen.right), screen.top + screen.height);
+    // At its side, as high as it can be with the balloon still on the screen.
+    let (highest, lowest) = (screen.top + high - size[1] - margin, bottom - size[1] - margin);
+    let level = (i32::midpoint(shown.top, shown.bottom) - size[1] / 2).min(lowest).max(highest);
+    // The balloon goes to the side with more room, and grows upwards.
+    let around = |[x, y]: [i32; 2]| {
+        let at_left = x + size[0] / 2 < middle;
+        let left = if at_left { x - margin } else { x + size[0] + margin - wide };
+        let floor = y + size[1] + margin;
+        Area { left, top: floor - high, right: left + wide, bottom: floor }
+    };
+    let under = shown.bottom + gap + high - size[1] - margin;
+    let places = [
+        [shown.right + gap, level],
+        [shown.left - gap - size[0], level],
+        [shown.left, under],
+        [shown.right - size[0], under],
+        [shown.left, shown.top - gap - size[1]],
+        [shown.right - size[0], shown.top - gap - size[1]],
+    ];
+    let fits = |place: &[i32; 2]| {
+        let all = around(*place);
+        let on_screen =
+            all.left >= screen.left && all.right <= screen.right && all.top >= screen.top && all.bottom <= bottom;
+        on_screen && all.inside(&shown).is_none()
+    };
+    // Something as large as the screen is shown from its corner.
+    places.into_iter().find(fits).unwrap_or([screen.right - size[0] - gap, bottom - size[1] - gap])
 }
 
 /// The beginning of an answer, for a balloon.
@@ -127,7 +181,12 @@ impl App {
         });
 
         let window = &self.window;
-        window.on_mood_changed(self.with(|app, mood| app.corner.window.set_mood(mood)));
+        window.on_mood_changed(self.with(|app, mood| {
+            app.corner.mood.set(mood);
+            if app.corner.visiting.get().is_none() {
+                app.corner.window.set_mood(mood);
+            }
+        }));
         window.on_tuck(self.then(App::hide));
         window.on_pick_rest(self.with(|app, index: i32| {
             let rest = usize::try_from(index).ok().and_then(|index| Rest::ALL.get(index)).copied();
@@ -264,7 +323,7 @@ impl App {
 
     /// Where the face is, and the screen it is on. Everything in the screen's pixels.
     fn face(&self) -> Option<([i32; 2], [i32; 2], desktop::Place)> {
-        let left_at = self.settings.borrow().pet.place;
+        let left_at = self.corner.visiting.get().or(self.settings.borrow().pet.place);
         let screen =
             self.corner.window.window().with_winit_window(|window| desktop::place_at(window, left_at)).flatten()?;
         let wide = self.corner.window.get_size();
@@ -321,7 +380,7 @@ impl App {
             return None;
         }
         let (face, size, screen) = self.face()?;
-        Some(opening(face, size, screen))
+        Some(opening(face, size, self.in_its_size(screen)))
     }
 
     // ---- what it says ----
@@ -354,9 +413,102 @@ impl App {
 
     /// While it does things in the person's windows, its own is not over them.
     pub(super) fn get_out_of_the_way(self: &Rc<Self>) {
-        if self.rests() == Rest::Pet && self.window.window().is_visible() && !self.corner.tucked.replace(true) {
+        if self.rests() == Rest::Pet && !self.corner.tucked.replace(true) {
+            self.step_out_of_the_way();
+        }
+    }
+
+    /// What is under its window is what matters now.
+    pub(super) fn step_out_of_the_way(self: &Rc<Self>) {
+        if self.window.window().is_visible() {
             self.hide();
         }
+    }
+
+    // ---- showing where to click ----
+
+    pub(super) fn listen_to_pointing(self: &Rc<Self>, mut pointed: UnboundedReceiver<Option<Pointed>>) {
+        let app = Rc::downgrade(self);
+        let listening = slint::spawn_local(async move {
+            while let Some(pointed) = pointed.recv().await {
+                let Some(app) = app.upgrade() else { return };
+                match pointed {
+                    Some(Pointed { area, say }) => app.show_there(area, &say),
+                    None => app.come_back(),
+                }
+            }
+        });
+        debug_assert!(listening.is_ok(), "there is an event loop");
+    }
+
+    /// A ring around it, and the character beside, with what to do in its balloon.
+    pub(super) fn show_there(self: &Rc<Self>, area: Area, say: &str) {
+        self.touched();
+        let ring = &self.corner.ring;
+        let point = [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)];
+        let screen = self.window.window().with_winit_window(|window| desktop::place_at(window, Some(point))).flatten();
+        if let Some(screen) = screen {
+            let around = (ring.window.get_margin() * screen.scale).round() as i32;
+            let size = [area.width() + 2 * around, area.height() + 2 * around];
+            ring.place([area.left - around, area.top - around], size);
+        }
+        ring.window.set_motion(desktop::motion());
+        ring.window.set_seen(true);
+        ring.show();
+
+        self.step_out_of_the_way();
+        if !self.is_a_pet_now() {
+            self.corner.came_out.set(true);
+            self.show_pet();
+        }
+        let pet = &self.corner.window;
+        self.corner.balloon.stop();
+        pet.set_mood(Mood::Curious);
+        // How large it is with the balloon has to be known before it goes; it is seen when it gets there.
+        pet.set_balloon(say.into());
+        let (Some((face, size, _)), Some(screen)) = (self.face(), screen) else { return };
+        let (wide, high) = (pet.get_wanted_width(), pet.get_wanted_height());
+        let window = [wide, high, pet.get_margin()].map(|side| (side * screen.scale).round() as i32);
+        let to = beside(area, size, window, screen);
+        pet.set_balloon(SharedString::new());
+        let say = SharedString::from(say);
+        self.fly(face, to, move |app| app.corner.window.set_balloon(say.clone()));
+    }
+
+    pub(super) fn come_back(self: &Rc<Self>) {
+        self.corner.ring.window.set_seen(false);
+        self.corner.ring.hide();
+        let Some(from) = self.corner.visiting.get() else { return };
+        self.corner.window.set_balloon(SharedString::new());
+        self.corner.window.set_mood(Mood::Happy);
+        self.corner.visiting.set(None);
+        let home = self.face().map_or(from, |(home, _, _)| home);
+        self.fly(from, home, |app| {
+            app.corner.visiting.set(None);
+            app.corner.window.set_mood(app.corner.mood.get());
+            app.place_pet();
+            if app.corner.came_out.replace(false) {
+                app.hide_pet();
+            }
+        });
+    }
+
+    /// Fast in the middle, and slower where it gets. Without movement, it is there at once.
+    fn fly(self: &Rc<Self>, from: [i32; 2], to: [i32; 2], then: impl Fn(&Rc<Self>) + 'static) {
+        let began = Instant::now();
+        let time = if desktop::motion() && from != to { FLIGHT } else { Duration::ZERO };
+        let step = self.then(move |app| {
+            let part = (began.elapsed().as_secs_f32() / time.as_secs_f32().max(0.001)).min(1.0);
+            let part = part * part * (3.0 - 2.0 * part);
+            let between = |from: i32, to: i32| from + ((to - from) as f32 * part).round() as i32;
+            app.corner.visiting.set(Some([between(from[0], to[0]), between(from[1], to[1])]));
+            app.place_pet();
+            if part >= 1.0 {
+                app.corner.flying.stop();
+                then(app);
+            }
+        });
+        self.corner.flying.start(TimerMode::Repeated, Duration::from_millis(16), step);
     }
 
     // ---- being forgotten, and what is due ----
@@ -423,6 +575,35 @@ mod tests {
         assert_eq!(in_short("**Pronto**: salvei em `a.csv`."), "Pronto: salvei em a.csv.");
         let long = in_short(&"palavra, ".repeat(60));
         assert!(long.chars().count() <= LONGEST_BALLOON + 1 && long.ends_with("palavra…"), "{long}");
+    }
+
+    #[test]
+    fn it_stands_beside_what_it_shows_and_covers_nothing_of_it() {
+        for screen in [
+            desktop::Place { left: 0, right: 1440, top: 0, height: 852, scale: 1.0 },
+            desktop::Place { left: -2560, right: 0, top: -200, height: 1400, scale: 1.5 },
+        ] {
+            let scale = |side: f32| (side * screen.scale) as i32;
+            let (size, window) = ([scale(92.0), scale(63.0)], [scale(376.0), scale(110.0), scale(8.0)]);
+            for (wide, high) in [(80, 28), (24, 24), (900, 40), (300, 300)] {
+                for across in 0..=12 {
+                    for down in 0..=12 {
+                        let left = screen.left + (screen.right - screen.left - wide) * across / 12;
+                        let top = screen.top + (screen.height - high) * down / 12;
+                        let shown = Area { left, top, right: left + wide, bottom: top + high };
+                        let face = beside(shown, size, window, screen);
+                        let face =
+                            Area { left: face[0], top: face[1], right: face[0] + size[0], bottom: face[1] + size[1] };
+                        assert!(face.inside(&shown).is_none(), "{face:?} is over {shown:?} on {screen:?}");
+                        let on_screen = face.left >= screen.left
+                            && face.right <= screen.right
+                            && face.top >= screen.top
+                            && face.bottom <= screen.top + screen.height;
+                        assert!(on_screen, "{face:?} for {shown:?} on {screen:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

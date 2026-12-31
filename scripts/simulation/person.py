@@ -138,7 +138,7 @@ def digita(texto):
         time.sleep(random.uniform(0.018, 0.05))
 
 
-TECLAS = {"ctrl": 0x11, "shift": 0x10, "enter": 0x0D, "esc": 0x1B, "espaco": 0x20, ",": 0xBC}
+TECLAS = {"win": 0x5B, "alt": 0x12, "baixo": 0x28, "ctrl": 0x11, "shift": 0x10, "enter": 0x0D, "esc": 0x1B, "espaco": 0x20, ",": 0xBC}
 
 
 def aperta(*teclas):
@@ -646,7 +646,175 @@ def continua():
     time.sleep(2)
 
 
-@cena("23. As licenças do que vai dentro dele, num clique")
+def janela_de(nome):
+    return auto.WindowControl(searchDepth=1, Name=nome)
+
+
+def a_vista(nome):
+    """Uma das janelinhas do Navi que so mostram: existe sempre, e aparece quando precisa."""
+    janela = janela_de(nome)
+    return janela.Exists(0.2, 0.1) and bool(ctypes.windll.user32.IsWindowVisible(janela.NativeWindowHandle))
+
+
+def ate(faz, segundos, falha):
+    fim = time.time() + segundos
+    while time.time() < fim:
+        if faz():
+            return
+        time.sleep(0.15)
+    raise AssertionError(falha)
+
+
+def balao():
+    if not mascote().Exists(0.2, 0.1):
+        return ""
+    return " | ".join(item.Name or "" for item, _ in auto.WalkControl(mascote(), maxDepth=6))
+
+
+def pagina():
+    return auto.WindowControl(searchDepth=1, SubName="A feira de")
+
+
+def rolagem():
+    """Quanto da pagina ja passou, em centesimos."""
+    documento = pagina().DocumentControl(AutomationId="RootWebArea")
+    return documento.GetScrollPattern().VerticalScrollPercent
+
+
+def frente(janela):
+    if ctypes.windll.user32.GetForegroundWindow() != janela.NativeWindowHandle:
+        janela.SetActive()
+        time.sleep(0.6)
+
+
+def vira_so_o_mascote():
+    for _ in range(4):
+        if mascote().Exists(0.8, 0.2) and not navi().Exists(0.2, 0.1):
+            return
+        aperta("esc")
+
+
+CHROME = pathlib.Path(os.environ["ProgramFiles"]) / "Google" / "Chrome" / "Application" / "chrome.exe"
+
+
+@cena("23. Ela pede para ouvir a página. Sem voz em português, ele diz como pôr uma")
+def sem_voz():
+    subprocess.Popen([str(CHROME), f"--user-data-dir={PASTA / 'chrome'}", "--no-first-run", "--no-default-browser-check",
+                      "--window-position=60,20", "--window-size=1050,800", endereco.replace("v1beta/", "feira")])
+    assert pagina().Exists(25, 0.3), "a pagina nao abriu"
+    time.sleep(2)
+    vira_so_o_mascote()
+    frente(pagina())
+    aperta("win", "alt", "l")
+    ate(lambda: "ainda não tem voz em português" in balao(), 12, f"nao explicou: {balao()}")
+    time.sleep(3)
+    print_da_tela("23-sem-voz")
+    # Nesta maquina so ha vozes em ingles. Ela escolhe uma assim mesmo.
+    na_frente()
+    aperta("ctrl", ",")
+    clica("Acessibilidade", None)
+    espera("Ler a janela de trás")
+    espera("Pôr uma voz")
+    clica("Voz que lê", "ComboBoxControl")
+    aperta("baixo")
+    aperta("enter")
+    time.sleep(1)
+    print_da_tela("23-acessibilidade")
+    aperta("esc")
+
+
+@cena("24. Ler comigo: ele lê, marca cada palavra e desce a página junto")
+def le_comigo():
+    vira_so_o_mascote()
+    frente(pagina())
+    aperta("win", "alt", "l")
+    ate(lambda: a_vista("Navi, leitura"), 12, f"a leitura nao comecou: {balao()}")
+    ate(lambda: a_vista("Navi, marca-texto"), 8, "nao marcou nada")
+    assert ctypes.windll.user32.GetForegroundWindow() == pagina().NativeWindowHandle, "a leitura tomou o teclado"
+    time.sleep(3)
+    print_da_tela("24-lendo")
+    antes = rolagem()
+    ate(lambda: rolagem() > antes + 5, 45, f"a pagina nao desceu: {rolagem()}")
+    ate(lambda: a_vista("Navi, marca-texto"), 5, "depois de descer nao marcou")
+    time.sleep(0.6)
+    print_da_tela("24-desceu")
+    aperta("win", "alt", "l")
+    barra = janela_de("Navi, leitura")
+    assert barra.ButtonControl(Name="Continuar a leitura").Exists(4, 0.2), "o atalho nao pausou"
+    parada = rolagem()
+    time.sleep(2)
+    assert abs(rolagem() - parada) < 1, "pausada, ela continuou descendo"
+    caixa = barra.ButtonControl(Name="Continuar a leitura").BoundingRectangle
+    anda((caixa.left + caixa.right) // 2, (caixa.top + caixa.bottom) // 2)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    assert barra.ButtonControl(Name="Pausar a leitura").Exists(4, 0.2), "o botao nao continuou"
+    assert ctypes.windll.user32.GetForegroundWindow() == pagina().NativeWindowHandle, "o clique na barra tomou o teclado"
+    time.sleep(1.5)
+    aperta("esc")
+    ate(lambda: not a_vista("Navi, leitura") and not a_vista("Navi, marca-texto"), 5, "Esc nao parou")
+
+
+@cena("25. “Aumenta isso”, e “volta ao normal”, sem IA nenhuma")
+def aumenta():
+    def altura():
+        return pagina().DocumentControl(AutomationId="RootWebArea").GetScrollPattern().VerticalViewSize
+    vistos, antes = len(brain.visto), altura()
+    pede("aumenta isso")
+    ate(lambda: altura() < antes - 3, 10, f"a pagina nao cresceu: {antes} e {altura()}")
+    time.sleep(1.5)
+    print_da_tela("25-maior")
+    na_frente()
+    pede("volta ao normal")
+    ate(lambda: abs(altura() - antes) < 1, 10, f"nao voltou: {antes} e {altura()}")
+    assert len(brain.visto) == vistos, "perguntou para a IA"
+    # E a janela do proprio Navi.
+    na_frente()
+    largura = navi().BoundingRectangle.width()
+    aperta("ctrl", ",")
+    clica("Acessibilidade", None)
+    rola_ate("Grande")
+    clica("Grande", None)
+    ate(lambda: abs(navi().BoundingRectangle.width() - largura * 1.3) < 6, 6, f"ele nao cresceu: {navi().BoundingRectangle}")
+    time.sleep(1.5)
+    print_da_tela("25-navi-grande")
+    rola_ate("Como o Windows")
+    clica("Como o Windows", None)
+    ate(lambda: abs(navi().BoundingRectangle.width() - largura) < 6, 6, f"ele nao voltou: {navi().BoundingRectangle}")
+    aperta("esc")
+
+
+@cena("26. Mostrar onde clicar: o mascote vai até o botão e espera por ela")
+def mostra():
+    vira_so_o_mascote()
+    frente(pagina())
+    na_frente()
+    aperta("ctrl", "n")
+    pede("onde eu clico para entrar nesta página?")
+    espera("Permitir nesta conversa")
+    time.sleep(1)
+    clica("Permitir nesta conversa")
+    ate(lambda: a_vista("Navi, aqui"), 20, "nao mostrou")
+    ate(lambda: "Clique em Entrar" in balao(), 8, f"nao disse o que fazer: {balao()}")
+    time.sleep(1)
+    print_da_tela("26-aqui")
+    anel, rosto = janela_de("Navi, aqui").BoundingRectangle, mascote().BoundingRectangle
+    botao = pagina().ButtonControl(Name="Entrar").BoundingRectangle
+    x, y = (botao.left + botao.right) // 2, (botao.top + botao.bottom) // 2
+    assert anel.left < botao.left and anel.right > botao.right and anel.top < botao.top, f"{anel} nao esta em volta de {botao}"
+    assert not (rosto.left < x < rosto.right and rosto.top < y < rosto.bottom), "o mascote ficou em cima do botao"
+    time.sleep(1.5)
+    anda(x, y)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    assert pagina().ButtonControl(Name="Olá, Bia").Exists(6, 0.2), "o clique dela nao chegou na pagina"
+    respondeu("Agora a página sabe quem é você")
+    ate(lambda: not a_vista("Navi, aqui"), 5, "a marca ficou")
+    time.sleep(2)
+    subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True)
+
+
+@cena("27. As licenças do que vai dentro dele, num clique")
 def licencas():
     aperta("ctrl", ",")
     clica("Aparência", None)
@@ -659,7 +827,7 @@ def licencas():
     aperta("esc")
 
 
-@cena("24. Esquecido, ele dorme no canto dele")
+@cena("28. Esquecido, ele dorme no canto dele")
 def dorme():
     for _ in range(3):
         if mascote().Exists(1, 0.2):

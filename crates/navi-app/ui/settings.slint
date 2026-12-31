@@ -1,5 +1,6 @@
 // The settings: a page for each subject, in `settings/`.
 import { Segmented } from "controls.slint";
+import { AccessPage, AccessView } from "settings/access.slint";
 import { LooksPage, RiceView, SettingsView } from "settings/looks.slint";
 import { MemberState, MemberView, MindsPage, MindsView } from "settings/minds.slint";
 import { MeterView, OfferView } from "settings/parts.slint";
@@ -10,7 +11,7 @@ import { PetView } from "settings/mascot.slint";
 import { RoutineView, RoutinesView, RoutinesPage } from "settings/routines.slint";
 
 export {
-    RiceView, SettingsView, VoiceModelView, VoiceView, WakeView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
+    AccessView, RiceView, SettingsView, VoiceModelView, VoiceView, WakeView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
     RoutinesView, LessonView, WordView, MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PlaceView,
 }
 
@@ -23,6 +24,7 @@ export component SettingsPage inherits VerticalLayout {
     in property <RoutinesView> routines;
     in property <MindsView> minds;
     in property <PetView> pet;
+    in property <AccessView> access;
     in property <[RiceView]> rices;
     in-out property <int> tab;
     in-out property <string> pasted;
@@ -84,12 +86,23 @@ export component SettingsPage inherits VerticalLayout {
     callback sign-in(string);
     callback remove-server(string);
     callback forget-allowed;
+    callback read-window;
+    callback hear-voice;
+    callback pick-reading-voice(int);
+    callback change-reading-speed(bool);
+    callback pick-tone(int);
+    callback set-captions(bool);
+    callback save-reading-hotkey(string);
+    callback pick-own-size(int);
+    callback set-shows(bool);
+    callback zoom-window(int);
+    callback add-voices;
     padding: 24px;
     padding-top: 18px;
     alignment: start;
 
     Segmented {
-        model: ["IAs", "Aparência", "Voz", "Ferramentas", "Memória", "Rotinas"];
+        model: ["IAs", "Aparência", "Voz", "Ferramentas", "Memória", "Rotinas", "Acessibilidade"];
         current-index <=> root.tab;
     }
 
@@ -177,5 +190,20 @@ export component SettingsPage inherits VerticalLayout {
         run(name) => { root.run-routine(name); }
         remove(name) => { root.remove-routine(name); }
         save(name, opens, asks, when) => { root.save-routine(name, opens, asks, when); }
+    }
+
+    if root.tab == 6: AccessPage {
+        view: root.access;
+        read-window => { root.read-window(); }
+        hear-voice => { root.hear-voice(); }
+        pick-reading-voice(index) => { root.pick-reading-voice(index); }
+        change-reading-speed(faster) => { root.change-reading-speed(faster); }
+        pick-tone(index) => { root.pick-tone(index); }
+        set-captions(on) => { root.set-captions(on); }
+        save-reading-hotkey(keys) => { root.save-reading-hotkey(keys); }
+        pick-own-size(index) => { root.pick-own-size(index); }
+        set-shows(on) => { root.set-shows(on); }
+        zoom-window(step) => { root.zoom-window(step); }
+        add-voices => { root.add-voices(); }
     }
 }
