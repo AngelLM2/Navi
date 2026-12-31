@@ -8,7 +8,8 @@ Esta página é para quem usa. Cada parte diz o que pedir, o que acontece, o que
 | Se você… | Comece por | Peça assim |
 |---|---|---|
 | enxerga pouco, cansa de ler ou tem dislexia | [Ler, aumentar e apontar](#ler-aumentar-e-apontar) | “estou sem óculos, lê esse e-mail” |
-| ainda está aprendendo a usar o computador | [Mostrar onde clicar](#ler-aumentar-e-apontar) | “me ensina a mandar este arquivo por e-mail” |
+| ainda está aprendendo a usar o computador | [Aulas](#aulas) e [Mostrar onde clicar](#ler-aumentar-e-apontar) | “onde eu clico para mandar este arquivo?” |
+| vive explicando a mesma coisa para alguém | [Aulas](#aulas) | “vou te ensinar a marcar consulta no site do posto” |
 | estuda | [Perguntar e pesquisar](#perguntar-e-pesquisar) | “me explica este capítulo e depois me faz perguntas” |
 | faz a mesma coisa muitas vezes no trabalho | [Fazer por você](#fazer-por-você) | “cadastra estes 20 clientes no sistema” |
 | cuida de um negócio pequeno | [Fazer por você](#fazer-por-você) e [Rotinas](#rotinas) | “faz uma planilha com os gastos destes três meses” |
@@ -26,7 +27,7 @@ Esta página é para quem usa. Cada parte diz o que pedir, o que acontece, o que
 
 ## Ler, aumentar e apontar
 
-<img src="imagens/ler-comigo.gif" width="560" alt="O Navi aumenta a letra de uma página, vai até a parte pedida e lê, marcando cada palavra">
+<img src="imagens/ler-comigo.gif" width="410" alt="O Navi aumenta a letra de uma página, vai até a parte pedida e lê, marcando cada palavra"> <img src="imagens/onde-clicar.gif" width="410" alt="O mascote do Navi vai até o botão Entrar, põe um anel em volta dele e espera a pessoa clicar">
 
 | Peça | Acontece | Gasta IA? |
 |---|---|---|
@@ -44,6 +45,54 @@ Esta página é para quem usa. Cada parte diz o que pedir, o que acontece, o que
 - **A janela do Navi** acompanha o tamanho de texto do Windows, ou o que você escolher, e tem alto contraste.
 - **Até onde vai:** testado no Chrome, no Edge, no Firefox, no Bloco de Notas e em fotos. No Word e em leitores de PDF ainda
   não.
+
+## Aulas
+
+Quem sabe faz a tarefa **uma vez**. O Navi anota cada passo pelo nome do botão e depois leva qualquer pessoa pela mão, na tela
+dela. Não usa IA, então funciona sem conta, sem chave e sem internet (a não ser que a tarefa seja num site).
+
+<img src="imagens/aula.gif" width="560" alt="Uma aula: o mascote do Navi vai de um campo ao outro de uma loja, põe um anel em volta de cada um, e espera a pessoa escrever e clicar">
+
+**Para ensinar**
+
+1. Peça “vou te ensinar a baixar o relatório”, ou aperte `Ctrl+L` e **Ensinar uma tarefa**.
+2. Faça do seu jeito, com o mouse ou com o teclado. Uma barrinha mostra cada passo que ele anotou; dá para tirar o último,
+   pausar e terminar.
+3. Confira: mude as palavras, tire o que sobrou, explique algo no meio. Em cada texto que você digitou, escolha se é sempre
+   aquele ou se cada um escreve o seu. **Testar agora** leva você pela aula antes de guardar. Se o Navi fechar no meio da
+   conferência, ela continua lá quando você voltar.
+
+**Para aprender**
+
+- Peça “me ensina a baixar o relatório”, ou escolha na lista. Um anel marca onde clicar, o mascote diz o que fazer e espera o
+  tempo que for. Quem faz é você: o Navi não clica em nada.
+- Clicou em outro lugar? Ele avisa e mostra de novo. O botão está escondido lá embaixo? Ele traz para a tela. Está apagado?
+  Ele diz que falta preencher algo antes. Já está na sua conta? Ele pula essa parte. Mudou de janela? **Voltar para lá** traz a
+  certa para a frente.
+- Quem digita devagar não é apressado: ele acompanha o ritmo de cada pessoa.
+- Parou no meio? A lista mostra **Continuar do passo 6**.
+- Dá para **ouvir cada passo**, na voz do Windows, para dizer “já fiz”, “volta” e “de novo” em vez de clicar, e para usar só o
+  teclado: `Win+Alt+P` vai para o próximo passo, e `Win+Alt+V` volta um.
+
+**Para mandar a alguém**
+
+- **Mandar** copia um arquivo `.aula`: cole no WhatsApp ou no e-mail. A outra pessoa só precisa do Navi, sem IA nenhuma.
+- Quando uma aula chega nos Downloads, o mascote avisa. Dois cliques no arquivo também abrem, ou arraste para o Navi. (Dá para
+  desligar os dois na página das aulas.)
+- **Aula de outra pessoa é só para ser mostrada:** a IA não a executa. Antes de começar, o Navi diz em que sites ela acontece e
+  onde pede um dado seu. Se ela mexe com comandos do Windows ou com programas de acesso remoto, que é como muitos golpes
+  funcionam, vem um alerta vermelho, toda vez. E na hora da senha ele mostra em que site você está *de verdade*, e não o que a
+  aula diz.
+
+**O que ele não vê:** senha, CPF, cartão, validade e código. Nesses campos ele só sabe que alguém escreveu, e nunca o quê. No
+teclado de números que os bancos mostram na tela, os botões não são anotados. Nas outras caixas, o que você digitou serve para
+você escolher, e some quando a aula é guardada, a não ser que você marque “sempre este”. Do endereço de um site, ele joga fora o
+que vem depois do `?`.
+
+**Até onde vai:** testado no Chrome, no Edge, no Firefox, no Bloco de Notas, nos Ajustes e nos menus e caixas do Windows. Ele
+aprende o que tem nome: arrastar, desenhar e jogos ficam de fora. Programas que rodam como administrador ele não consegue ver, e
+avisa. Se o site mudar o nome de um botão, ele diz que não achou; regravar leva o tempo de fazer a tarefa. Programas em outra
+língua têm outros nomes: quem aprende precisa do programa na mesma língua de quem ensinou. Uma aula vai até 80 passos.
 
 ## Perguntar e pesquisar
 
@@ -133,6 +182,7 @@ Ferramentas **MCP**: cole o endereço, o comando ou o JSON do servidor em Ajuste
 | O que é pesquisado | Exa e Parallel, que fazem a busca |
 | A sua voz | para lugar nenhum: vira texto aqui mesmo |
 | O que ele lê em voz alta | para lugar nenhum |
+| As aulas | para lugar nenhum, a não ser que você mande. Das suas, a IA sabe só o nome e onde acontecem; das que você recebeu, só quantas são |
 | O que ele lembra de você e as suas regras | ficam guardados aqui, e vão junto das perguntas para a IA que você escolheu |
 | Conversas e rotinas guardadas | para lugar nenhum |
 | Chaves | ficam no Gerenciador de Credenciais do Windows, e só vão para a dona de cada uma |

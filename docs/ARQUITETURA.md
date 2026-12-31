@@ -7,7 +7,7 @@ Um workspace do Cargo com cinco partes. Cada uma só conhece as que estão abaix
 ```
 navi-app         a janela, o mascote e o que cada clique faz (Slint)
   ├─ navi-voice      microfone, transcrição e o “Ei, Navi”, no próprio computador
-  ├─ navi-computer   ver e usar as janelas do Windows, ler em voz alta
+  ├─ navi-computer   ver e usar as janelas do Windows, ler em voz alta, gravar e dar aulas
   ├─ navi-browser    usar sites, pelo protocolo DevTools
   └─ navi-core       a IA, as ferramentas, os projetos, as permissões e o que fica guardado
 ```
@@ -39,6 +39,9 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 | as ferramentas de ler e aumentar que a IA chama | `navi-computer/src/access.rs` |
 | ler em voz alta | `navi-computer/src/reading/`: quando a página desce em `mod.rs`, as frases em `text.rs`, o texto das janelas em `windows.rs`, as vozes em `voice.rs` |
 | a barra da leitura, as marcas e os pedidos sem IA (“lê para mim”) | `navi-app/src/app/aloud.rs` e `ui/reading.slint` |
+| as aulas: o que é um passo, o arquivo `.aula`, o que é segredo, o que parece golpe | `navi-core/src/data/guides.rs` |
+| gravar uma aula, e levar alguém por ela | `navi-computer/src/guide/`: quem ensina em `record.rs`, quem aprende em `teach.rs`, o Windows em `windows/` |
+| a barra da aula, a revisão, mandar e receber | `navi-app/src/app/guide.rs`, `ui/guide.slint` (a barra) e `ui/guides.slint` (a página) |
 | o “Ei, Navi” | `navi-voice/src/name.rs` (o som), `attention.rs` (quando), `call.rs` (as palavras) |
 | o mascote | `navi-app/src/app/pet.rs` e `ui/pet.slint`; as janelinhas que não tomam o teclado, em `aside.rs` |
 | os atalhos do teclado | `navi-app/src/hotkey.rs` |
@@ -87,19 +90,50 @@ A voz do Windows fala e diz em que palavra está: daí saem a marca e a hora de 
 ele a deixa em paz por alguns segundos. Se o mascote está em cima do texto, vai para o canto e volta no fim. Enquanto a voz
 fala, o `Esc` é dela, e não da janela lida. O que foi lido não vai para a IA nem para a internet.
 
+## O caminho de uma aula
+
+Um passo é **o que se faz e em quê**, pelo nome que o Windows dá às coisas para quem não enxerga: “clicar no botão Exportar”.
+Nunca um ponto da tela. É por isso que ela funciona em outra janela, outro tamanho e outro navegador.
+
+**Quem ensina** (`record.rs`). Três linhas de execução dividem o trabalho, porque um programa pode levar um segundo para dizer o
+que há nele, e nesse tempo a pessoa já clicou em outra coisa:
+
+| Linha | O que faz |
+|---|---|
+| as mãos (`windows/hands.rs`) | vê, a cada 10 ms, onde o mouse foi apertado e se veio Enter, espaço, Tab ou um atalho como Ctrl+S. De qualquer outra tecla, só sabe que houve uma |
+| o que está debaixo (`windows/under.rs`) | pergunta o que é aquilo no instante do clique, ou antes, se o mouse parou ali: depois a página pode ter mudado |
+| quem anota (`record.rs`) | recebe tudo na ordem em que foi feito e transforma em passos |
+
+O que foi escrito é lido da própria caixa, e nunca de uma caixa de senha ou que se chame CPF, cartão, código. Abas e favoritos
+viram “abra o site tal”: quem aprende não tem os mesmos.
+
+**Quem aprende** (`teach.rs`). A cada quarto de segundo ele procura a coisa deste passo na janela da frente. Achou, `pet.rs` põe o
+anel e leva o mascote. O passo termina quando a pessoa faz; se ela fez outra coisa, nada anda. Se a coisa não está lá e a de um
+dos próximos passos está, este não era preciso (como entrar numa conta em que já se está). Uma página lenta pode enganar: por
+isso ele espera antes de pular, e volta se a coisa aparecer.
+
+Tudo que decide está em `record.rs` e `teach.rs`, sem Windows, com testes para cada situação. A pasta `windows/` só responde: o que
+é isto, onde está aquilo.
+
+**Uma aula que chega** é um arquivo de texto escrito por outra pessoa, e pode mentir. `guides.rs` só aceita o que sabe mostrar,
+corta endereços, decide de novo o que é segredo pelo nome do campo e procura sinais de golpe no que o passo faz, não no que ele
+diz. Dois cliques num `.aula` abrem um segundo Navi, que passa o caminho ao primeiro (`abrir.txt`, na pasta dele) e sai.
+
 ## O que fica guardado
 
 Ajustes em `%APPDATA%\Navi\config`; o resto em `%LOCALAPPDATA%\Navi\data`, em arquivos que dá para ler e apagar:
-`memoria.json`, `licoes.json` (o que aprendeu), `rotinas.json`, `lugares.json` (os mapas), `projetos.json`, `uso.json`,
+`memoria.json`, `licoes.json` (o que aprendeu), `rotinas.json`, `aulas.json`, `aula-aberta.json` (a que está sendo conferida),
+`lugares.json` (os mapas), `projetos.json`, `uso.json`,
 `conversas/`, `trabalhos/` (como os arquivos eram, para desfazer; some com a conversa), `habilidades/` e
 `voz/chamado.json` (a forma do som do seu “Ei, Navi”, não a gravação). Chaves ficam no Gerenciador de Credenciais do
-Windows. Planilhas vão para `Documentos\Navi`.
+Windows. Planilhas e aulas para mandar vão para `Documentos\Navi`. No registro do Windows, só da pessoa e só se ela quiser: abrir o
+Navi junto com o computador, e abrir arquivos `.aula` com dois cliques (vale depois da primeira aula guardada).
 
 ## Testes
 
 - `cargo test --workspace`: tudo que decide, com IA, mãos e programas de mentira. Eles falam o formato dos de verdade.
 - `.github/workflows/windows.yml`: o mesmo num Windows, mais o Bloco de Notas, um navegador, a leitura em voz alta no Chrome,
-  no Edge e no Firefox, a voz e o `navi.exe` aberto.
+  no Edge e no Firefox, uma aula gravada e dada neles, no Bloco de Notas e nos Ajustes, a voz e o `navi.exe` aberto.
 - `crates/navi-voice/tests`: a voz e o chamado com áudios de verdade, quando você tem os áudios (o começo de cada arquivo diz
   como).
 - `scripts/simulation`: uma pessoa usando o `navi.exe` com teclado e mouse, em vídeo, numa tela comum e numa a 150%, como

@@ -6,16 +6,18 @@ nos programas, lê em voz alta e mostra onde clicar. Grátis, de código aberto 
 **[Baixar para Windows](https://github.com/AngelLM2/Navi/releases/latest)** · [O que ele faz](docs/O-QUE-FAZ.md) ·
 [Por dentro](docs/ARQUITETURA.md) · [Contar um problema](https://github.com/AngelLM2/Navi/issues)
 
-| “Estou sem óculos, lê a parte das crianças” | “Onde eu clico para entrar?” |
+| “Me ensina a baixar o relatório” | “Estou sem óculos, lê a parte das crianças” |
 |---|---|
-| <img src="docs/imagens/ler-comigo.gif" alt="O Navi aumenta a letra de uma página, vai até a parte pedida e lê, marcando cada palavra"> | <img src="docs/imagens/onde-clicar.gif" alt="O mascote do Navi vai até o botão Entrar, põe um anel em volta dele e espera a pessoa clicar"> |
+| <img src="docs/imagens/aula.gif" alt="Uma aula: o mascote do Navi vai de um campo ao outro de uma loja, põe um anel em volta de cada um, e espera a pessoa escrever e clicar"> | <img src="docs/imagens/ler-comigo.gif" alt="O Navi aumenta a letra de uma página, vai até a parte pedida e lê, marcando cada palavra"> |
 
-**Estado: 3.0.0-alpha.4.** É uma versão de teste: experimente, e fique olhando quando ele mexer no seu computador.
+**Estado: 3.0.0-alpha.5.** É uma versão de teste: experimente, e fique olhando quando ele mexer no seu computador.
 
 ## Por que ele é útil
 
 - **Ele faz, não só explica.** Um chat diz “clique em Exportar”. O Navi abre o programa, clica e digita, e pergunta antes de
   enviar, comprar ou apagar
+- **Ensina o que você ensinou.** Faça uma tarefa uma vez, e ele leva sua mãe, seu colega ou seu aluno pelos mesmos passos, na
+  tela deles, esperando em cada um. Sem IA, sem conta e sem ver senha
 - **Ajuda quando a tela atrapalha.** Lê a página com você, marca cada palavra, aumenta a letra e leva o mascote até o botão
   certo. É para quem enxerga pouco, para quem cansa de ler e para quem ainda está aprendendo
 - **A IA é a que você já tem.** Uma chave grátis do Gemini, o seu plano do Claude ou do ChatGPT, qualquer uma de 18 empresas
@@ -41,6 +43,7 @@ preso a uma empresa.
 | “qual o melhor fone até 300 reais?” | pesquisa, compara e mostra de onde tirou |
 | “lê para mim” | lê a página ou o documento em voz alta e desce junto |
 | “onde eu clico para mudar a senha?” | leva o mascote até o botão e espera você |
+| “vou te ensinar a marcar consulta” | anota os seus passos, para levar outra pessoa por eles |
 | “cadastra estes clientes no sistema” | faz o primeiro, aprende e repete para os outros |
 | “faz uma planilha dos meus gastos” | salva o arquivo em Documentos > Navi |
 | “começar o dia” | abre de uma vez tudo o que você usa de manhã |
@@ -102,10 +105,12 @@ se não confia em tudo que está instalado.
 | `Ctrl+Enter` | envia direto para o modelo forte |
 | `Ctrl+P` | projetos |
 | `Ctrl+H` | conversas guardadas |
+| `Ctrl+L` | aulas |
 | `Esc` | recusa, para, fecha os ajustes ou volta a ser o mascote |
 | `Ctrl+N` | nova conversa |
 | `Ctrl+,` | ajustes |
 | `Win+Alt+L` | lê em voz alta; de novo, pausa e continua. `Esc` para |
+| `Win+Alt+P` / `Win+Alt+V` | durante uma aula: próximo passo / voltar um passo |
 
 Os ajustes ficam em `%APPDATA%\Navi\config\settings.toml`, se preferir mexer pelo arquivo.
 
@@ -127,7 +132,7 @@ cargo run -p navi-app --example preview -- prints   # desenha as telas em PNG, s
 |---|---|
 | `crates/navi-app` | a janela, o mascote e as telas |
 | `crates/navi-core` | a IA, as ferramentas, os projetos, as permissões e o que fica guardado; não conhece janela nem Windows |
-| `crates/navi-computer` | ver e usar as janelas do Windows, ler em voz alta |
+| `crates/navi-computer` | ver e usar as janelas do Windows, ler em voz alta, gravar e dar aulas |
 | `crates/navi-browser` | usar sites no navegador da pessoa |
 | `crates/navi-voice` | microfone, transcrição e o “Ei, Navi” |
 | `scripts` | o que abre o Navi num Windows de verdade e confere, com vídeo |
