@@ -3,8 +3,8 @@ name: Windows
 on:
   push:
     branches: [main, testes]
-    # They try the program that is already built.
-    paths-ignore: ["scripts/simulation/**", ".github/workflows/simulation.yml"]
+    # The scenes try the program that is already built, and what is only read changes no program.
+    paths-ignore: ["scripts/simulation/**", ".github/workflows/simulation.yml", "docs/**", "README.md", "CONTRIBUTING.md"]
   pull_request:
 
 permissions:

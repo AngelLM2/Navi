@@ -1,62 +1,71 @@
 # Navi
 
-Um assistente que mora no canto da sua tela. Chame pelo atalho ou pela voz, peça, e volte ao que estava fazendo: ele faz.
-Serve para o dia a dia e para trabalhar nos seus projetos, de código ou não. Feito em Rust, com a IA que você escolher,
-ou com várias.
+**O assistente que mora no canto da tela do Windows.** Chame, peça e volte ao que estava fazendo: ele pesquisa, escreve, mexe
+nos programas, lê em voz alta e mostra onde clicar. Grátis, de código aberto e com a IA que você escolher.
 
-**Estado: 3.0.0-alpha.4.** Refeito do zero em Rust. O Navi 2, em Python, continua no
-[histórico](https://github.com/AngelLM2/Navi/tree/a1a0d58).
+**[Baixar para Windows](https://github.com/AngelLM2/Navi/releases/latest)** · [O que ele faz](docs/O-QUE-FAZ.md) ·
+[Por dentro](docs/ARQUITETURA.md) · [Contar um problema](https://github.com/AngelLM2/Navi/issues)
 
-## O que faz
+| “Estou sem óculos, lê a parte das crianças” | “Onde eu clico para entrar?” |
+|---|---|
+| <img src="docs/imagens/ler-comigo.gif" alt="O Navi aumenta a letra de uma página, vai até a parte pedida e lê, marcando cada palavra"> | <img src="docs/imagens/onde-clicar.gif" alt="O mascote do Navi vai até o botão Entrar, põe um anel em volta dele e espera a pessoa clicar"> |
 
-**Fica por perto**
-- É um **mascote** onde você deixar, por cima das janelas ou não. Mostra num balão o que está fazendo e dorme quando é
-  esquecido. Se preferir, é uma janela comum, ou some até ser chamado
-- **Ouve**: segure `Ctrl+Shift+Space`, fale e solte. A transcrição é feita no seu computador
-- **Atende por “Ei, Navi”**, se você quiser: vem desligado. Ele aprende como *você* chama, compara só o som, aqui no
-  computador, e não guarda nada do que ouve
-- **Lembra de você** e guarda as conversas em arquivos no seu computador, que dá para ver e apagar
-- **Aprende quando você corrige**: “não, o total sempre na última linha” vira regra para as próximas vezes. Já chega
-  sabendo o básico de 25 apps e sites e como fazer bem feito; o que você ensinar vence
+**Estado: 3.0.0-alpha.4.** É uma versão de teste: experimente, e fique olhando quando ele mexer no seu computador.
 
-**Lê com você, aumenta e mostra onde clicar** (sem gastar IA nas duas primeiras)
-- **Ler comigo** (`Win+Alt+L`, ou “lê para mim”): lê em voz alta a página, o documento, a janela ou até o texto de uma foto,
-  desce junto e marca cada palavra. Dá para pausar, voltar uma frase, pular e mudar a velocidade, nos botões, no teclado ou
-  falando. A voz é a do Windows. As respostas do Navi continuam em silêncio; um botão em cada uma lê, se você quiser
-- **Aumentar** (“aumenta isso”, “volta ao normal”): a letra da página ou do documento; nos outros programas, a Lupa do Windows
-- **Mostrar onde clicar**: em vez de clicar por você, o mascote vai até o botão, diz o que fazer e espera, um passo de cada vez
-- A janela do Navi acompanha o tamanho de texto do Windows, ou o que você escolher, e tem **alto contraste**
+## Por que ele é útil
 
-**Usa a sua IA**
-- **Cole qualquer chave num campo só**: ele reconhece de quem é (Claude, OpenAI, Gemini, Groq, OpenRouter, Grok, DeepSeek,
-  Mistral, Kimi e outras, 18 ao todo), testa só com a dona dela e escolhe os modelos. Também aceita o **endereço** de uma
-  IA sua (LM Studio, um servidor do trabalho)
-- **Grátis** (Gemini), no **seu computador** (Ollama) ou pelo **seu plano** do Claude ou do ChatGPT, com o Claude Code ou o
-  Codex instalado. A tela diz o que cada um custa e o que faz com o que você envia
-- **Escolhe o modelo sozinho**: um leve no dia a dia, um forte no que é difícil. `Ctrl+Enter` vai direto para o forte
-- **Uma equipe**: ligue mais de uma IA e peça “o que o Gemini acha?” ou “faça o Claude e o GPT discutirem isto”
-- **Mostra os limites** de cada plano e, quando um acaba, continua com outra IA, sozinho ou num clique
+- **Ele faz, não só explica.** Um chat diz “clique em Exportar”. O Navi abre o programa, clica e digita, e pergunta antes de
+  enviar, comprar ou apagar
+- **Ajuda quando a tela atrapalha.** Lê a página com você, marca cada palavra, aumenta a letra e leva o mascote até o botão
+  certo. É para quem enxerga pouco, para quem cansa de ler e para quem ainda está aprendendo
+- **A IA é a que você já tem.** Uma chave grátis do Gemini, o seu plano do Claude ou do ChatGPT, qualquer uma de 18 empresas
+  ou uma no seu próprio computador. Quando o limite de uma acaba, outra continua
+- **Faz uma vez e repete.** Dê uma lista de clientes: ele cadastra o primeiro, aprende o caminho e faz os outros sem gastar
+  IA em cada um
+- **Dá para voltar atrás.** Nos seus projetos ele mostra o plano, faz, outra IA revisa, e cada mudança tem desfazer
+- **É leve, e é seu.** Um arquivo só, sem instalar, com 40 a 80 MB de memória quando está parado. Conversas, memória e chaves
+  ficam no seu computador
 
-**Trabalha nos seus projetos** (`Ctrl+P`)
-- Abra uma pasta: um site, um programa, um trabalho da faculdade. Peça, e uma IA lê e **mostra o plano**; com o seu sim, ela
-  faz; o comando que você escolher confere; **outra IA revisa**; o que estiver errado é consertado antes de chegar em você
-- **Dá para desfazer**, tudo ou arquivo por arquivo, com ou sem Git, mesmo se o computador desligar no meio. O que já
-  estava lá nunca é apagado por engano, e o que não teria volta ele pergunta antes
-- Vários trabalhos ao mesmo tempo, enquanto você conversa sobre outra coisa. Dois na mesma pasta não se atropelam: o segundo
-  é feito numa cópia, e só entra quando você mandar
+No Brasil, [7,9 milhões de pessoas](https://agenciabrasil.ebc.com.br/direitos-humanos/noticia/2025-05/brasil-tem-144-milhoes-de-pessoas-com-deficiencia)
+têm dificuldade permanente para enxergar, e
+[3 em cada 10](https://agenciabrasil.ebc.com.br/educacao/noticia/2025-05/tres-cada-10-brasileiros-sao-analfabetos-funcionais-0),
+de 15 a 64 anos, têm dificuldade para ler um texto. Ler junto, aumentar e apontar foram feitos pensando nelas.
 
-**Trabalha sozinho**
-- **Usa o computador**: lê janelas, clica, digita e abre apps (desligado até você ligar)
-- **Usa sites** numa janela própria do navegador que você tem, com um perfil separado, sem as suas contas
-- **Repete tarefas**: faz a primeira, aprende o caminho e faz as outras sem gastar IA em cada uma. Se algo muda no meio,
-  ele olha, conserta e segue de onde parou
-- **Faz mapas** dos apps e sites que conhece, para achar tudo mais rápido na próxima vez
-- **Rotinas** por nome (“começar o dia”) ou por horário (“seg a sex 08:30”, “a cada 30 min”), com o Navi aberto
-- **Pesquisa na internet** com fontes, sem conta e sem chave, e salva planilhas
-- **Ferramentas MCP**: cole o endereço, o comando ou o JSON do servidor
-- **Habilidades** para pesquisar, comparar, escrever, resolver problemas e estudar; aceita outras em `SKILL.md`
+Há assistentes mais rápidos, e bem mais caros. O Navi é para quem quer usar a IA que já tem, de graça se puder, sem ficar
+preso a uma empresa.
 
-E veste os nove rices do [Ricing Manager](https://github.com/AngelLM2/RicingManagerWindows).
+## O que dá para pedir
+
+| Você diz | Ele faz |
+|---|---|
+| “qual o melhor fone até 300 reais?” | pesquisa, compara e mostra de onde tirou |
+| “lê para mim” | lê a página ou o documento em voz alta e desce junto |
+| “onde eu clico para mudar a senha?” | leva o mascote até o botão e espera você |
+| “cadastra estes clientes no sistema” | faz o primeiro, aprende e repete para os outros |
+| “faz uma planilha dos meus gastos” | salva o arquivo em Documentos > Navi |
+| “começar o dia” | abre de uma vez tudo o que você usa de manhã |
+| “coloca um tema escuro no meu site” | mostra o plano, faz, pede revisão a outra IA e deixa desfazer |
+| “o que o Gemini acha disto?” | chama outra IA para a conversa |
+
+O resto, com o que precisa ligar e os limites de cada coisa, está em **[O que o Navi faz](docs/O-QUE-FAZ.md)**. E ele veste os
+nove rices do [Ricing Manager](https://github.com/AngelLM2/RicingManagerWindows).
+
+## Começar
+
+1. Baixe o [`navi.exe`](https://github.com/AngelLM2/Navi/releases/latest). Não precisa instalar.
+2. Abra. Ele ainda não tem assinatura digital, então o Windows pode avisar que não o reconhece. A soma do arquivo está na
+   página da versão, para você conferir.
+3. Escolha quem responde. O jeito mais fácil é a chave grátis do Gemini: a primeira tela mostra o caminho.
+
+Precisa do Windows 10 ou 11 de 64 bits. Para falar com ele, também de um processador com AVX2, o que a maioria tem desde 2013.
+
+## O que ele ainda não faz
+
+- Só existe para Windows.
+- Não digita senha, cartão nem código, e não passa por “prove que não é um robô”: essa parte é sua.
+- A voz que lê é a do Windows, clara mas simples. Se faltar uma em português, ele mostra onde pôr, de graça.
+- Uma IA erra. Confira o que importa, como um valor, um prazo ou um destinatário.
+- Falta testar com dois monitores, no Word, em leitores de PDF e no Windows 10.
 
 ## Quem manda é você
 
@@ -84,6 +93,22 @@ que uma página tentar pôr na memória. Isso reduz o risco, não acaba com ele:
 navegador do Navi aceita comandos de programas deste computador enquanto está aberto: não entre nele com contas importantes
 se não confia em tudo que está instalado.
 
+## Teclas
+
+| Tecla | Faz |
+|---|---|
+| `Ctrl+Shift+Space` | toque: chama ou esconde. Segurado: ouve. Dá para trocar |
+| `Enter` / `Shift+Enter` | envia / pula linha |
+| `Ctrl+Enter` | envia direto para o modelo forte |
+| `Ctrl+P` | projetos |
+| `Ctrl+H` | conversas guardadas |
+| `Esc` | recusa, para, fecha os ajustes ou volta a ser o mascote |
+| `Ctrl+N` | nova conversa |
+| `Ctrl+,` | ajustes |
+| `Win+Alt+L` | lê em voz alta; de novo, pausa e continua. `Esc` para |
+
+Os ajustes ficam em `%APPDATA%\Navi\config\settings.toml`, se preferir mexer pelo arquivo.
+
 ## Compilar
 
 Precisa do [Rust](https://rustup.rs), do [CMake](https://cmake.org/download/) (para a voz) e, no Windows, das
@@ -96,22 +121,6 @@ cargo test --workspace         # testes
 cargo run -p navi-app --example preview -- prints   # desenha as telas em PNG, sem abrir nada
 ```
 
-## Teclas
-
-| Tecla | Faz |
-|---|---|
-| o atalho | toque: chama ou esconde. Segurado: ouve |
-| `Enter` / `Shift+Enter` | envia / pula linha |
-| `Ctrl+Enter` | envia direto para o modelo forte |
-| `Ctrl+P` | projetos |
-| `Ctrl+H` | conversas guardadas |
-| `Esc` | recusa, para, fecha os ajustes ou volta a ser o mascote |
-| `Ctrl+N` | nova conversa |
-| `Ctrl+,` | ajustes |
-| `Win+Alt+L` | lê em voz alta; de novo, pausa e continua. `Esc` para |
-
-Os ajustes ficam em `%APPDATA%\Navi\config\settings.toml`, se preferir mexer pelo arquivo.
-
 ## Por dentro
 
 | Pasta | O que é |
@@ -122,7 +131,7 @@ Os ajustes ficam em `%APPDATA%\Navi\config\settings.toml`, se preferir mexer pel
 | `crates/navi-browser` | usar sites no navegador da pessoa |
 | `crates/navi-voice` | microfone, transcrição e o “Ei, Navi” |
 | `scripts` | o que abre o Navi num Windows de verdade e confere, com vídeo |
-| `docs` | [como tudo se encaixa](docs/ARQUITETURA.md) |
+| `docs` | [o que ele faz](docs/O-QUE-FAZ.md) e [como tudo se encaixa](docs/ARQUITETURA.md) |
 
 Quer mexer? Comece por [CONTRIBUTING.md](CONTRIBUTING.md).
 

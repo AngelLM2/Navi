@@ -1,5 +1,7 @@
 # Por dentro do Navi
 
+Esta página é para quem vai mexer no código. O que ele faz, para quem usa, está em [O-QUE-FAZ.md](O-QUE-FAZ.md).
+
 Um workspace do Cargo com cinco partes. Cada uma só conhece as que estão abaixo dela.
 
 ```
@@ -34,10 +36,12 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 | memória, rotinas, horários, mapas, ajustes, segredos | `navi-core/src/data/` |
 | habilidades | `navi-core/skills/*.md` |
 | ler janelas, clicar, digitar, aumentar, apontar | `navi-computer/src/worker.rs`; o Windows em `windows.rs` |
+| as ferramentas de ler e aumentar que a IA chama | `navi-computer/src/access.rs` |
 | ler em voz alta | `navi-computer/src/reading/`: quando a página desce em `mod.rs`, as frases em `text.rs`, o texto das janelas em `windows.rs`, as vozes em `voice.rs` |
 | a barra da leitura, as marcas e os pedidos sem IA (“lê para mim”) | `navi-app/src/app/aloud.rs` e `ui/reading.slint` |
 | o “Ei, Navi” | `navi-voice/src/name.rs` (o som), `attention.rs` (quando), `call.rs` (as palavras) |
-| o mascote | `navi-app/src/app/pet.rs` e `ui/pet.slint` |
+| o mascote | `navi-app/src/app/pet.rs` e `ui/pet.slint`; as janelinhas que não tomam o teclado, em `aside.rs` |
+| os atalhos do teclado | `navi-app/src/hotkey.rs` |
 | várias conversas ao mesmo tempo | `navi-app/src/app/talk.rs` |
 | as telas | `navi-app/ui/*.slint`; os ajustes em `ui/settings/` |
 | cores | `navi-core/src/theme.rs` |
@@ -52,6 +56,9 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 4. O resultado volta para a IA, e o que aconteceu aparece na conversa.
 
 `repeat` faz os passos sem voltar à IA em cada item. Se um não funciona, para, diz onde parou e a IA decide.
+
+As mãos (`worker.rs`) fazem uma coisa de cada vez, numa linha de execução só delas. O que a própria pessoa pede no meio, como
+aumentar a letra, não espera o que só está esperando: um botão que o mascote mostra ou algo que ainda vai aparecer.
 
 ## O caminho de um trabalho num projeto
 
@@ -72,11 +79,13 @@ escreve o pedido. O resto é jogado fora enquanto é ouvido. Com o computador bl
 ## O caminho da leitura em voz alta
 
 `aloud.rs` pergunta em que janela a pessoa está, e `reading` a lê numa linha de execução própria, sem IA. `windows.rs` acha o
-texto como fazem os leitores de tela (UI Automation), pula os menus e entrega um parágrafo de cada vez. Quando a janela não
+texto como fazem os leitores de tela (UI Automation), pula os menus e entrega um parágrafo de cada vez. Antes de falar, ele
+olha um trecho maior para saber a língua: um título sozinho é curto demais. Quando a janela não
 tem documento, lê o nome do que há nela; quando só há uma imagem, `picture.rs` pede ao Windows o texto da imagem.
 
 A voz do Windows fala e diz em que palavra está: daí saem a marca e a hora de a página descer. Se a pessoa rolar a página,
-ele a deixa em paz por alguns segundos. O que foi lido não vai para a IA nem para a internet.
+ele a deixa em paz por alguns segundos. Se o mascote está em cima do texto, vai para o canto e volta no fim. Enquanto a voz
+fala, o `Esc` é dela, e não da janela lida. O que foi lido não vai para a IA nem para a internet.
 
 ## O que fica guardado
 
