@@ -20,9 +20,9 @@ ou com várias.
   sabendo o básico de 25 apps e sites e como fazer bem feito; o que você ensinar vence
 
 **Lê com você, aumenta e mostra onde clicar** (sem gastar IA nas duas primeiras)
-- **Ler comigo** (`Win+Alt+L`, ou “lê para mim”): lê em voz alta a página, o documento ou a janela em que você está, desce
-  junto e marca cada palavra. Dá para pausar, voltar uma frase, pular e mudar a velocidade, nos botões, no teclado ou falando.
-  A voz é a do Windows. As respostas do Navi continuam em silêncio; um botão em cada uma lê, se você quiser
+- **Ler comigo** (`Win+Alt+L`, ou “lê para mim”): lê em voz alta a página, o documento, a janela ou até o texto de uma foto,
+  desce junto e marca cada palavra. Dá para pausar, voltar uma frase, pular e mudar a velocidade, nos botões, no teclado ou
+  falando. A voz é a do Windows. As respostas do Navi continuam em silêncio; um botão em cada uma lê, se você quiser
 - **Aumentar** (“aumenta isso”, “volta ao normal”): a letra da página ou do documento; nos outros programas, a Lupa do Windows
 - **Mostrar onde clicar**: em vez de clicar por você, o mascote vai até o botão, diz o que fazer e espera, um passo de cada vez
 - A janela do Navi acompanha o tamanho de texto do Windows, ou o que você escolher, e tem **alto contraste**

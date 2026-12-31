@@ -89,7 +89,8 @@ Windows. Planilhas vão para `Documentos\Navi`.
 ## Testes
 
 - `cargo test --workspace`: tudo que decide, com IA, mãos e programas de mentira. Eles falam o formato dos de verdade.
-- `.github/workflows/windows.yml`: o mesmo num Windows, mais o Bloco de Notas, um navegador, a voz e o `navi.exe` aberto.
+- `.github/workflows/windows.yml`: o mesmo num Windows, mais o Bloco de Notas, um navegador, a leitura em voz alta no Chrome,
+  no Edge e no Firefox, a voz e o `navi.exe` aberto.
 - `crates/navi-voice/tests`: a voz e o chamado com áudios de verdade, quando você tem os áudios (o começo de cada arquivo diz
   como).
 - `scripts/simulation`: uma pessoa usando o `navi.exe` com teclado e mouse, em vídeo. Só a IA segue um roteiro.

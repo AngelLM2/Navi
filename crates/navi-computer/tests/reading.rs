@@ -190,7 +190,8 @@ fn picture() {
     let (tell, told) = mpsc::channel();
     let reader = Reader::new(move |news| drop(tell.send(news))).expect("a reader");
     reader.set_manner(Manner { speed: 3.0, ..Manner::default() });
-    println!("{:?}", futures::executor::block_on(reader.read(What::Window { window, from: None }, None)));
+    let first = futures::executor::block_on(reader.read(What::Window { window, from: None }, None));
+    assert_eq!(first.as_deref(), Ok("Town market"), "and not the address over it");
     let (seen, _) = listen(&told, Duration::from_secs(60));
     let said: Vec<&str> = seen.iter().map(|(_, now)| now.sentence.as_str()).collect();
     assert!(said.contains(&"Bring your own bag.") && said.iter().any(|said| said.starts_with("Ask for Anthony")));

@@ -25,9 +25,17 @@ pub(super) struct Picture {
 }
 
 impl Picture {
-    /// Nothing if no text is seen in it, or if this Windows does not read pictures.
-    pub(super) fn open(window: isize, from: Option<&str>) -> Option<Self> {
-        let paragraphs = paragraphs_of(words_in(&system::picture_of(system::handle(window)).ok()?).ok()?);
+    /// Nothing if no text is seen in it, or if this Windows does not read pictures. `page`: only what is in
+    /// this part of it, and not the bars of a browser.
+    pub(super) fn open(window: isize, page: Option<Area>, from: Option<&str>) -> Option<Self> {
+        let mut lines = words_in(&system::picture_of(system::handle(window)).ok()?).ok()?;
+        for line in &mut lines {
+            line.retain(|(_, area)| {
+                let (x, y) = area.middle();
+                page.is_none_or(|page| page.holds(x, y, 0))
+            });
+        }
+        let paragraphs = paragraphs_of(lines);
         if paragraphs.iter().map(Vec::len).sum::<usize>() < FEWEST_WORDS {
             return None;
         }

@@ -72,7 +72,8 @@ impl Room for WindowsRoom {
             return Ok(Some(Box::new(things?)));
         }
         // Only buttons, if that: what is written there may be in a picture.
-        match Picture::open(*window, from.as_deref()) {
+        let page = documents_in(&self.automation, *window).unwrap_or_default().first().and_then(area_of);
+        match Picture::open(*window, page, from.as_deref()) {
             Some(picture) => Ok(Some(Box::new(picture))),
             None => Ok(Some(Box::new(things?))),
         }
@@ -437,39 +438,45 @@ fn area_of(element: &UIElement) -> Option<Area> {
     Some(Area { left, top, right: place.get_right(), bottom: place.get_bottom() })
 }
 
-/// Where the text of a window is: the largest of its documents. Without one, the box that has the keyboard.
+/// The documents of a window that are in sight, the largest first.
+fn documents_in(automation: &UIAutomation, window: isize) -> Uia<Vec<UIElement>> {
+    let kind = Variant::from(ControlType::Document as i32);
+    let is_document = automation.create_property_condition(UIProperty::ControlType, kind, None)?;
+    let root = automation.element_from_handle(Handle::from(system::handle(window)))?;
+    let mut found: Vec<(i64, UIElement)> = root
+        .find_all(TreeScope::Subtree, &is_document)?
+        .into_iter()
+        // The pages of the other tabs may be there too.
+        .filter(|document| !document.is_offscreen().unwrap_or(false))
+        .filter_map(|document| {
+            let area = area_of(&document)?;
+            let size = i64::from(area.width().max(0)) * i64::from(area.height().max(0));
+            (size > 0).then_some((size, document))
+        })
+        .collect();
+    found.sort_by_key(|(size, _)| -size);
+    Ok(found.into_iter().map(|(_, document)| document).collect())
+}
+
+/// Where the text of a window is: the largest of its documents that has one. Without any, the box that has the
+/// keyboard.
 fn document_of(automation: &UIAutomation, window: isize) -> Uia<Option<(UIElement, UITextPattern)>> {
     let has_pages = system::has_pages(window);
-    let is_document = automation.create_property_condition(
-        UIProperty::ControlType,
-        Variant::from(ControlType::Document as i32),
-        None,
-    )?;
     let began = Instant::now();
     let mut seen: Option<Instant> = None;
     loop {
         // While a browser gets ready, what was just there may be gone.
-        let found = automation
-            .element_from_handle(Handle::from(system::handle(window)))
-            .and_then(|root| root.find_all(TreeScope::Subtree, &is_document))
-            .unwrap_or_default();
+        let found = documents_in(automation, window).unwrap_or_default();
         if !found.is_empty() {
             seen = seen.or_else(|| Some(Instant::now()));
         }
-        let best = found
-            .into_iter()
-            .filter_map(|document| {
-                let pattern = document.get_pattern::<UITextPattern>().ok()?;
-                let has_text = pattern.get_document_range().ok()?.get_text(40).ok()?.chars().any(char::is_alphanumeric);
-                let place = document.get_bounding_rectangle().ok()?;
-                let size = i64::from(place.get_width().max(0)) * i64::from(place.get_height().max(0));
-                // The pages of the other tabs may be there too.
-                let is_seen = size > 0 && !document.is_offscreen().unwrap_or(false);
-                (has_text && is_seen).then_some((size, document, pattern))
-            })
-            .max_by_key(|(size, _, _)| *size);
-        if let Some((_, document, pattern)) = best {
-            return Ok(Some((document, pattern)));
+        let with_text = found.into_iter().find_map(|document| {
+            let pattern = document.get_pattern::<UITextPattern>().ok()?;
+            let text = pattern.get_document_range().ok()?.get_text(4000).ok()?;
+            text.chars().any(char::is_alphanumeric).then_some((document, pattern))
+        });
+        if with_text.is_some() {
+            return Ok(with_text);
         }
         // A page that is there and still has no text may be only a picture.
         let is_only_a_picture = seen.is_some_and(|seen| seen.elapsed() > GETTING_READY / 3);
