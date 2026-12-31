@@ -62,7 +62,9 @@ fn works_in_a_project(prompt: &str, after: &dyn Fn(&str) -> Option<String>) -> O
     if prompt.contains("said yes to your plan") {
         assert_eq!(after("--resume").as_deref(), Some("s1"), "it goes on with what it planned");
         assert_eq!(after("--permission-mode").as_deref(), Some("acceptEdits"));
-        assert_eq!(after("--allowedTools").as_deref(), Some("Bash(echo certo)"));
+        assert_eq!(after("--allowedTools").as_deref(), Some("Bash(echo certo),WebSearch,WebFetch"));
+        let tools = after("--tools").expect("its tools");
+        assert!(tools.contains("Edit,Write") && !tools.contains("Worktree") && !tools.contains("Cron"), "{tools}");
         std::fs::write("feito.txt", "feito\n").expect("written where it was started");
         return Some("Escrevi o arquivo.");
     }

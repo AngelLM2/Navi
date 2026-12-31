@@ -310,9 +310,20 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
                     command.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
                 }
                 Reach::Files { alone, check, .. } => {
+                    // Not the ones that would take the work to another folder, or leave it for later.
+                    let mut tools = "Read,Grep,Glob,Edit,Write,NotebookEdit,Bash,Task,Skill".to_owned();
+                    let mut allowed = Vec::new();
+                    if !check.is_empty() {
+                        allowed.push(format!("Bash({check})"));
+                    }
+                    if asking.searches {
+                        tools.push_str(",WebSearch,WebFetch");
+                        allowed.push("WebSearch,WebFetch".to_owned());
+                    }
+                    command.args(["--tools", &tools]);
                     command.args(["--permission-mode", if *alone { "bypassPermissions" } else { "acceptEdits" }]);
-                    if !check.is_empty() && !*alone {
-                        command.args(["--allowedTools", &format!("Bash({check})")]);
+                    if !allowed.is_empty() && !*alone {
+                        command.args(["--allowedTools", &allowed.join(",")]);
                     }
                 }
             }
