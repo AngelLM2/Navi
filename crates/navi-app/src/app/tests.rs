@@ -70,10 +70,10 @@ impl FakeProvider {
     }
 }
 
+const HEAD: &str = "HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\nconnection: close\r\n\r\n";
+
 fn begin(socket: &mut TcpStream) {
-    socket
-        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\nconnection: close\r\n\r\n")
-        .expect("the beginning");
+    socket.write_all(HEAD.as_bytes()).expect("the beginning");
 }
 
 fn piece(socket: &mut TcpStream, text: &str, done: bool) {
@@ -332,12 +332,12 @@ impl navi_computer::Hands for Empty {
 }
 
 fn uses(socket: &mut TcpStream, tool: &str, arguments: &str) {
-    begin(socket);
     let call = format!("{{\"function\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}");
-    let line = format!(
-        "{{\"model\":\"m\",\"message\":{{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{call}]}},\"done\":true,\"done_reason\":\"stop\"}}\n"
+    // In one go: Windows was seen to cut the connection between the head and the rest.
+    let answer = format!(
+        "{HEAD}{{\"model\":\"m\",\"message\":{{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{call}]}},\"done\":true,\"done_reason\":\"stop\"}}\n"
     );
-    socket.write_all(line.as_bytes()).expect("the call");
+    socket.write_all(answer.as_bytes()).expect("the call");
 }
 
 fn states(app: &App) -> Vec<crate::ui::ToolState> {
