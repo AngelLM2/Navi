@@ -4,6 +4,7 @@
 //! What Windows does is behind [`Hands`], so everything that decides is tested without it.
 
 mod access;
+pub mod guard;
 pub mod guide;
 mod keys;
 pub mod reading;

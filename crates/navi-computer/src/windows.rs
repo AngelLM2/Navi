@@ -25,7 +25,9 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::IUIAutomationTextRange;
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE,
@@ -680,6 +682,26 @@ pub(crate) fn has_pages(window: isize) -> bool {
     is_of_pages(window) || parts.into_iter().any(is_of_pages)
 }
 
+/// Where the pages are in a browser made of Chrome, each one a window inside the other: the one that is seen, and
+/// what is open at its side. Nothing in a browser that draws them itself, like Firefox.
+pub(crate) fn pages_in(window: isize) -> Option<Vec<Area>> {
+    let window = handle(window);
+    let mut parts: Vec<HWND> = Vec::new();
+    // SAFETY: as in `windows`. The answer of this one means nothing.
+    let _ = unsafe { EnumChildWindows(Some(window), Some(add), LPARAM(&raw mut parts as isize)) };
+    let pages = parts.into_iter().filter(|part| class_of(*part) == "Chrome_RenderWidgetHostHWND");
+    class_of(window).starts_with("Chrome_").then(|| pages.filter_map(|page| area_of(page.0 as isize)).collect())
+}
+
+/// How many dots there are in an inch, where this window is: 96 in a common screen.
+pub(crate) fn dots_of(window: isize) -> i32 {
+    // SAFETY: a plain question about a window, which answers with zero for one that is not there.
+    match unsafe { GetDpiForWindow(handle(window)) } {
+        0 => 96,
+        dots => dots as i32,
+    }
+}
+
 /// Another range over the same text. `clone` gives the same one again: moving it would move both.
 pub(crate) fn copy_of(text: &UITextRange) -> uiautomation::Result<UITextRange> {
     let text: &IUIAutomationTextRange = text.as_ref();
@@ -827,6 +849,16 @@ pub(crate) fn is_shell(window: HWND) -> bool {
         class.as_str(),
         "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "Progman" | "WorkerW"
     ) || class.starts_with("TopLevelWindowForOverflow")
+}
+
+/// Navi's own, the taskbar, the desktop, the Start menu: people go through them to get somewhere, and where
+/// that is matters, not the way.
+pub(crate) fn is_passed_through(window: HWND) -> bool {
+    const SHELL: &[&str] =
+        &["searchhost", "startmenuexperiencehost", "shellexperiencehost", "shellhost", "searchapp", "textinputhost"];
+    is_ours(window)
+        || is_shell(window)
+        || program_of(window).is_some_and(|app| SHELL.contains(&app.to_lowercase().as_str()))
 }
 
 /// There, but not shown: a Store app put to sleep, a window of another desktop.

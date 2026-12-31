@@ -141,11 +141,11 @@ impl WindowsEyes {
 impl Eyes for WindowsEyes {
     fn spot(&mut self) -> Option<Spot> {
         let mut front = system::handle(system::in_front());
-        if front.is_invalid() || looker::is_passed_through(front) {
+        if front.is_invalid() || system::is_passed_through(front) {
             // A notification may stay in front for as long as nobody answers it.
             front = match &self.spot {
                 Some(spot) if system::is_open_still(spot.window) => system::handle(spot.window),
-                _ => system::the_one_behind(looker::is_passed_through)?,
+                _ => system::the_one_behind(system::is_passed_through)?,
             };
         }
         let title = system::title(front);
@@ -172,8 +172,8 @@ impl Eyes for WindowsEyes {
                 }
                 // What they told Navi is not of the task, and what they told the Start menu leads somewhere.
                 _ if system::is_ours(window) => continue,
-                Did::Typed if looker::is_passed_through(window) => continue,
-                _ if looker::is_passed_through(window) => Did::Passed,
+                Did::Typed if system::is_passed_through(window) => continue,
+                _ if system::is_passed_through(window) => Did::Passed,
                 Did::Keys { keys, .. } if matches!(keys.as_str(), "enter" | "space") => {
                     let on = self.on(when);
                     Did::Keys { keys, on }
@@ -211,7 +211,7 @@ impl Eyes for WindowsEyes {
     }
 
     fn field(&mut self) -> Option<Field> {
-        if looker::is_passed_through(system::handle(system::in_front())) {
+        if system::is_passed_through(system::handle(system::in_front())) {
             return None;
         }
         let element = self.looker.automation().get_focused_element().ok()?;

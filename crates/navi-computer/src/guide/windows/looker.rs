@@ -420,19 +420,9 @@ impl Looker {
 pub(super) fn whose(window: HWND) -> Option<At> {
     match () {
         () if window.is_invalid() || system::is_ours(window) => Some(At::Ours),
-        () if is_passed_through(window) => Some(At::Passage),
+        () if system::is_passed_through(window) => Some(At::Passage),
         () => None,
     }
-}
-
-/// Navi's own, the taskbar, the desktop, the Start menu: people go through them to get somewhere, and where
-/// that is matters, not the way.
-pub(super) fn is_passed_through(window: HWND) -> bool {
-    const SHELL: &[&str] =
-        &["searchhost", "startmenuexperiencehost", "shellexperiencehost", "shellhost", "searchapp", "textinputhost"];
-    system::is_ours(window)
-        || system::is_shell(window)
-        || system::program_of(window).is_some_and(|app| SHELL.contains(&app.to_lowercase().as_str()))
 }
 
 /// Something was pressed, and nobody can say what.
