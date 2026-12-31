@@ -122,14 +122,15 @@ impl Program {
         which::which_in(self.command(), Some(paths), home.home_dir()).ok()
     }
 
-    /// Did the person sign in there? It asks the program, which answers from what it has here.
-    pub async fn is_signed_in(self, path: &Path) -> bool {
+    /// Did the person sign in there? It asks the program, which answers from what it has here. Nothing if
+    /// it did not answer: that says nothing of the account.
+    pub async fn is_signed_in(self, path: &Path) -> Option<bool> {
         let mut command = quiet(path);
         match self {
             Self::ClaudeCode => command.args(["auth", "status"]),
             Self::Codex => command.args(["login", "status"]),
         };
-        Running::finish(command, Duration::from_secs(20)).await.is_some_and(|(went_well, _)| went_well)
+        Running::finish(command, Duration::from_secs(20)).await.map(|(went_well, _)| went_well)
     }
 
     fn refused(self, said: &str) -> ChatError {
@@ -146,6 +147,9 @@ impl Program {
         }
     }
 }
+
+/// The person's own settings hold, and a project's do not: they may name programs to be run.
+const ONLY_OF_THE_PERSON: [&str; 3] = ["--setting-sources", "user", "--strict-mcp-config"];
 
 /// "You've hit your session limit · resets 3pm" is " Volta às 15h.", in the words of the person's language.
 fn when_it_is_back(said: &str) -> String {
@@ -329,9 +333,10 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
                     }
                     command.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
                 }
+                // Without a list of what is allowed, it reads in the folder and nowhere else.
                 Reach::Look { .. } => {
-                    command.args(["--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob"]);
-                    command.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
+                    command.args(["--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"]);
+                    command.args(ONLY_OF_THE_PERSON);
                 }
                 Reach::Files { alone, check, .. } => {
                     // Not the ones that would take the work to another folder, or leave it for later.
@@ -340,11 +345,13 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
                     if !check.is_empty() {
                         allowed.push(format!("Bash({check})"));
                     }
+                    // To look things up, and not to open any address: one may take what it read away.
                     if asking.searches {
-                        tools.push_str(",WebSearch,WebFetch");
-                        allowed.push("WebSearch,WebFetch".to_owned());
+                        tools.push_str(",WebSearch");
+                        allowed.push("WebSearch".to_owned());
                     }
                     command.args(["--tools", &tools]);
+                    command.args(ONLY_OF_THE_PERSON);
                     command.args(["--permission-mode", if *alone { "bypassPermissions" } else { "acceptEdits" }]);
                     if !allowed.is_empty() && !*alone {
                         command.args(["--allowedTools", &allowed.join(",")]);

@@ -68,7 +68,7 @@ export component ToolsPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: root.unsure || root.view.trust == 2 ? "Ele faz tudo sozinho, sem pedir: clicar, enviar, comprar, apagar, usar os MCPs. Senha e cartão continuam sendo só seus, e o atalho para tudo na hora."
+            text: root.unsure || root.view.trust == 2 ? "Ele faz tudo sozinho, sem pedir: clicar, enviar, comprar, apagar, usar os MCPs. Senha e cartão continuam sendo só seus, e o atalho do Navi interrompe na hora o que ele fizer na tela."
                 : root.view.trust == 1 ? "Ele trabalha sozinho e só para antes de enviar, comprar, apagar ou de algo que não reconhece."
                 : "Ele pede antes de usar uma ferramenta nova, e sempre antes do que é sério.";
         }

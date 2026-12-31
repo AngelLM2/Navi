@@ -16,7 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let program = Program::ALL.into_iter().find(|program| program.id() == which).ok_or("claude-code or codex?")?;
     let path = program.find().ok_or("it is not on this computer")?;
     println!("{} at {}", program.name(), path.display());
-    println!("signed in: {}", program.is_signed_in(&path).await);
+    println!("signed in: {:?}", program.is_signed_in(&path).await);
     let plan = Plan { program, path, folder: std::env::temp_dir().join("navi-exemplo") };
     for meter in limits::of(&plan).await {
         println!("{}: {}%", meter.name, meter.used);

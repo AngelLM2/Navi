@@ -72,15 +72,22 @@ impl App {
             };
             let plan = Plan { program, path, folder: self.plans_folder() };
             let asking = async move {
-                if program.is_signed_in(&plan.path).await {
-                    (true, limits::of(&plan).await)
-                } else {
-                    (false, Vec::new())
+                match program.is_signed_in(&plan.path).await {
+                    Some(true) => (Some(true), limits::of(&plan).await),
+                    other => (other, Vec::new()),
                 }
             };
             self.later(asking, move |app, (signed_in, meters)| {
+                // One that did not answer, busy as computers are when they are turned on, is as it was.
+                if signed_in.is_none() {
+                    let known = |found: &Found| found.signed_in.is_some();
+                    if !app.minds.found.borrow().get(&program).is_some_and(known) {
+                        slint::Timer::single_shot(FRESH, app.then(|app| app.look_at_plans(false)));
+                    }
+                    return app.show_settings();
+                }
                 if let Some(found) = app.minds.found.borrow_mut().get_mut(&program) {
-                    found.signed_in = Some(signed_in);
+                    found.signed_in = signed_in;
                     found.meters = meters;
                 }
                 app.settle_who_answers();
@@ -168,7 +175,7 @@ impl App {
         let waiting = async move {
             for _ in 0..LOOKS {
                 tokio::time::sleep(LOOKS_EACH).await;
-                if program.is_signed_in(&path).await {
+                if program.is_signed_in(&path).await == Some(true) {
                     return true;
                 }
             }

@@ -4,7 +4,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use navi_core::ai::agent::{Decision, Question};
-use navi_core::ai::conversation::{Part, UseState};
 use navi_core::data::{secrets, skills};
 use navi_core::tools::login;
 use navi_core::tools::mcp::{self, ConnectError, Connected};
@@ -15,7 +14,7 @@ use tokio::task::AbortHandle;
 
 use super::App;
 use super::talk::Talk;
-use crate::ui::{PermissionView, ServerState, ServerView, ToolsView};
+use crate::ui::{PermissionView, ServerState, ServerView, Speech, ToolsView};
 use crate::view;
 
 pub(super) enum ServerStatus {
@@ -70,10 +69,10 @@ impl App {
         }));
     }
 
-    /// The answer being made has its own copy of what it may use: taking something away stops it.
+    /// Each answer being made has its own copy of what it may use: taking something away stops them all.
     pub(super) fn brake(self: &Rc<Self>, taken_away: bool) {
-        if taken_away && self.talk().is_running() {
-            self.stop();
+        if taken_away {
+            self.stop_where(|_| true);
         }
     }
 
@@ -276,28 +275,25 @@ impl App {
         if abilities.pictures { toolbox } else { toolbox.blind() }
     }
 
-    /// Between one tool and the next too: the model is only thinking of what to do then.
-    pub(super) fn is_doing_things(&self) -> bool {
-        let ran = |part: &Part| matches!(part, Part::Tool(tool) if tool.id > 0 && tool.state != UseState::Refused);
-        let talk = self.talk();
-        talk.is_running()
-            && talk.question.borrow().is_none()
-            && talk.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(ran))
-    }
-
     // ---- what the person allows ----
 
     pub(super) fn show_question(self: &Rc<Self>, talk: &Rc<Talk>, question: Question) {
         let title = question.title.clone();
         talk.question.replace(Some(question));
         if !self.is_here(talk) {
-            // The person is in the middle of something else: it calls, and waits.
-            if self.talk().is_running() || self.is_in_front() {
+            // The person is in the middle of something else, or of a sentence: it calls, and waits.
+            let before = self.talk();
+            if before.is_running() || self.is_in_front() || self.window.get_speech() != Speech::None {
                 self.show_works();
                 let project = talk.project.borrow().clone().unwrap_or_default();
                 return self.say(&format!("{project} espera por você: {title}"), false);
             }
             self.open_talk(talk);
+            // Kept nowhere else, it would be lost by something the person did not do.
+            if !self.settings.borrow().history && !before.conversation.borrow().is_empty() {
+                self.beside.borrow_mut().push(before);
+                self.show_works();
+            }
         }
         self.show_permission();
         // Navi may be hidden, or behind the window it is using.

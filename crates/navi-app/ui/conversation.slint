@@ -37,6 +37,7 @@ export struct BlockView {
     part: int,              // changes: which of the answer's parts it is
     undone: bool,           // changes: none of it is in the project now
     waits: bool,            // changes: made in a copy, and not taken to the project yet
+    others: int,            // changes: how many more there are, that Git ignores
 }
 
 // Something the model wants to do, and only the person can allow.
@@ -385,8 +386,8 @@ component ChangedFile inherits VerticalLayout {
                 accessible-role: AccessibleRole.none;
             }
 
-            if root.file.how != "" || !root.file.kept: Text {
-                text: !root.file.kept ? "mudou, sem desfazer" : root.file.how;
+            if root.file.how != "": Text {
+                text: root.file.how;
                 color: Theme.dim;
                 font-size: Metrics.small-text;
                 vertical-alignment: center;
@@ -528,6 +529,12 @@ component ChangesCard inherits Rectangle {
             lines: self.open ? root.lines(i) : [];
             put-back => { root.put-back(i); }
             put-again => { root.put-again(i); }
+        }
+
+        if root.view.others > 0: Text {
+            text: "E mais " + root.view.others + " que o Git ignora.";
+            color: Theme.dim;
+            font-size: Metrics.small-text;
         }
     }
 }

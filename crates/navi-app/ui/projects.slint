@@ -8,6 +8,7 @@ export enum WorkState { goes, asks, done, failed }
 
 // Work in a project that is not the conversation in the window.
 export struct WorkView {
+    at: int,                // which of those beside it is
     name: string,
     state: WorkState,
 }
@@ -32,6 +33,7 @@ export struct ProjectsView {
 
 export component WorkChip inherits Pressable {
     in property <WorkView> view;
+    in property <bool> tight;               // there are others beside it
     private property <string> what: root.view.state == WorkState.goes ? "trabalhando" : root.view.state == WorkState.asks ? "espera por você"
         : root.view.state == WorkState.failed ? "parou" : "pronto";
     label: root.view.name + ": " + root.what;
@@ -65,7 +67,7 @@ export component WorkChip inherits Pressable {
 
         Text {
             text: root.view.name;
-            max-width: 170px;
+            max-width: root.tight ? 84px : 170px;
             color: Theme.ink;
             font-size: Metrics.small-text;
             font-weight: 600;
@@ -74,7 +76,7 @@ export component WorkChip inherits Pressable {
             accessible-role: AccessibleRole.none;
         }
 
-        Text {
+        if !root.tight: Text {
             text: root.what;
             color: Theme.dim;
             font-size: Metrics.small-text;

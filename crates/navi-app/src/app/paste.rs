@@ -171,7 +171,9 @@ impl App {
         if picks && models.is_empty() {
             return self.say_of_key(format!("Achei: {name}. Mas não tem nenhum modelo lá ainda."), true);
         }
-        if let Some(key) = &key
+        // An address that answers without a key gets none: the one kept, if any, was of another place.
+        let to_keep = key.as_deref().or(address.as_ref().map(|_| ""));
+        if let Some(key) = to_keep
             && let Err(error) = secrets::save_key(provider, key)
         {
             return self.say_of_key(format!("Não consegui guardar a chave: {error}"), true);

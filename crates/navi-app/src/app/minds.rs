@@ -36,7 +36,7 @@ pub(super) struct Minds {
     pub listed: RefCell<Option<(Provider, Vec<String>)>>,
     pub usage: Arc<Mutex<Usage>>,
     /// Those that said they were over: when, and how many times they had answered that day.
-    over: RefCell<BTreeMap<String, (Instant, u64)>>,
+    pub over: RefCell<BTreeMap<String, (Instant, u64)>>,
 }
 
 impl Minds {
@@ -163,6 +163,8 @@ impl App {
         }
         if let Some(other) = self.on().into_iter().find(|id| self.can_answer(id)) {
             self.answers_by(&other);
+            // It may cost, or see less: nobody changes without a word.
+            self.window.set_notice(format!("Agora quem responde é o {}.", self.called(&other)).into());
         }
     }
 
@@ -303,14 +305,17 @@ impl App {
     }
 
     fn who_is_at_work(&self, talk: &Rc<Talk>) -> String {
-        let works = talk.project.borrow().is_some().then(|| self.who_works()).flatten();
-        works.unwrap_or_else(|| self.answering().to_owned())
+        if talk.project.borrow().is_some() { talk.at_work.borrow().clone() } else { self.answering().to_owned() }
+    }
+
+    pub(super) fn note_over(&self, who: &str) {
+        let asks = lock(&self.minds.usage).today(who).asks;
+        self.minds.over.borrow_mut().insert(who.to_owned(), (Instant::now(), asks));
     }
 
     /// `who` is over its limit. Says if another took its place already.
     pub(super) fn is_over(self: &Rc<Self>, talk: &Rc<Talk>, who: &str) -> bool {
-        let asks = lock(&self.minds.usage).today(who).asks;
-        self.minds.over.borrow_mut().insert(who.to_owned(), (Instant::now(), asks));
+        self.note_over(who);
         let other = self.other(who);
         self.window.set_other(other.as_ref().map(|other| other.name.as_str()).unwrap_or_default().into());
         if let Some(other) = other.filter(|_| self.settings.borrow().relay) {

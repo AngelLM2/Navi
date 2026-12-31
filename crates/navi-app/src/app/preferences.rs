@@ -146,7 +146,13 @@ impl App {
     /// What the model in use can take changes what is offered and sent to it.
     fn learn_abilities(self: &Rc<Self>) {
         let target = self.target();
-        self.later(async move { target.abilities().await }, |app, abilities| {
+        let of = (target.provider, target.model.clone());
+        self.later(async move { target.abilities().await }, move |app, abilities| {
+            // Another may answer by now.
+            let now = app.target();
+            if (now.provider, now.model) != of {
+                return;
+            }
             app.abilities.set(abilities);
             app.show_settings();
             app.show_chips();

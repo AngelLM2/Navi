@@ -414,10 +414,8 @@ fn in_words(arguments: &Map<String, Value>) -> String {
         .collect();
     let all = readable(&shown);
     // By itself, it needs no name.
-    match shown.keys().next() {
-        Some(only) if shown.len() == 1 => all[only.len() + 2..].to_owned(),
-        _ => all,
-    }
+    let alone = shown.keys().next().filter(|_| shown.len() == 1);
+    alone.and_then(|name| all.strip_prefix(&format!("{name}: "))).unwrap_or(&all).to_owned()
 }
 
 /// In one line, with nothing hidden in it.

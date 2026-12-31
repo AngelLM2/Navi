@@ -55,14 +55,17 @@ fn works_in_a_project(prompt: &str, after: &dyn Fn(&str) -> Option<String>) -> O
     if prompt.contains("reply with a plan") {
         assert_eq!(after("--tools").as_deref(), Some("Read,Grep,Glob"));
         assert_eq!(after("--permission-mode").as_deref(), Some("dontAsk"));
+        assert_eq!(after("--allowedTools"), None, "with a list, it would read anywhere");
+        assert_eq!(after("--setting-sources").as_deref(), Some("user"), "what the project brings is not run");
         let rules = std::fs::read_to_string(after("--append-system-prompt-file").expect("the rules")).expect("read");
         assert!(rules.contains("contas") && rules.contains("Fale pouco"), "{rules}");
+        assert!(rules.contains("in CLAUDE.md:") && rules.contains("Comentários em português"), "{rules}");
         return Some("PLAN\n1. Escrever feito.txt");
     }
     if prompt.contains("said yes to your plan") {
         assert_eq!(after("--resume").as_deref(), Some("s1"), "it goes on with what it planned");
         assert_eq!(after("--permission-mode").as_deref(), Some("acceptEdits"));
-        assert_eq!(after("--allowedTools").as_deref(), Some("Bash(echo certo),WebSearch,WebFetch"));
+        assert_eq!(after("--allowedTools").as_deref(), Some("Bash(echo certo),WebSearch"));
         let tools = after("--tools").expect("its tools");
         assert!(tools.contains("Edit,Write") && !tools.contains("Worktree") && !tools.contains("Cron"), "{tools}");
         std::fs::write("feito.txt", "feito\n").expect("written where it was started");
@@ -396,6 +399,7 @@ async fn they_talk_to_each_other(folder: &std::path::Path) {
 async fn they_work_in_a_project(folder: &std::path::Path) {
     let there = folder.join("contas");
     std::fs::create_dir_all(&there).expect("a folder");
+    std::fs::write(there.join("CLAUDE.md"), "Comentários em português.\n").expect("written");
     let worker = |id: &str, name: &str, program| {
         Worker::new(Member { id: id.into(), name: name.into(), target: target(program, folder) })
     };

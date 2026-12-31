@@ -12,13 +12,14 @@ use crate::ai::agent::{self, Work};
 use crate::ai::bench::{Decision, Event, Events, Question};
 use crate::ai::chat::{ChatError, Ending, Target};
 use crate::ai::conversation::UseState;
-use crate::ai::program::{self, Asking, Heard, Plan, Reach};
+use crate::ai::program::{self, Asking, Heard, Plan, Program, Reach};
 use crate::ai::team::Member;
 use crate::code::files::Files;
+use crate::code::job::Before;
 use crate::data::store::lock;
 use crate::tools::{Permission, ToolSource, Toolbox, Trust};
 
-/// Where a project says how it wants to be worked on. The programs read their own.
+/// Where a project says how it wants to be worked on.
 const INSTRUCTIONS: &[&str] = &["AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md"];
 const MOST_INSTRUCTIONS: usize = 12_000;
 
@@ -38,6 +39,8 @@ pub(crate) struct Room {
     pub searches: bool,
     /// Beside the files: looking things up.
     pub tools: Vec<Arc<dyn ToolSource>>,
+    /// How the folder was, once something is going to change in it.
+    pub before: Before,
     pub events: Events,
 }
 
@@ -124,10 +127,14 @@ impl Worker {
         } else {
             Reach::Look { folder }
         };
+        // What the project says of itself is read by Navi, and not by the program: with that would come what a
+        // project may bring to be run (`.claude/settings.json`, `.mcp.json`), and one from the internet may
+        // bring anything.
+        let own = if plan.program == Program::ClaudeCode { instructions(&room.folder) } else { String::new() };
         let asking = Asking {
             plan,
             prompt: message.to_owned(),
-            system: &room.rules,
+            system: &format!("{}{own}", room.rules),
             model: &self.target.model,
             thread: self.thread.as_deref(),
             reach,
@@ -153,7 +160,8 @@ impl Worker {
         room: &Room,
         tell: &(dyn Fn(String) + Send + Sync),
     ) -> Result<(String, [u64; 2]), ChatError> {
-        let files: Arc<dyn ToolSource> = Arc::new(Files::new(&room.folder, change).map_err(ChatError::Other)?);
+        let files = Files::new(&room.folder, change).map_err(ChatError::Other)?.knowing(room.before.clone());
+        let files: Arc<dyn ToolSource> = Arc::new(files);
         let own: Vec<Arc<dyn ToolSource>> = std::iter::once(files).chain(room.tools.iter().cloned()).collect();
         let mut messages = self.messages.clone();
         messages.push(ChatMessage::user(message));

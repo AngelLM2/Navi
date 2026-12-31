@@ -340,7 +340,7 @@ fn projects(
     std::fs::remove_dir_all(&room)?;
 
     ui.set_project("".into());
-    let work = |name: &str, state| WorkView { name: name.into(), state };
+    let work = |name: &str, state| WorkView { at: 0, name: name.into(), state };
     ui.set_works(ModelRc::new(VecModel::from(vec![
         work("loja-da-bia", WorkState::Goes),
         work("tcc", WorkState::Asks),

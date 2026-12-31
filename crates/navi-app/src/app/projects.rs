@@ -12,7 +12,7 @@ use navi_core::ai::chat::ChatError;
 use navi_core::ai::conversation::Attachment;
 use navi_core::ai::program::Program;
 use navi_core::code::job::{self, Done, End, Order};
-use navi_core::code::snapshot::{Changes, Left};
+use navi_core::code::snapshot::Changes;
 use navi_core::code::worker::Worker;
 use navi_core::data::history;
 use navi_core::data::settings::Code;
@@ -316,6 +316,7 @@ impl App {
         let maker = makes.as_deref().and_then(|id| self.worker(id, talk.maker.take()));
         let until_now = talk.conversation.borrow().transcript();
         self.begin_exchange(talk, question, Vec::new());
+        talk.at_work.replace(makes.clone().unwrap_or_default());
         let (Some(project), Some(maker)) = (project, maker) else {
             let why = "Nenhuma IA ligada pode trabalhar aqui. Ligue uma nos ajustes.";
             return self.is_answered(talk, why, Remedy::Settings, "");
@@ -335,15 +336,17 @@ impl App {
         if !meanwhile.is_empty() {
             task = format!("(Since your last work: {meanwhile})\n\n{task}");
         }
-        let id = history::new_id();
-        let store = self.folder.join("trabalhos").join(&id);
+        let store = job::new_store(&self.folder.join("trabalhos"));
         talk.store.replace(store.clone());
+        // One that was stopped may still be seeing what it had changed.
+        talk.before.take();
         // Two in the same folder would write over each other.
         let same = |other: &Rc<Talk>| other.is_running() && *other.project.borrow() == *talk.project.borrow();
         let here = self.talk();
         let busy = self.beside.borrow().iter().chain([&here]).any(|other| !Rc::ptr_eq(other, talk) && same(other));
         let own_name = project.folder.file_name().map(Path::new).unwrap_or(Path::new("projeto"));
-        let copy = busy.then(|| self.folder.join("copias").join(&id).join(own_name));
+        let id = store.file_name().unwrap_or_default();
+        let copy = busy.then(|| self.folder.join("copias").join(id).join(own_name));
         let settings = self.settings.borrow();
         let order = Order {
             project,
@@ -359,7 +362,7 @@ impl App {
             tools: if settings.internet { vec![self.internet.clone()] } else { Vec::new() },
             store,
             copy,
-            before: talk.before.clone(),
+            before: talk.before.borrow().clone(),
         };
         drop(settings);
         self.go(talk, move |events| async move { News::Worked(Box::new(job::run(order, events).await)) });
@@ -375,13 +378,16 @@ impl App {
                 for (id, tokens) in done.tokens {
                     lock(&self.minds.usage).add(&id, tokens);
                 }
+                if let Some(over) = &done.over {
+                    self.note_over(over);
+                }
                 talk.maker.replace(Some(done.maker));
                 talk.reviewer.replace(done.reviewer);
                 let note = if done.end == End::NotWanted { "Nada mudou. Diga o que quer diferente." } else { "" };
                 (String::new(), Remedy::None, note)
             }
             Err(error) => {
-                let who = self.who_works().unwrap_or_default();
+                let who = talk.at_work.borrow().clone();
                 let over = error.is_over();
                 if over && self.is_over(talk, &who) {
                     return;
@@ -398,16 +404,19 @@ impl App {
         if talk.project.borrow().is_none() {
             return;
         }
-        let (before, store) = (talk.before.clone(), talk.store.borrow().clone());
+        let (before, store) = (talk.before.borrow().clone(), talk.store.borrow().clone());
+        // By the time it is known, the person may have asked for something else.
+        let Some(exchange) = talk.exchanges.row_count().checked_sub(1) else { return };
         let looking = async move {
             tokio::time::sleep(LAST_WORDS).await;
             tokio::task::spawn_blocking(move || job::finish(&before, &store)).await.ok()
         };
         let talk = talk.clone();
         self.later(looking, move |app, found| match found {
-            Some(Ok(Some(changes))) => {
-                talk.conversation.borrow_mut().changed(changes);
-                app.show_answer(&talk);
+            // It may have been told just before it was stopped.
+            Some(Ok(Some(changes))) if talk.conversation.borrow().stores().iter().all(|it| it != changes.store()) => {
+                talk.conversation.borrow_mut().changed_in(exchange, changes);
+                talk.draw(exchange);
                 app.keep_conversation(&talk);
             }
             Some(Err(why)) => app.window.set_notice(why.into()),
@@ -424,7 +433,7 @@ impl App {
                 self.keep_conversation(&talk);
             }
             // There is no time to see what it had changed: that is for when Navi opens again.
-            lock(&talk.before).take();
+            lock(&talk.before.borrow()).take();
         }
     }
 
@@ -478,8 +487,11 @@ impl App {
             known.extend(talk.conversation.borrow().stores());
         }
         self.runtime.spawn_blocking(move || {
-            known.extend(history::stores(&past));
-            job::tidy(&works, &copies, &known);
+            // With one that cannot be read, nobody knows what is still wanted: nothing goes.
+            if let Some(stores) = history::stores(&past) {
+                known.extend(stores);
+                job::tidy(&works, &copies, &known);
+            }
         });
     }
 
@@ -510,8 +522,7 @@ impl App {
         self.keep_conversation(&talk);
         let what = if back { "the person undid your change in" } else { "the person put back your change in" };
         talk.meanwhile.borrow_mut().push_str(&format!("{what} {}. ", names.join(", ")));
-        let told: Vec<String> = left.iter().map(|Left { path, why }| format!("{path}: {why}.")).collect();
-        self.window.set_notice(told.join("\n").into());
+        self.window.set_notice(view::left(&left).into());
     }
 
     // ---- what is shown ----

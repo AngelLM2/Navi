@@ -15,8 +15,10 @@ use regex::RegexBuilder;
 use serde_json::{Map, Value, json};
 
 use crate::code::commands;
+use crate::code::job::Before;
 use crate::code::snapshot::{is_made_by_others, name_in};
 use crate::code::text::Written;
+use crate::data::store::lock;
 use crate::tools::{Permission, Picture, Progress, ToolInfo, ToolOutput, ToolSource};
 
 const SERVER: &str = "Projeto";
@@ -34,10 +36,12 @@ pub struct Files {
     folder: PathBuf,
     /// Only looking.
     can_change: bool,
+    /// How the folder was before the work: what is not there cannot be put back.
+    before: Before,
 }
 
 /// What usually keeps passwords.
-fn is_secret(name: &str) -> bool {
+pub(crate) fn is_secret(name: &str) -> bool {
     let name = name.rsplit('/').next().unwrap_or_default().to_lowercase();
     let example = ["example", "sample", "template", "exemplo", "dist"].iter().any(|word| name.contains(word));
     let secret = name == ".env"
@@ -86,14 +90,37 @@ fn cut(line: &str) -> String {
 pub(crate) fn real(path: &Path) -> std::io::Result<PathBuf> {
     let whole = fs::canonicalize(path)?;
     let text = whole.to_string_lossy();
+    // Of a network, too: `\\?\UNC\casa\fotos` is `\\casa\fotos`.
+    let network = text.strip_prefix(r"\\?\UNC\").map(|rest| PathBuf::from(format!(r"\\{rest}")));
     let short = text.strip_prefix(r"\\?\").filter(|rest| rest.as_bytes().get(1) == Some(&b':')).map(PathBuf::from);
-    Ok(short.unwrap_or_else(|| whole.clone()))
+    Ok(network.or(short).unwrap_or_else(|| whole.clone()))
 }
 
 impl Files {
     pub fn new(folder: &Path, can_change: bool) -> Result<Self, String> {
         let folder = real(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-        Ok(Self { folder, can_change })
+        Ok(Self { folder, can_change, before: Before::default() })
+    }
+
+    pub(crate) fn knowing(self, before: Before) -> Self {
+        Self { before, ..self }
+    }
+
+    /// Every name that this path has: the one it was called by, and, if it leads to another, that one.
+    fn names(&self, path: &str) -> Vec<String> {
+        let Ok(place) = self.place(path) else { return Vec::new() };
+        let real = real(&place).ok().and_then(|real| name_in(&self.folder, &real));
+        name_in(&self.folder, &place).into_iter().chain(real).collect()
+    }
+
+    fn keeps_secrets(&self, path: &str) -> bool {
+        self.names(path).iter().any(|name| is_secret(name))
+    }
+
+    /// Changed or deleted, it would be lost.
+    fn has_no_way_back(&self, path: &str) -> bool {
+        let before = lock(&self.before);
+        before.as_ref().is_some_and(|before| self.names(path).iter().any(|name| !before.has_a_way_back(name)))
     }
 
     /// Where `path` is, if it is in the folder: neither by `..`, nor by a link, does it lead out of there.
@@ -133,7 +160,7 @@ impl Files {
         if place == self.folder {
             return Err("it needs the name of a file".to_owned());
         }
-        let in_git = name_in(&self.folder, &place).is_some_and(|name| name.split('/').any(|part| part == ".git"));
+        let in_git = self.names(path).iter().any(|name| name.split('/').any(commands::is_of_git));
         if in_git { Err("what is in .git is Git's own: use its commands".to_owned()) } else { Ok(place) }
     }
 
@@ -497,13 +524,18 @@ impl ToolSource for Files {
     }
 
     fn danger(&self, name: &str, arguments: &Map<String, Value>) -> BoxFuture<'_, Option<String>> {
+        let paths = ["path", "from", "to"].map(|name| text(arguments, name));
+        let any = |is: &dyn Fn(&str) -> bool| paths.iter().any(|path| !path.is_empty() && is(path));
         let why = match name {
             "run_command" => commands::danger(text(arguments, "command"), &self.folder),
-            "read_file" if is_secret(text(arguments, "path")) => {
+            "read_file" if any(&|path| self.keeps_secrets(path)) => {
                 Some("Este arquivo costuma guardar senhas. Mostrar para a IA?".to_owned())
             }
-            "write_file" | "edit_file" | "delete_file" if is_secret(text(arguments, "path")) => {
-                Some("Este arquivo costuma guardar senhas, e não dá para desfazer.".to_owned())
+            "write_file" | "edit_file" | "delete_file" | "move_file" if any(&|path| self.keeps_secrets(path)) => {
+                Some("Este arquivo costuma guardar senhas. Mexer nele?".to_owned())
+            }
+            "write_file" | "edit_file" | "delete_file" | "move_file" if any(&|path| self.has_no_way_back(path)) => {
+                Some("Este não dá para desfazer depois: é grande demais, ou o Git o deixa de fora.".to_owned())
             }
             _ => None,
         };
@@ -513,7 +545,10 @@ impl ToolSource for Files {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+    use crate::code::snapshot::{LARGEST, Snapshot};
 
     fn arguments(value: Value) -> Map<String, Value> {
         let Value::Object(arguments) = value else { panic!("an object: {value}") };
@@ -604,7 +639,9 @@ mod tests {
             assert!(uses(&files, "read_file", json!({"path": "atalho/fora.txt"})).await.is_err());
             assert!(uses(&files, "write_file", json!({"path": "atalho/novo.txt", "text": "x"})).await.is_err());
         }
-        assert!(uses(&files, "write_file", json!({"path": ".git/hooks/pre-commit", "text": "x"})).await.is_err());
+        for path in [".git/hooks/pre-commit", ".GIT/config", "sub/.Git/config", "GIT~1/config"] {
+            assert!(uses(&files, "write_file", json!({"path": path, "text": "x"})).await.is_err(), "{path}");
+        }
         assert_eq!(fs::read_to_string(&whole).expect("read"), "segredo");
         // The whole path of a file that is in it is as good as the short one.
         let inside = files.folder.join("src/menu.js").display().to_string();
@@ -622,10 +659,35 @@ mod tests {
             let files = &files;
             async move { files.danger(name, &arguments(with)).await }
         };
-        assert!(danger("read_file", json!({"path": ".env"})).await.is_some());
+        for path in [".env", "./.env", ".\\.env", ".env/", "config\\.env", "chaves/id_rsa"] {
+            assert!(danger("read_file", json!({"path": path})).await.is_some(), "{path}");
+            assert!(danger("move_file", json!({"from": path, "to": "a.txt"})).await.is_some(), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            let link = files.folder.join("notas.txt");
+            std::os::unix::fs::symlink(files.folder.join(".env"), link).expect("a link");
+            assert!(danger("read_file", json!({"path": "notas.txt"})).await.is_some(), "it leads there");
+        }
         assert!(danger("read_file", json!({"path": "config/.env.example"})).await.is_none());
         assert!(danger("run_command", json!({"command": "npm test"})).await.is_none());
         assert!(danger("run_command", json!({"command": "rm -rf src"})).await.is_some());
+
+        // What cannot be put back is asked about, and what can is not.
+        let large = files.folder.join("casamento.mp4");
+        fs::File::create(&large).expect("a file").set_len(LARGEST + 1).expect("large");
+        let pack = _folder.path().join("navi/antes.pack");
+        let taken = Snapshot::take(&files.folder, &pack).expect("taken");
+        // As on another disk, where it cannot have another name.
+        let lost = taken.without_the_large();
+        let files = Files::new(&files.folder, true).expect("the folder").knowing(Arc::new(Mutex::new(Some(lost))));
+        let danger = |name: &'static str, with: Value| {
+            let files = &files;
+            async move { files.danger(name, &arguments(with)).await }
+        };
+        assert!(danger("delete_file", json!({"path": "casamento.mp4"})).await.is_some());
+        assert!(danger("delete_file", json!({"path": "src/menu.js"})).await.is_none());
+        assert!(danger("write_file", json!({"path": "src/novo.js", "text": "x"})).await.is_none());
         let commands = files.tools().into_iter().find(|tool| tool.name == "run_command").expect("the tool");
         assert_eq!(commands.permission, Permission::Ask);
     }

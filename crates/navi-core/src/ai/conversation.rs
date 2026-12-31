@@ -191,7 +191,12 @@ impl Conversation {
     }
 
     pub fn changed(&mut self, changes: Changes) {
-        if let Some(exchange) = self.exchanges.last_mut() {
+        self.changed_in(self.exchanges.len().saturating_sub(1), changes);
+    }
+
+    /// The same, of work that was asked for before the last question.
+    pub fn changed_in(&mut self, exchange: usize, changes: Changes) {
+        if let Some(exchange) = self.exchanges.get_mut(exchange) {
             exchange.answer.push(Part::Changed(changes));
         }
     }
@@ -297,9 +302,16 @@ impl Conversation {
         said.chars().skip(skip).collect()
     }
 
-    /// Takes the last question out, to ask it again.
-    pub fn take_last(&mut self) -> Option<(String, Vec<Attachment>)> {
-        self.exchanges.pop().map(|exchange| (exchange.question, exchange.attachments))
+    /// The last question, to be asked again. It is taken out, unless its work changed something: then it
+    /// stays where it is, with the way back. Says whether it was taken.
+    pub fn take_last(&mut self) -> Option<(String, Vec<Attachment>, bool)> {
+        let last = self.exchanges.last()?;
+        let stays = last.answer.iter().any(|part| matches!(part, Part::Changed(_)));
+        let again = (last.question.clone(), last.attachments.clone());
+        if !stays {
+            self.exchanges.pop();
+        }
+        Some((again.0, again.1, !stays))
     }
 
     /// What the provider gets: the answered questions and the one being asked. A question that failed
@@ -441,7 +453,7 @@ mod tests {
         conversation.ask("um", Vec::new());
         conversation.answer("dois");
         conversation.ask("três", Vec::new());
-        assert_eq!(conversation.take_last().map(|(question, _)| question).as_deref(), Some("três"));
+        assert_eq!(conversation.take_last().map(|(question, ..)| question).as_deref(), Some("três"));
         assert_eq!(conversation.exchanges().len(), 1);
         conversation.clear();
         assert!(conversation.take_last().is_none());

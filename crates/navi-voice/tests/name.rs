@@ -106,6 +106,10 @@ fn it_is_told_from_other_words() {
             .filter(|(_, (woke, _))| *woke > 0)
             .collect();
         println!("  parou à toa: {wrong:?}");
+        // “Ei, Davi”, the first of them, is the same sound for a voice that the model does not make out.
+        let answered =
+            |(which, (_, asked)): &&(&String, (usize, Vec<String>))| !asked.is_empty() && !which.ends_with("nao-00");
+        assert_eq!(wrong.iter().filter(answered).count(), 0, "{wrong:?}");
         for (which, sound) in kinds.get("conversa").into_iter().flatten() {
             let clock = Instant::now();
             let (woke, asked) = told(&call, sound);
@@ -114,6 +118,7 @@ fn it_is_told_from_other_words() {
                 "  {which}: parou {woke} vezes em {seconds:.0} s de conversa e atendeu {asked:?}, {:.2?}",
                 clock.elapsed()
             );
+            assert!(asked.is_empty(), "nobody called");
         }
     }
     println!("não ouviu {missed} de {calls}");

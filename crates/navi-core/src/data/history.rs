@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
@@ -60,9 +61,13 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
 }
 
-/// A name for a new one, in the order they began.
+/// A name for a new one, in the order they began, and never the same twice.
 pub fn new_id() -> String {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis()).to_string()
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
+    let next = |last: u64| Some(now.max(last + 1));
+    let last = LAST.try_update(Ordering::Relaxed, Ordering::Relaxed, next).unwrap_or_default();
+    now.max(last + 1).to_string()
 }
 
 fn file(folder: &Path, id: &str) -> Option<PathBuf> {
@@ -111,14 +116,16 @@ pub fn open(folder: &Path, id: &str) -> Option<Saved> {
     serde_json::from_str(&fs::read_to_string(file(folder, id)?).ok()?).ok()
 }
 
-/// Where what some work changed is kept, for all the conversations that have any.
-pub fn stores(folder: &Path) -> BTreeSet<PathBuf> {
+/// Where what some work changed is kept, for all the conversations that have any. Nothing when one of them
+/// cannot be read: it is not known, then, what it has.
+pub fn stores(folder: &Path) -> Option<BTreeSet<PathBuf>> {
     let changed = |part: &Part| match part {
         Part::Changed(changes) => Some(changes.store().to_owned()),
         _ => None,
     };
-    let all = list(folder, "");
-    all.iter().flat_map(|saved| &saved.exchanges).flat_map(|said| &said.answer).filter_map(changed).collect()
+    let read = |path: &PathBuf| serde_json::from_str::<Saved>(&fs::read_to_string(path).ok()?).ok();
+    let all = files(folder).iter().map(read).collect::<Option<Vec<Saved>>>()?;
+    Some(all.iter().flat_map(|saved| &saved.exchanges).flat_map(|said| &said.answer).filter_map(changed).collect())
 }
 
 pub fn remove(folder: &Path, id: &str) -> io::Result<()> {

@@ -106,9 +106,9 @@ impl App {
         let pet = &self.corner.window;
         pet.on_open(self.then(App::show));
         pet.on_open_settings(self.then(|app| {
+            app.show_the_conversation();
             app.window.set_settings_tab(1);
             app.window.set_in_settings(true);
-            app.window.set_in_history(false);
             app.show();
         }));
         pet.on_drag(self.then(|app| {
@@ -410,7 +410,7 @@ impl App {
         }
         let name = routine.name.clone();
         self.say(&format!("Hora da rotina “{name}”."), false);
-        self.run_routine(&self.talk(), &name, routine);
+        self.run_routine(&name, routine);
     }
 }
 

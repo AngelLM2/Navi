@@ -18,6 +18,9 @@ use super::App;
 use crate::ui::{BlockView, Exchange, Phase, WorkState, WorkView};
 use crate::view;
 
+/// How many fit over the question.
+const MOST_WORKS: usize = 4;
+
 /// Where the program of a plan keeps the conversation, and how much of it it has.
 pub(super) struct Thread {
     /// Whose it is: "claude-code".
@@ -50,8 +53,10 @@ pub(super) struct Talk {
     pub project: RefCell<Option<String>>,
     pub maker: RefCell<Option<Worker>>,
     pub reviewer: RefCell<Option<Worker>>,
-    /// How the project was before the work that goes on now, and where that is kept.
-    pub before: Before,
+    /// The id of the AI that does the work that goes on now, or that did the last.
+    pub at_work: RefCell<String>,
+    /// How the project was before that work, which has one of its own, and where that is kept.
+    pub before: RefCell<Before>,
     pub store: RefCell<std::path::PathBuf>,
     /// What the person did meanwhile, for the AI to know with the next request.
     pub meanwhile: RefCell<String>,
@@ -137,9 +142,7 @@ impl App {
         self.window.set_exchanges(ModelRc::from(talk.exchanges.clone()));
         self.window.set_phase(talk.phase.get());
         self.window.set_notice(SharedString::new());
-        self.window.set_in_history(false);
-        self.window.set_in_settings(false);
-        self.window.set_in_projects(false);
+        self.show_the_conversation();
         self.show_permission();
         self.show_works();
         self.show_project();
@@ -149,19 +152,35 @@ impl App {
     /// The works that go on, or ended, beside the conversation in the window.
     pub(super) fn show_works(&self) {
         let beside = self.beside.borrow();
-        let works = beside.iter().map(|talk| WorkView {
-            name: talk.project.borrow().as_deref().unwrap_or("Navi").into(),
-            state: if talk.question.borrow().is_some() {
-                WorkState::Asks
-            } else if talk.is_running() {
-                WorkState::Goes
-            } else if talk.phase.get() == Phase::Failed {
-                WorkState::Failed
-            } else {
-                WorkState::Done
-            },
-        });
-        self.window.set_works(ModelRc::new(VecModel::from_iter(works)));
+        let mut works: Vec<WorkView> = beside
+            .iter()
+            .enumerate()
+            .map(|(at, talk)| WorkView {
+                at: at as i32,
+                name: talk.project.borrow().as_deref().unwrap_or("Navi").into(),
+                state: if talk.question.borrow().is_some() {
+                    WorkState::Asks
+                } else if talk.is_running() {
+                    WorkState::Goes
+                } else if talk.phase.get() == Phase::Failed {
+                    WorkState::Failed
+                } else {
+                    WorkState::Done
+                },
+            })
+            .collect();
+        // Whoever waits for the person comes first: there may be more than fit.
+        works.sort_by_key(|work| work.state != WorkState::Asks);
+        self.window.set_more_works(works.len().saturating_sub(MOST_WORKS) as i32);
+        works.truncate(MOST_WORKS);
+        self.window.set_works(ModelRc::new(VecModel::from(works)));
+    }
+
+    /// And none of the pages that go over it.
+    pub(super) fn show_the_conversation(&self) {
+        self.window.set_in_history(false);
+        self.window.set_in_settings(false);
+        self.window.set_in_projects(false);
     }
 
     pub(super) fn open_work(self: &Rc<Self>, index: i32) {

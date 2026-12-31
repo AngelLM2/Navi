@@ -4,7 +4,7 @@ use navi_core::ai::blocks::{Block, blocks};
 use navi_core::ai::chat::{ChatError, Ending};
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
 use navi_core::code::diff::{Kind, Line};
-use navi_core::code::snapshot::{Changes, How};
+use navi_core::code::snapshot::{Changes, How, Left};
 use navi_core::theme::{Color, RICES, Rice};
 use slint::{Model, ModelRc, StyledText, VecModel};
 
@@ -185,12 +185,22 @@ fn said(who: &str, text: &str) -> BlockView {
 fn changed(changes: &Changes, at: usize) -> BlockView {
     let files = changes.files.iter().map(|file| FileView {
         path: file.path.as_str().into(),
-        how: match file.how {
-            How::New => "novo",
-            How::Edited => "",
-            How::Deleted => "apagado",
-        }
-        .into(),
+        how: {
+            let how = match file.how {
+                How::New => "novo",
+                How::Edited => "",
+                How::Deleted => "apagado",
+            };
+            // The rest is said when it changes what the button does.
+            let more = if !file.kept {
+                "sem desfazer"
+            } else if file.left_out {
+                "o Git ignora"
+            } else {
+                ""
+            };
+            [how, more].iter().filter(|word| !word.is_empty()).copied().collect::<Vec<_>>().join(", ").into()
+        },
         added: file.added as i32,
         removed: file.removed as i32,
         undone: file.undone,
@@ -210,8 +220,26 @@ fn changed(changes: &Changes, at: usize) -> BlockView {
         part: at as i32,
         undone: changes.is_out(),
         waits: changes.waits,
+        others: changes.others as i32,
         ..BlockView::default()
     }
+}
+
+/// Why some files stayed as they were, once for all those of the same reason.
+pub fn left(left: &[Left]) -> String {
+    let mut reasons: Vec<(&str, Vec<&str>)> = Vec::new();
+    for Left { path, why } in left {
+        match reasons.iter_mut().find(|(other, _)| other == why) {
+            Some((_, paths)) => paths.push(path),
+            None => reasons.push((why, vec![path])),
+        }
+    }
+    let line = |(why, paths): &(&str, Vec<&str>)| {
+        let more = paths.len().saturating_sub(3);
+        let more = if more > 0 { format!(" e mais {more}") } else { String::new() };
+        format!("{}{more}: {why}.", paths.iter().take(3).copied().collect::<Vec<_>>().join(", "))
+    };
+    reasons.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// Past this, a file is better read in the person's own editor.
@@ -297,6 +325,15 @@ pub fn note(ending: Ending) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_left_for_the_same_reason_are_told_once() {
+        let one = |path: &str, why: &str| Left { path: path.into(), why: why.into() };
+        let many: Vec<Left> = (0..5).map(|at| one(&format!("dist/{at}.js"), "o Git ignora")).collect();
+        assert_eq!(left(&many), "dist/0.js, dist/1.js, dist/2.js e mais 2: o Git ignora.");
+        assert_eq!(left(&[one("a", "x"), one("b", "y"), one("c", "x")]), "a, c: x.\nb: y.");
+        assert_eq!(left(&[]), "");
+    }
 
     #[test]
     fn numbers_are_said_as_people_say_them() {

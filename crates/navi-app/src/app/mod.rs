@@ -27,7 +27,7 @@ use navi_browser::Pages;
 use navi_computer::{Computer, Context};
 use navi_core::ai::agent::{self, Decision, Event, Report, Work};
 use navi_core::ai::chat::{Abilities, ChatError, Ending};
-use navi_core::ai::conversation::{Attachment, TODAY, UseState};
+use navi_core::ai::conversation::{Attachment, Part, TODAY, ToolUse, UseState};
 use navi_core::code::job::Done;
 use navi_core::code::projects::Projects;
 use navi_core::data::lessons::Lessons;
@@ -117,6 +117,8 @@ struct App {
     chosen: Cell<[bool; 2]>,
     voice: speech::Voice,
     wake: wake::Wake,
+    /// By the clock, which shows whether the microphone is open; there is none in the tests.
+    tray: RefCell<Option<slint::Weak<TrayIcon>>>,
     corner: pet::Corner,
     minds: minds::Minds,
     places: Arc<Mutex<Places>>,
@@ -171,6 +173,7 @@ pub fn run() -> Result<(), Failure> {
     }));
     tray.on_quit(app.then(App::quit));
     tray.show()?;
+    app.tray.replace(Some(tray.as_weak()));
 
     let pressed = app.with(App::pressed);
     slint::spawn_local(async move {
@@ -243,6 +246,7 @@ impl App {
             settings: RefCell::new(settings),
             voice: speech::Voice::new(&folder),
             wake: wake::Wake::new(&folder),
+            tray: RefCell::default(),
             path,
             save_later: Timer::default(),
             key: RefCell::default(),
@@ -288,6 +292,12 @@ impl App {
         window.on_retry(app.then(App::retry));
         window.on_new_conversation(app.then(App::new_conversation));
         window.on_hide_window(app.then(App::hide));
+        // Alt+F4, or the taskbar: it goes where it always goes, and does not vanish with the ears open.
+        let close = app.then(App::hide);
+        window.window().on_close_requested(move || {
+            close();
+            slint::CloseRequestResponse::KeepWindowShown
+        });
         window.on_drag_window(app.then(|app| {
             app.corner.dragged.set(true);
             app.window.window().with_winit_window(|window| window.drag_window());
@@ -488,10 +498,13 @@ impl App {
         let by_itself = self.rests() == Rest::Pet && self.can_speak();
         match press {
             Press::Down => {
-                // While Navi is doing things, its key is the brake; to a question, it is for answering.
-                if self.is_doing_things() {
-                    self.stop();
-                }
+                // While Navi is doing things, its key is the brake; to a question, it is for answering. Work in a
+                // project takes long and is not in the way: there, the key only shows and hides.
+                let here = self.talk();
+                self.stop_where(|talk| {
+                    let in_sight = Rc::ptr_eq(talk, &here) && talk.project.borrow().is_none();
+                    if in_sight { is_doing_things(talk) } else { uses_the_screen(talk) }
+                });
                 let was_in_front = self.is_in_front();
                 self.voice.began_in_front.set(was_in_front);
                 if !was_in_front && !by_itself {
@@ -583,7 +596,7 @@ impl App {
         }
         let routine = keeps::lock(&self.routines).called(question).cloned();
         if let Some(routine) = routine {
-            return self.run_routine(&talk, question.trim(), routine);
+            return self.run_routine(question.trim(), routine);
         }
         self.internet.heard(question);
         self.learn_from_the_voice(question);
@@ -859,23 +872,36 @@ impl App {
     }
 
     fn stop(self: &Rc<Self>) {
-        let talk = self.talk();
+        self.stop_talk(&self.talk());
+    }
+
+    /// Stops all that goes on, here and beside, where `which` is so.
+    fn stop_where(self: &Rc<Self>, which: impl Fn(&Rc<Talk>) -> bool) {
+        let mut talks = self.beside.borrow().clone();
+        talks.push(self.talk());
+        for talk in talks.iter().filter(|talk| talk.is_running() && which(talk)) {
+            self.stop_talk(talk);
+        }
+        self.show_works();
+    }
+
+    fn stop_talk(self: &Rc<Self>, talk: &Rc<Talk>) {
         let was_answering =
             talk.phase.get() == Phase::Writing || talk.exchanges.iter().last().is_some_and(|e| e.waiting);
         talk.following.take();
-        if self.abandon(&talk) {
-            self.set_phase(&talk, Phase::Rest);
+        if self.abandon(talk) {
+            self.set_phase(talk, Phase::Rest);
             self.say("Parei.", false);
             talk.conversation.borrow_mut().stop();
-            self.show_answer(&talk);
+            self.show_answer(talk);
             if was_answering {
                 talk.change_last(|exchange| {
                     exchange.waiting = false;
                     exchange.note = "Parei aqui.".into();
                 });
-                self.keep_conversation(&talk);
+                self.keep_conversation(talk);
             }
-            self.show_what_was_done(&talk);
+            self.show_what_was_done(talk);
         }
     }
 
@@ -894,8 +920,13 @@ impl App {
     /// `more` goes with the question this time.
     fn retry_after(self: &Rc<Self>, talk: &Rc<Talk>, more: Option<Attachment>) {
         let last = talk.conversation.borrow_mut().take_last();
-        if let Some((question, mut attachments)) = last {
-            talk.exchanges.remove(talk.exchanges.row_count() - 1);
+        if let Some((question, mut attachments, taken)) = last {
+            if taken {
+                talk.exchanges.remove(talk.exchanges.row_count() - 1);
+            } else {
+                // What it changed stays in sight, with the way back.
+                talk.change_last(|exchange| exchange.remedy = Remedy::None);
+            }
             attachments.extend(more);
             self.ask_with(talk, &question, attachments);
         }
@@ -917,6 +948,22 @@ impl App {
         new.project.replace(talk.project.borrow().clone());
         self.open_talk(&new);
     }
+}
+
+/// Between one tool and the next too: the model is only thinking of what to do then.
+fn is_doing_things(talk: &Talk) -> bool {
+    talk.question.borrow().is_none() && has_used(talk, |_| true)
+}
+
+/// It clicks and types where the person sees it.
+fn uses_the_screen(talk: &Talk) -> bool {
+    has_used(talk, |tool| [navi_browser::SERVER, navi_computer::SERVER].contains(&tool.server.as_str()))
+}
+
+fn has_used(talk: &Talk, which: impl Fn(&ToolUse) -> bool) -> bool {
+    let ran =
+        |part: &Part| matches!(part, Part::Tool(tool) if tool.id > 0 && tool.state != UseState::Refused && which(tool));
+    talk.is_running() && talk.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(ran))
 }
 
 /// Only pages: an answer may bring a link to a file or to a program's own address.

@@ -365,7 +365,7 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     assert_eq!((card.danger.as_str(), card.always.as_str()), ("Vai apertar “Enviar” em Nota.", ""));
     // Anybody in the room, or a video, can call it: that is not who says yes to this.
     app.heard_in_a_call("pode sim");
-    assert!(window.get_asking_permission() && window.get_notice().contains("Isto é sério"));
+    assert!(window.get_asking_permission() && window.get_notice().contains("Para dizer sim"));
     window.invoke_refuse();
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("did not allow"), "{asked}");
@@ -559,11 +559,17 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     window.set_question("".into());
 
     // Called by its name, it asks at once, does one thing at a time, and stops when it is told to.
-    assert!(!window.get_voice().wake.on && !app.ears_are_open(), "only if the person turns it on");
+    assert!(!Settings::default().voice.wake, "only if the person turns it on");
+    app.settings.borrow_mut().voice.wake = true;
+    app.settle_ears();
+    assert!(!app.ears_are_open(), "nor before it knows how they call it");
+    app.settings.borrow_mut().voice.wake = false;
+    window.set_in_projects(true);
     app.heard_in_a_call("para");
     app.heard_in_a_call("conte uma história do cloud code");
     let (asked, _socket) = provider.next();
     assert!(asked.contains("conte uma história do Claude Code"), "{asked}");
+    assert!(!window.get_in_projects(), "the answer is not behind a page");
     app.heard_in_a_call("abre o Spotify");
     assert!(window.get_notice().contains("outro pedido"), "{}", window.get_notice());
     app.heard_in_a_call("Para!");
@@ -577,9 +583,11 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     uses(&mut socket, "Navi__save_routine", "{\"name\":\"foco\",\"open\":[\"https://a.b\"],\"ask\":\"\"}");
     until("the question", || window.get_asking_permission()).await;
     assert_eq!(window.get_permission().always, "", "each one is asked about");
+    app.heard_in_a_call("pode sempre");
+    assert!(window.get_asking_permission() && window.get_notice().contains("Para dizer sim"), "it could be a video");
     app.heard("hum, talvez");
     assert!(window.get_asking_permission() && window.get_notice().contains("sim ou não"));
-    assert!(!app.is_doing_things(), "to a question, the key is for answering");
+    assert!(!super::is_doing_things(&app.talk()), "to a question, the key is for answering");
     app.heard("Pode sim.");
     assert!(!window.get_asking_permission());
     answers("Criada.");
@@ -594,6 +602,11 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     window.invoke_ask("oi".into());
     assert!(!answers("Oi.").contains("\"tools\""));
     until("the end", || window.get_phase() == Phase::Done).await;
+
+    // A conversation that is open is not opened twice: one would write over the other.
+    let (here, id) = (app.talk(), app.talk().conversation.borrow().id().expect("kept").to_owned());
+    window.invoke_open_past(id.as_str().into());
+    assert!(Rc::ptr_eq(&here, &app.talk()));
 
     // Turned off, nothing more is kept; and all of it is still there when Navi opens again.
     window.invoke_set_history(false);
@@ -691,6 +704,12 @@ async fn finds_what_is_at_an_address(app: Rc<App>, provider: FakeProvider) {
     assert_eq!((target.endpoint.as_deref(), target.key.as_deref()), (Some(address.as_str()), Some("senha da casa")));
     let card = window.get_minds().members.row_data(0).expect("a card");
     assert!(address.contains(card.name.as_str()) && card.how == "seu endereço", "{card:?}");
+
+    // Another place, which asks for no key, does not get the one of the first.
+    let other = "http://127.0.0.1:9/v1".to_owned();
+    app.tried(Provider::Address, None, Some(other.clone()), Ok(vec!["outro".into()]));
+    let target = app.target();
+    assert_eq!((target.endpoint, target.key), (Some(other), None));
 }
 
 /// Out of use it is the character; called, the window. What it does is told in the balloon.
@@ -702,6 +721,9 @@ async fn rests_as_a_character(app: Rc<App>, provider: FakeProvider) {
     assert_eq!(shown(), (true, false));
     window.invoke_hide_window();
     assert_eq!(shown(), (false, true), "it becomes the character");
+    app.show();
+    window.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    assert_eq!(shown(), (false, true), "Alt+F4 too: it does not vanish");
 
     // Asked by voice, it answers without its window.
     app.heard("quanto é 2 mais 2?");
@@ -813,8 +835,31 @@ async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::
     uses(&mut socket, "Projeto__write_file", "{\"path\":\"novo.txt\",\"text\":\"x\"}");
     let (_, _socket) = provider.next();
     window.invoke_stop();
-    until("what it had done", || last(&app).blocks.iter().any(|block| block.kind == BlockKind::Changes)).await;
-    assert_eq!(changes().files.row_data(0).expect("a file").how, "novo");
+    // Asked for something else at once, what was stopped is still told where it was.
+    window.invoke_ask("e o que falta?".into());
+    let has_changes = |at: usize| {
+        let exchange = app.talk().exchanges.row_data(at).expect("an exchange");
+        exchange.blocks.iter().find(|block| block.kind == BlockKind::Changes)
+    };
+    until("what it had done", || has_changes(1).is_some()).await;
+    assert_eq!(has_changes(1).expect("changes").files.row_data(0).expect("a file").how, "novo");
+    assert!(has_changes(2).is_none());
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Projeto__write_file", "{\"path\":\"menu.txt\",\"text\":\"x\"}");
+
+    // It fails after having changed something: once more goes below, and the way back stays.
+    let (_, socket) = provider.next();
+    drop(socket);
+    until("the failure", || window.get_phase() == Phase::Failed).await;
+    assert!(has_changes(2).is_some() && last(&app).remedy != Remedy::None);
+    window.invoke_retry();
+    assert_eq!(app.talk().exchanges.row_count(), 4);
+    assert!(has_changes(2).is_some() && has_changes(3).is_none());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("e o que falta?"), "{asked}");
+    begin(&mut socket);
+    piece(&mut socket, "Nada.", true);
+    until("the end", || window.get_phase() == Phase::Done).await;
 
     // Corrected, it keeps the rule for the next times in this project.
     window.invoke_ask("sempre com aspas simples".into());
@@ -832,6 +877,45 @@ async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::
     assert!(asked.contains("Use aspas simples") && asked.contains("smallest change"), "{asked}");
     window.invoke_stop();
     app.settings.borrow_mut().trust = navi_core::tools::Trust::Ask;
+
+    // A question of what goes on beside does not come in the middle of what the person is saying.
+    app.settings.borrow_mut().trust = navi_core::tools::Trust::Ask;
+    app.settings.borrow_mut().code.plan_first = true;
+    window.invoke_ask("mude o menu".into());
+    let (_, mut socket) = provider.next();
+    window.invoke_new_conversation();
+    let here = app.talk();
+    window.set_speech(crate::ui::Speech::Listening);
+    begin(&mut socket);
+    piece(&mut socket, "PLAN\\n1. Mudar o menu", true);
+    until("its question", || work().state == WorkState::Asks).await;
+    assert!(Rc::ptr_eq(&here, &app.talk()) && !window.get_asking_permission());
+    window.set_speech(crate::ui::Speech::None);
+    window.invoke_open_work(0);
+    assert!(window.get_asking_permission());
+    window.invoke_refuse();
+    until("the end", || window.get_phase() == Phase::Done).await;
+    app.settings.borrow_mut().code.plan_first = false;
+
+    // Taking something away stops what goes on beside too: it has its own copy of it.
+    window.invoke_ask("devagar".into());
+    let (_, _held) = provider.next();
+    window.invoke_new_conversation();
+    assert_eq!(work().state, WorkState::Goes);
+    app.brake(true);
+    assert!(!app.is_at_work() && work().state == WorkState::Done);
+    window.invoke_open_work(0);
+
+    // The key shows and hides: it is not a brake for this.
+    window.invoke_ask("com calma".into());
+    let (_, mut socket) = provider.next();
+    uses(&mut socket, "Projeto__write_file", "{\"path\":\"calma.txt\",\"text\":\"x\"}");
+    let (_, _held) = provider.next_alive().await;
+    app.pressed(Press::Down);
+    app.pressed(Press::Up);
+    assert!(app.is_at_work());
+    window.invoke_stop();
+    until("what it had done", || last(&app).blocks.iter().any(|block| block.kind == BlockKind::Changes)).await;
 
     // From a conversation about anything, work begins beside it.
     window.invoke_leave_project();
@@ -930,6 +1014,26 @@ async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeP
     assert_eq!(who(), None, "it said so a moment ago");
     keeps::lock(&app.minds.usage).add("openai", [1, 1]);
     assert_eq!(who().as_deref(), Some("openai"));
+
+    // In a project, the one over is the one that was working, and the button goes on with another.
+    let shop = tempfile::tempdir().expect("a folder");
+    window.invoke_use_member("ollama".into());
+    app.minds.over.borrow_mut().clear();
+    app.settings.borrow_mut().code.maker = "ollama".into();
+    app.settings.borrow_mut().code.reviewer = "nobody".into();
+    app.settings.borrow_mut().code.plan_first = false;
+    app.add_project(shop.path());
+    window.invoke_ask("arrume".into());
+    let (_, mut socket) = provider.next_alive().await;
+    over(&mut socket);
+    until("the limit", || window.get_phase() == Phase::Failed).await;
+    assert_eq!((last(&app).remedy, window.get_other().as_str()), (Remedy::Other, "GPT"));
+    window.invoke_go_on_with_other();
+    let (asked, _socket) = other.next_alive().await;
+    assert!(asked.contains("arrume") && asked.contains("Projeto__write_file"), "{asked}");
+    assert!(window.get_notice().contains("GPT"), "{}", window.get_notice());
+    window.invoke_stop();
+    window.invoke_leave_project();
 
     // By a plan, the key is left alone.
     app.answers_by("claude-code");

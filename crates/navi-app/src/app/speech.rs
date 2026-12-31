@@ -156,6 +156,8 @@ impl App {
         if self.window.get_speech() != Speech::None || busy {
             return;
         }
+        // A call that was being listened to, or looked into, gives way to the key.
+        self.wake.never_mind();
         let turn = self.next_turn();
         self.wake.rest(true);
         self.window.set_level(0.0);
@@ -266,7 +268,7 @@ impl App {
         self.window.invoke_focus_question();
         self.voice.wrote.replace(if asks_now { String::new() } else { whole.clone() });
         if asks_now {
-            self.window.set_in_settings(false);
+            self.show_the_conversation();
             self.ask(&whole);
             self.say(&format!("“{said}”"), true);
         }
@@ -362,6 +364,9 @@ impl App {
     pub(super) fn show_voice(&self) {
         self.window.set_can_speak(self.voice_file().is_some());
         self.corner.window.set_hears(self.ears_are_open());
+        if let Some(tray) = self.tray.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            tray.set_hears(self.ears_are_open());
+        }
         let settings = self.settings.borrow();
         let coming = self.voice.coming.borrow().as_ref().map(|(id, _)| *id);
         let models = MODELS.iter().map(|model| VoiceModelView {

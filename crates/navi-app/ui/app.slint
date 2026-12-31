@@ -127,6 +127,7 @@ export component AppWindow inherits Window {
     in property <ProjectsView> projects;
     in property <string> project;           // the one this conversation is about
     in property <[WorkView]> works;         // what goes on beside it
+    in property <int> more-works;           // and how many more, that do not fit
     in-out property <int> welcome-step <=> welcome.step;
     in-out property <string> routine-name <=> settings-page.routine-name;
     in-out property <string> routine-opens <=> settings-page.routine-opens;
@@ -581,6 +582,23 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // While it answers there is nothing to say, but a microphone that is open is never out of sight:
+                // then it leads to where it is turned off.
+                if root.busy && root.voice.wake.on && root.speech == Speech.none: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.mic;
+                        tone: Theme.accent;
+                        label: "Atento ao “Ei, Navi”. Clique para ver nos ajustes";
+                        clicked => {
+                            root.settings-tab = 2;
+                            if (!root.in-settings) {
+                                root.toggle-settings();
+                            }
+                        }
+                    }
+                }
+
                 if root.can-speak && !root.busy: VerticalLayout {
                     alignment: center;
                     IconButton {
@@ -649,11 +667,21 @@ export component AppWindow inherits Window {
             height: 30px;
             spacing: 8px;
             alignment: start;
-            for work[i] in root.works: WorkChip {
+            for work in root.works: WorkChip {
                 view: work;
+                tight: root.works.length > 2;
                 clicked => {
-                    root.open-work(i);
+                    root.open-work(work.at);
                 }
+            }
+
+            if root.more-works > 0: Text {
+                text: "+" + root.more-works;
+                color: Theme.dim;
+                font-size: Metrics.small-text;
+                font-weight: 600;
+                vertical-alignment: center;
+                accessible-label: "Mais " + root.more-works;
             }
         }
 
@@ -919,8 +947,9 @@ export component TrayIcon inherits SystemTrayIcon {
     callback open;
     callback new-conversation;
     callback quit;
-    icon: @image-url("icon.png");
-    tooltip: "Navi";
+    in property <bool> hears;               // the microphone is open, for whoever calls it
+    icon: root.hears ? @image-url("icon-ears.png") : @image-url("icon.png");
+    tooltip: root.hears ? "Navi, atento ao “Ei, Navi”" : "Navi";
     clicked => {
         root.open();
     }

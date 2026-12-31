@@ -90,10 +90,7 @@ export component SettingsPage inherits VerticalLayout {
 
     Segmented {
         model: ["IAs", "Aparência", "Voz", "Ferramentas", "Memória", "Rotinas"];
-        current-index: root.tab;
-        selected => {
-            root.tab = self.current-index;
-        }
+        current-index <=> root.tab;
     }
 
     if root.tab == 0: MindsPage {

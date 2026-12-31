@@ -32,7 +32,8 @@ ou com várias.
 **Trabalha nos seus projetos** (`Ctrl+P`)
 - Abra uma pasta: um site, um programa, um trabalho da faculdade. Peça, e uma IA lê e **mostra o plano**; com o seu sim, ela
   faz; o comando que você escolher confere; **outra IA revisa**; o que estiver errado é consertado antes de chegar em você
-- **Tudo dá para desfazer**, arquivo por arquivo, com ou sem Git, mesmo se o computador desligar no meio
+- **Dá para desfazer**, tudo ou arquivo por arquivo, com ou sem Git, mesmo se o computador desligar no meio. O que já
+  estava lá nunca é apagado por engano, e o que não teria volta ele pergunta antes
 - Vários trabalhos ao mesmo tempo, enquanto você conversa sobre outra coisa. Dois na mesma pasta não se atropelam: o segundo
   é feito numa cópia, e só entra quando você mandar
 
@@ -64,7 +65,7 @@ Um escudo vermelho na janela e um ponto vermelho no mascote lembram que está li
 
 Em qualquer um deles:
 - Senha, cartão e código, só você digita
-- O atalho para na hora; `Esc` também, menos quando o navegador está na frente
+- O atalho interrompe na hora o que ele faz na tela; `Esc` também, menos quando o navegador está na frente
 - O que é sério é visto pelo nome real do botão, não pelo que a IA diz
 - Tudo o que ele faz aparece na conversa
 - Chaves ficam no Gerenciador de Credenciais do Windows. Na conta do seu plano você entra no programa do dono dela: o Navi

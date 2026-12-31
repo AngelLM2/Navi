@@ -86,12 +86,15 @@ impl Wake {
     }
 }
 
-/// “Para”, and nothing else to do.
+/// “Para”, and nothing more: “traduz para inglês” and “cancela a reunião” are things to do.
 fn is_a_stop(said: &str) -> bool {
     const STOPS: [&str; 9] = ["para", "pare", "parar", "chega", "cancela", "cancele", "cancelar", "stop", "silencio"];
+    const AROUND: [&str; 13] =
+        ["pode", "tudo", "isso", "ai", "agora", "ja", "de", "por", "favor", "com", "navi", "espera", "ta"];
     let said = plain(said);
     let words: Vec<&str> = said.split(' ').collect();
-    words.len() <= 3 && words.iter().take(2).any(|word| STOPS.contains(word))
+    words.iter().any(|word| STOPS.contains(word))
+        && words.iter().all(|word| STOPS.contains(word) || AROUND.contains(word))
 }
 
 impl App {
@@ -126,7 +129,12 @@ impl App {
         let wanted = (teaching || waits) && self.voice_file().is_some();
         if !wanted {
             self.wake.never_mind();
-            self.wake.ears.take();
+            // It may still be opening the microphone: the window does not wait for that.
+            if let Some(ears) = self.wake.ears.take() {
+                std::thread::spawn(move || {
+                    let _closes_here = ears;
+                });
+            }
         } else if self.wake.ears.borrow().is_none() {
             self.open_ears();
         }
@@ -304,19 +312,19 @@ impl App {
     /// What was asked with nobody at the keyboard.
     pub(super) fn heard_in_a_call(self: &Rc<Self>, said: &str) {
         let talk = self.talk();
-        let serious = talk.question.borrow().as_ref().map(|question| question.danger.is_some());
-        let says_yes = Decision::spoken(said).is_some_and(|decision| decision != Decision::No);
-        match serious {
-            // A video, or someone else in the room, could be who says yes.
-            Some(true) if says_yes => {
-                let keys = self.settings.borrow().hotkey.clone();
-                self.tell_the_person(&format!("Isto é sério: confirme com um clique, ou segurando {keys}."));
-            }
-            None if is_a_stop(said) => self.stop(),
-            None if talk.is_running() => {
-                self.tell_the_person("Ainda estou no outro pedido. Para eu parar, diga “Ei, Navi, para”.");
-            }
-            _ => self.take_down(said, true),
+        let asks = talk.question.borrow().is_some();
+        // A video, or someone else in the room, could be who says yes. Anybody may say no.
+        if asks && Decision::spoken(said).is_some_and(|decision| decision != Decision::No) {
+            let keys = self.settings.borrow().hotkey.clone();
+            self.tell_the_person(&format!("Para dizer sim, clique no botão, ou segure {keys} e fale."));
+        } else if asks {
+            self.take_down(said, true);
+        } else if is_a_stop(said) {
+            self.stop_where(|_| true);
+        } else if talk.is_running() {
+            self.tell_the_person("Ainda estou no outro pedido. Para eu parar, diga “Ei, Navi, para”.");
+        } else {
+            self.take_down(said, true);
         }
     }
 
@@ -371,10 +379,18 @@ mod tests {
 
     #[test]
     fn only_a_stop_stops() {
-        for said in ["para", "Para!", "Pode parar.", "para tudo", "Chega", "cancela isso"] {
+        for said in ["para", "Para!", "Pode parar.", "para tudo", "Chega", "cancela isso", "para, por favor"] {
             assert!(is_a_stop(said), "{said}");
         }
-        for said in ["para amanhã me lembra de pagar", "abre o Spotify", "manda para a Ana", "", "compara os dois"] {
+        for said in [
+            "para amanhã me lembra de pagar",
+            "traduz para inglês",
+            "liga para Ana",
+            "cancela a reunião",
+            "abre o Spotify",
+            "compara os dois",
+            "",
+        ] {
             assert!(!is_a_stop(said), "{said}");
         }
     }

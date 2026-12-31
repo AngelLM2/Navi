@@ -10,6 +10,7 @@ use navi_core::ai::conversation::{Attachment, Conversation, ToolUse, UseState};
 use navi_core::ai::prompt::{self, Told};
 use navi_core::data::base;
 use navi_core::data::history::{self, Saved};
+use navi_core::data::lessons;
 use navi_core::data::routines::{Routine, Routines};
 use navi_core::data::skills;
 use navi_core::tools::{ToolOutput, Trust};
@@ -114,7 +115,7 @@ impl App {
             app.show_past("");
         }));
         window.on_run_routine(self.with(|app, name: SharedString| {
-            app.window.set_in_settings(false);
+            app.show_the_conversation();
             app.ask(&name);
         }));
         window.on_remove_routine(self.with(|app, name: SharedString| {
@@ -223,7 +224,10 @@ impl App {
 
     /// The person corrected whoever works in a project: the rule stays for the next times, there.
     pub(super) fn learned_in(&self, talk: &Rc<Talk>, project: &str, rule: &str) {
-        if self.settings.borrow().memory && lock(&self.lessons).learn(rule, project, None).is_ok() {
+        let said = talk.conversation.borrow().last().map(|exchange| exchange.question.clone()).unwrap_or_default();
+        // What a file of the project says it should learn, nobody said.
+        let theirs = self.settings.borrow().memory && lessons::comes_from(rule, &said);
+        if theirs && lock(&self.lessons).learn(rule, project, None).is_ok() {
             Self::say_it_learned(talk, rule, project);
         }
     }
@@ -293,6 +297,14 @@ impl App {
     }
 
     fn open_past(self: &Rc<Self>, id: &str) {
+        // It may be open already, here or beside, with work going on: twice, one would write over the other.
+        let is_it = |talk: &&Rc<Talk>| talk.conversation.borrow().id() == Some(id);
+        let open = self.beside.borrow().iter().chain([&self.talk()]).find(is_it).cloned();
+        if let Some(talk) = open {
+            self.open_talk(&talk);
+            self.show_the_conversation();
+            return self.window.invoke_focus_question();
+        }
         let Some(saved) = history::open(&self.past_folder(), id) else {
             self.window.set_notice("Não consegui abrir essa conversa.".into());
             return;
@@ -321,7 +333,12 @@ impl App {
     // ---- the routines ----
 
     /// Opens each thing, with no AI in it; and then asks, if there is something to ask.
-    pub(super) fn run_routine(self: &Rc<Self>, talk: &Rc<Talk>, said: &str, routine: Routine) {
+    pub(super) fn run_routine(self: &Rc<Self>, said: &str, routine: Routine) {
+        // It is about the day, and not about the project that is open.
+        if self.talk().project.borrow().is_some() {
+            self.leave_project();
+        }
+        let talk = &self.talk();
         self.begin_exchange(talk, said, Vec::new());
         let id = talk.asked.get() + 1;
         talk.asked.set(id);

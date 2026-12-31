@@ -116,12 +116,16 @@ fn is_a_name(text: &str) -> bool {
         && !words.starts_with("sk-")
 }
 
+/// `AZURE_OPENAI_API_KEY` is not of OpenAI, nor `NGROK_AUTHTOKEN` of Grok: the name has to be the company's own,
+/// or to begin with it.
 fn of_the_variable(name: &str) -> Option<Provider> {
-    let name = name.to_ascii_uppercase();
-    let asked = |provider: &Provider| {
-        provider.key_variable().is_some_and(|variable| name.contains(variable))
-            || name.contains(&provider.id().to_ascii_uppercase())
-    };
+    let name = name.trim().trim_matches(['"', '\'']).to_ascii_uppercase();
+    let name = ["EXPORT ", "SET ", "$ENV:"]
+        .iter()
+        .fold(name.as_str(), |name, start| name.strip_prefix(start).unwrap_or(name).trim());
+    let first = name.split(['_', '-', '.', ' ']).next().unwrap_or_default();
+    let asked =
+        |provider: &Provider| provider.key_variable() == Some(name) || first == provider.id().to_ascii_uppercase();
     Provider::ALL.into_iter().filter(|provider| provider.needs_key()).find(asked)
 }
 
@@ -227,6 +231,14 @@ mod tests {
         assert_eq!(read(&format!("Bearer {groq}")), Pasted::Key(Provider::Groq, groq.clone()));
         assert_eq!(read(&format!("“{groq}”")), Pasted::Not(NOT_A_KEY), "marks of a text editor are not of the key");
         assert_eq!(read(&format!("OPENAI_API_KEY={groq}")), Pasted::Key(Provider::Groq, groq), "the key knows best");
+        // Another company's name inside the line's is not whose it is.
+        let odd = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6";
+        for (name, whose) in [("export MISTRAL_API_KEY", Provider::Mistral), ("DEEPSEEK_TOKEN", Provider::DeepSeek)] {
+            assert_eq!(read(&format!("{name}={odd}")), Pasted::Key(whose, odd.to_owned()), "{name}");
+        }
+        for name in ["AZURE_OPENAI_API_KEY", "NGROK_AUTHTOKEN", "MEU_OPENAI"] {
+            assert!(matches!(read(&format!("{name}={odd}")), Pasted::OneOf(..)), "{name}");
+        }
     }
 
     #[test]

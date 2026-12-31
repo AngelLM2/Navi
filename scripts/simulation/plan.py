@@ -66,6 +66,12 @@ else:
         fala("O Gemini me convenceu no começo do ano. Fico com: mensal para quem chega, anual para quem já comprou.")
     elif "Other AIs are answering" in pedido:
         fala("Anual, com 2 meses grátis: paga o estoque de dezembro e a cliente volta o ano todo.")
+    elif "total vai sempre" in pedido:
+        usa("Navi__learn", rule="Planilhas com o total na última linha")
+        fala("Certo, Bia. Da próxima vez já sai assim.")
+    elif "gosto das planilhas" in pedido:
+        regras = pathlib.Path(depois_de("--system-prompt-file")).read_text(encoding="utf-8")
+        fala("O total na última linha." if "Planilhas com o total na última linha" in regras else "Ainda não sei.")
     elif "planilha" in pedido:
         dito = usa("Navi__save_table", name="gastos da Bia", columns=["Mês", "Aluguel", "Mercado"],
                    rows=[["Outubro", 900, 612.4], ["Novembro", 900, 580], ["Dezembro", 900, 733.9]])
@@ -78,12 +84,6 @@ else:
         pagina.write_bytes(pagina.read_bytes().replace(b"Bem vindo", "Boas-vindas à loja da Bia".encode()))
         time.sleep(1)
         fala("Pronto: a página agora dá boas-vindas a quem chega.")
-    elif "total vai sempre" in pedido:
-        usa("Navi__learn", rule="Planilhas com o total na última linha")
-        fala("Certo, Bia. Da próxima vez já sai assim.")
-    elif "gosto das planilhas" in pedido:
-        regras = pathlib.Path(depois_de("--system-prompt-file")).read_text(encoding="utf-8")
-        fala("O total na última linha." if "Planilhas com o total na última linha" in regras else "Ainda não sei.")
     elif "discutirem" in pedido:
         usa("Equipe__discuss", topic="Clube de assinatura da loja: plano mensal ou anual?", who=["claude-code", "gemini"], rounds=2)
         fala("Os dois concordam: **mensal para quem chega, anual para quem já comprou**. Eu começaria assim.")

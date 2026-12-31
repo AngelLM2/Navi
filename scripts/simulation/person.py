@@ -596,7 +596,11 @@ def projeto():
     digita(str(SITE))
     time.sleep(0.5)
     print_da_tela("21-escolha")
+    # O primeiro Enter so entra na pasta.
     aperta("enter")
+    time.sleep(1)
+    if escolha.Exists(1, 0.2):
+        escolha.ButtonControl(Name="Select Folder").Click(simulateMove=False)
     espera("Comando que confere o projeto")
     clica("Comando que confere o projeto", "EditControl")
     digita("findstr Boas index.html")

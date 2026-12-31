@@ -131,7 +131,11 @@ fn attend(
                 loud.store(sound::loudness(&sounds).to_bits(), Ordering::Relaxed);
                 attention.hear(&sounds).into_iter().for_each(|heard| tell(Ear::Heard(heard)));
             }
-            Ok(Order::Failed) | Err(RecvTimeoutError::Timeout) => stream = None,
+            Ok(Order::Failed) | Err(RecvTimeoutError::Timeout) => {
+                // What was being asked ends here: whoever waits for the rest of it would wait for ever.
+                attention.enough().into_iter().for_each(|heard| tell(Ear::Heard(heard)));
+                stream = None;
+            }
             Ok(Order::Know(known)) => {
                 name = known;
                 attention.know(name.clone());
