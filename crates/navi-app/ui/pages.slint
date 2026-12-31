@@ -105,7 +105,7 @@ export component Welcome inherits VerticalLayout {
             title: "Grátis";
             who: "Gemini, do Google";
             about: "Tem limite por dia e vê imagens. O Google pode usar o que você envia para melhorar os produtos dele.";
-            button: "Começar grátis";
+            button: "Criar chave grátis";
             best: true;
             chosen => {
                 root.step = 1;
@@ -115,7 +115,7 @@ export component Welcome inherits VerticalLayout {
         Way {
             title: "Seu plano";
             who: "Claude ou ChatGPT";
-            about: "Já assina um deles? Usa o limite do seu plano, sem chave, pelo Claude Code ou pelo Codex.";
+            about: "Já paga um deles todo mês? Usa o limite do seu plano, sem chave, pelo programa deles.";
             button: "Usar meu plano";
             chosen => {
                 root.look-again();
@@ -139,7 +139,7 @@ export component Welcome inherits VerticalLayout {
         Way {
             title: "No seu PC";
             who: "Ollama";
-            about: "Privado e sem limite. Precisa instalar o Ollama e de um computador com bastante memória.";
+            about: "Privado e sem limite. Para quem entende de computador: instala o Ollama e usa bastante memória.";
             button: "Usar o Ollama";
             chosen => {
                 root.step = 4;
@@ -181,12 +181,17 @@ export component Welcome inherits VerticalLayout {
         }
     }
 
+    if root.step == 1: Quiet {
+        text: "A chave é uma senha que o Google cria para o Navi falar com o Gemini. Já usa o Gemini? É a mesma conta.";
+        font-size: Metrics.body-text;
+    }
+
     if root.step == 1: HorizontalLayout {
         spacing: 16px;
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 5px;
-            for what[i] in ["Abra a página do Google e entre com a sua conta.", "Aperte o botão de criar uma chave de API e copie.", "Volte e cole aqui embaixo."]: HorizontalLayout {
+            for what[i] in ["Abra a página do Google e entre com a sua conta.", "Clique em “Criar chave de API” e depois em copiar.", "Volte e cole aqui embaixo."]: HorizontalLayout {
                 Text {
                     width: 24px;
                     text: (i + 1) + ".";
@@ -222,6 +227,7 @@ export component Welcome inherits VerticalLayout {
         visible: root.step == 1 || root.step == 2;
         height: self.visible ? self.preferred-height : 0px;
         view: root.minds;
+        hint: root.step == 1 ? "Cole aqui a chave que você copiou" : "Cole a chave de qualquer IA, ou um endereço";
         pasted <=> root.pasted-key;
         paste(text) => { root.paste-key(text); }
         choose(id) => { root.choose-company(id); }
@@ -318,6 +324,7 @@ export component Examples inherits VerticalLayout {
     in property <bool> can-speak;
     in property <string> hotkey;
     callback try(string);
+    callback projects;
     padding: 24px;
     padding-top: 18px;
     spacing: 8px;
@@ -343,11 +350,19 @@ export component Examples inherits VerticalLayout {
         }
     }
 
+    Example {
+        text: "Abra uma pasta sua para trabalhar nela: um site, um programa, um trabalho";
+        icon: Icons.folder;
+        clicked => {
+            root.projects();
+        }
+    }
+
     Rectangle { height: 2px; }
 
     Quiet {
         text: root.can-speak ? "Para falar, segure " + root.hotkey + ". Um toque chama o Navi ou esconde."
-            : root.hotkey + " chama o Navi de qualquer lugar. Para falar em vez de digitar, baixe a voz em Ajustes, na aba Voz.";
+            : root.hotkey + " chama o Navi de qualquer lugar. Para falar em vez de digitar, ligue a voz em Ajustes, na aba Voz.";
     }
 }
 

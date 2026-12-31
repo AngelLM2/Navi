@@ -147,7 +147,7 @@ impl Program {
     }
 }
 
-/// "You've hit your session limit · resets 3pm" is " Volta: 3pm.", in the words of the person's language.
+/// "You've hit your session limit · resets 3pm" is " Volta às 15h.", in the words of the person's language.
 fn when_it_is_back(said: &str) -> String {
     let lower = said.to_lowercase();
     let after = ["resets at ", "resets in ", "resets ", "try again at ", "try again in "].iter().find_map(|word| {
@@ -155,7 +155,31 @@ fn when_it_is_back(said: &str) -> String {
         lower.find(word).filter(|_| lower.len() == said.len()).and_then(|at| said.get(at + word.len()..))
     });
     let when = after.and_then(|after| after.lines().next()).unwrap_or_default().trim().trim_end_matches('.');
-    if when.is_empty() { String::new() } else { format!(" Volta: {}.", short(when)) }
+    if when.is_empty() {
+        String::new()
+    } else if let Some(hour) = as_a_clock_says(when) {
+        format!(" Volta às {hour}.")
+    } else {
+        format!(" Volta: {}.", short(when))
+    }
+}
+
+/// "3pm" and "3:30 PM (America/Recife)" are 15h and 15h30. Nothing when there is a day in it.
+fn as_a_clock_says(when: &str) -> Option<String> {
+    let when = when.split('(').next()?.trim().to_lowercase();
+    let (time, later) = match (when.strip_suffix("am"), when.strip_suffix("pm")) {
+        (Some(time), _) => (time, 0),
+        (_, Some(time)) => (time, 12),
+        _ => return None,
+    };
+    let (hour, minutes) = time.trim().split_once(':').unwrap_or((time.trim(), ""));
+    let hour = hour.parse::<u32>().ok().filter(|hour| (1..=12).contains(hour))? % 12 + later;
+    let whole = minutes.is_empty() || minutes == "00";
+    Some(if whole {
+        format!("{hour}h")
+    } else {
+        format!("{hour}h{}", minutes.parse::<u32>().ok().map(|m| format!("{m:02}"))?)
+    })
 }
 
 fn short(text: &str) -> String {
@@ -563,5 +587,24 @@ fn doing(tool: &str, input: &Value) -> String {
         "Read" => format!("Ler {}", of("file_path")),
         "Edit" | "Write" => format!("Mudar {}", of("file_path")),
         other => other.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn when_it_is_back_is_told_as_a_clock_does_here() {
+        for (said, back) in [
+            ("You've hit your session limit · resets 3pm", " Volta às 15h."),
+            ("You've hit your limit · resets 12:30 AM (America/Recife).", " Volta às 0h30."),
+            ("limit reached, resets 12pm", " Volta às 12h."),
+            ("weekly limit · resets Jan 3, 3pm", " Volta: Jan 3, 3pm."),
+            ("try again in 2h 5m.", " Volta: 2h 5m."),
+            ("no more", ""),
+        ] {
+            assert_eq!(when_it_is_back(said), back, "{said}");
+        }
     }
 }

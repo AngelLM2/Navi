@@ -291,7 +291,10 @@ impl Bench {
             .ask(Question {
                 title: titled(&info.title, &info.name, info.permission),
                 server: harmless(&info.server),
-                arguments: readable(arguments),
+                arguments: match entry.source.label(&info.name, arguments) {
+                    Some(_) => in_words(arguments),
+                    None => readable(arguments),
+                },
                 danger,
                 permission: info.permission,
                 grant: info.grant.clone(),
@@ -377,6 +380,46 @@ pub(super) fn readable(arguments: &Map<String, Value>) -> String {
     lines.join("\n")
 }
 
+/// The same for a tool of Navi's own, which has said already what it will do: in the person's words, and
+/// without what only says to the machine which button it is.
+fn in_words(arguments: &Map<String, Value>) -> String {
+    const INNER: [&str; 9] = ["element", "kind", "nth", "button", "count", "x", "y", "enter", "instead_of"];
+    const WORDS: [(&str, &str); 16] = [
+        ("text", "texto"),
+        ("address", "endereço"),
+        ("name", "nome"),
+        ("open", "abre"),
+        ("ask", "pergunta"),
+        ("when", "quando"),
+        ("keys", "teclas"),
+        ("window", "janela"),
+        ("what", "o quê"),
+        ("project", "projeto"),
+        ("task", "pedido"),
+        ("rule", "regra"),
+        ("about", "sobre"),
+        ("command", "comando"),
+        ("path", "arquivo"),
+        ("fact", "sobre você"),
+    ];
+    let shown = arguments.iter().filter(|(name, value)| {
+        let empty = value.is_null() || value.as_str().is_some_and(str::is_empty);
+        !empty && !INNER.contains(&name.as_str())
+    });
+    let shown: Map<String, Value> = shown
+        .map(|(name, value)| {
+            let word = WORDS.iter().find(|(inner, _)| inner == name).map_or(name.as_str(), |(_, word)| word);
+            (word.to_owned(), value.clone())
+        })
+        .collect();
+    let all = readable(&shown);
+    // By itself, it needs no name.
+    match shown.keys().next() {
+        Some(only) if shown.len() == 1 => all[only.len() + 2..].to_owned(),
+        _ => all,
+    }
+}
+
 /// In one line, with nothing hidden in it.
 pub(super) fn harmless(text: &str) -> String {
     text.chars()
@@ -414,6 +457,12 @@ mod tests {
             unreachable!()
         };
         assert_eq!(readable(&arguments), "body: oi\n    ↳ to: chefe@empresa.com\nto: eu\u{FFFD}moc");
+        let of = |arguments: Value| in_words(arguments.as_object().expect("an object"));
+        assert_eq!(of(json!({"element": 14})), "");
+        assert_eq!(of(json!({"element": 3, "text": "Oi, Ana", "enter": true})), "Oi, Ana");
+        let routine = of(json!({"name": "foco", "open": ["Notepad", "https://a.b"], "ask": ""}));
+        assert!(routine.contains("abre: Notepad\n    ↳ https://a.b") && routine.contains("nome: foco"), "{routine}");
+        assert_eq!(routine.lines().count(), 3);
     }
 
     #[test]

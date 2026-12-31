@@ -128,8 +128,11 @@ pub async fn run(order: Order, events: mpsc::UnboundedSender<Event>) -> Result<D
             job.say(&looked);
             return Ok(job.done(End::Done, maker, reviewer));
         };
+        // While it waits for a yes, the plan is with the question: it is read before it is answered.
+        let wanted = trust == Trust::Full
+            || job.may("Fazer este plano?", &planned, "Fazer", Permission::EachTime, String::new()).await;
         job.say(&planned);
-        if trust != Trust::Full && !job.may("Fazer este plano?", "Fazer", Permission::EachTime, String::new()).await {
+        if !wanted {
             return Ok(job.done(End::NotWanted, maker, reviewer));
         }
         plan = planned;
@@ -269,12 +272,12 @@ impl Job {
         Ok(words)
     }
 
-    async fn may(&self, title: &str, yes: &'static str, permission: Permission, grant: String) -> bool {
+    async fn may(&self, title: &str, more: &str, yes: &'static str, permission: Permission, grant: String) -> bool {
         let (sender, decided) = oneshot::channel();
         self.room.ask(Question {
             title: title.to_owned(),
             server: self.project.name.clone(),
-            arguments: String::new(),
+            arguments: more.to_owned(),
             danger: None,
             permission,
             grant,
@@ -297,7 +300,7 @@ impl Job {
             || self.room.trust == Trust::Serious && known
             || lock(&self.room.granted).contains(&grant);
         let title = format!("Conferir o trabalho com “{check}”?");
-        if free || self.may(&title, "Conferir", Permission::Ask, grant).await {
+        if free || self.may(&title, "", "Conferir", Permission::Ask, grant).await {
             check.to_owned()
         } else {
             String::new()

@@ -163,10 +163,15 @@ impl<H: Hands> Desk<H> {
     /// Judged by what is there now, not by what the model says.
     fn judge(&mut self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         match name {
-            "click" => match self.target(arguments).ok()?? {
-                Target::Element(index) => navi_core::tools::risk::of_press(self.hands.name_of(index).as_deref()),
-                Target::Place(x, y) => navi_core::tools::risk::of_press(self.hands.name_at(x, y).as_deref()),
-            },
+            "click" => {
+                let name = match self.target(arguments).ok()?? {
+                    Target::Element(index) => self.hands.name_of(index),
+                    Target::Place(x, y) => self.hands.name_at(x, y),
+                };
+                let why = navi_core::tools::risk::of_press(name.as_deref())?;
+                let window = self.hands.window().map(|window| window.title).unwrap_or_default();
+                Some(navi_core::tools::risk::in_place(why, &window))
+            }
             "press_keys" => risk::of_keys(&keys::parse(text(arguments, "keys").ok()?).ok()?, &self.hands.focus()),
             "type_text" => risk::of_text(text(arguments, "text").ok()?, &self.hands.focus()),
             "open" => navi_core::tools::risk::of_open(text(arguments, "what").ok()?),

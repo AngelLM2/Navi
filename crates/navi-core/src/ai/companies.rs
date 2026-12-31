@@ -38,7 +38,7 @@ pub(crate) struct Company {
     pub known: [&'static str; 2],
 }
 
-const PAID: &str = "Paga pelo uso, direto na sua conta deles.";
+const PAID: &str = "Você paga à empresa pelo que usar, na sua conta com ela.";
 
 const PLAIN: Company = Company {
     id: "",
@@ -159,7 +159,7 @@ pub(crate) static MISTRAL: Company = Company {
     name: "Mistral",
     page: Some("https://console.mistral.ai/api-keys"),
     variable: Some("MISTRAL_API_KEY"),
-    terms: "Tem uso grátis, com limite. No grátis, treinam com o que você envia, a não ser que você desligue isso na conta deles.",
+    terms: "Tem uso grátis, com limite. No grátis, treinam com o que você envia, a não ser que você desligue isso na sua conta lá.",
     speaks: AdapterKind::Mistral,
     address: Some("https://api.mistral.ai/v1"),
     light: &["mistral-small-latest", "small"],

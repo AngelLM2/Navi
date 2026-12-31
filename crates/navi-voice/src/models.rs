@@ -28,7 +28,7 @@ pub const MODELS: [VoiceModel; 2] = [
     },
     VoiceModel {
         id: "grande",
-        name: "Preciso",
+        name: "Mais preciso",
         about: "1,4 GB, até 1,8 GB de memória enquanto usa",
         bytes: 1_404_711_296,
         url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf",

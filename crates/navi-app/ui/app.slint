@@ -62,7 +62,8 @@ component Chip inherits Pressable {
 
         Text {
             text: root.view.label;
-            max-width: 260px;
+            // Two of them, and what is before them, fit in the window.
+            max-width: 188px;
             color: root.view.on ? Theme.on : Theme.ink;
             font-size: Metrics.small-text;
             font-weight: 600;
@@ -525,7 +526,7 @@ export component AppWindow inherits Window {
                 if root.ready && root.speech == Speech.none: VerticalLayout {
                     alignment: center;
                     IconButton {
-                        icon: root.in-projects ? Icons.close : Icons.code;
+                        icon: root.in-projects ? Icons.close : Icons.folder;
                         tone: root.project != "" ? Theme.accent : Theme.dim;
                         label: root.in-projects ? "Fechar os projetos" : "Projetos (Ctrl+P)";
                         clicked => {
@@ -664,6 +665,13 @@ export component AppWindow inherits Window {
             height: 30px;
             spacing: 8px;
             alignment: start;
+            Text {
+                text: "Mandar junto:";
+                color: Theme.dim;
+                font-size: Metrics.small-text;
+                vertical-alignment: center;
+            }
+
             for chip[i] in root.chips: Chip {
                 view: chip;
                 clicked => {
@@ -885,6 +893,9 @@ export component AppWindow inherits Window {
                 try(text) => {
                     input.text = text;
                     input.focus();
+                }
+                projects => {
+                    root.toggle-projects();
                 }
             }
         }

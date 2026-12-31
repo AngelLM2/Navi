@@ -155,7 +155,7 @@ fn minds(members: Vec<MemberView>) -> MindsView {
         free_terms: navi_core::ai::provider::Provider::Gemini.terms().into(),
         models: ModelRc::new(VecModel::from_iter([SharedString::from("Automático")])),
         models_note: "claude-haiku-5-5 responde no dia a dia e chama o claude-sonnet-5-6 no que é difícil. Ctrl+Enter vai direto para ele.".into(),
-        about: "Paga pelo uso, direto na sua conta deles. Vê imagens.".into(),
+        about: "Você paga à empresa pelo que usar, na sua conta com ela. Vê imagens.".into(),
         ..MindsView::default()
     }
 }
@@ -264,10 +264,12 @@ fn projects(
         }
     };
     let planned = [line(1, "Ler o projeto e planejar", "Claude Code", UseState::Done), text(plan)];
-    show(vec![drawn(&planned)], Phase::Writing);
+    show(vec![drawn(&planned[..1])], Phase::Writing);
     ui.set_permission(PermissionView {
         title: "Fazer este plano?".into(),
         server: "loja-da-bia".into(),
+        arguments: view::spoken(plan).into(),
+        prose: true,
         yes: "Fazer".into(),
         ..PermissionView::default()
     });
@@ -438,7 +440,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     ui.set_look(view::look(Rice::find("tokyo-midnight")));
     let failed = Exchange {
-        problem: "Não consegui falar com Claude. Confira a internet.".into(),
+        problem: "Claude não respondeu. Confira a sua internet.".into(),
         remedy: Remedy::Retry,
         waiting: false,
         ..exchange("E as subpastas?", "")
@@ -490,7 +492,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("20-equipe-conversando.png"))?;
     ui.set_tools(ToolsView::default());
     let over = Exchange {
-        problem: "O limite do seu plano do Claude acabou. Volta: 3pm.".into(),
+        problem: "O limite do seu plano do Claude acabou. Volta às 15h.".into(),
         remedy: Remedy::Other,
         waiting: false,
         ..exchange("E o preço?", "")
@@ -505,16 +507,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         danger: "".into(),
         always: "Sempre permitir".into(),
         yes: "Permitir".into(),
+        prose: false,
     });
     ui.set_asking_permission(true);
     studio.picture(&folder.join("13-permissao.png"))?;
     ui.set_permission(PermissionView {
         title: "Clicar".into(),
         server: "Navi".into(),
-        arguments: "element: 14".into(),
-        danger: "Vai apertar “Enviar”.".into(),
-        always: "".into(),
+        danger: "Vai apertar “Enviar” em Ana Lima - WhatsApp.".into(),
         yes: "Permitir".into(),
+        ..PermissionView::default()
     });
     studio.picture(&folder.join("14-permissao-perigo.png"))?;
     ui.set_asking_permission(false);
@@ -536,7 +538,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("08-ajustes.png"))?;
     ui.set_minds(MindsView {
         offers: left,
-        said: "É da Groq. Testando só com ela…".into(),
+        said: "É uma chave Groq. Testando só lá…".into(),
         testing: true,
         ..minds(vec![claude])
     });
@@ -550,7 +552,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         models: ModelRc::new(VecModel::from_iter([SharedString::from("O padrão do plano")])),
         models_note: "".into(),
         offers: offers(&[("ollama", "Ollama, no meu PC")]),
-        said: "Groq: ligada. Toque em “Usar esta” para ela responder.".into(),
+        said: "Groq: ligada. Clique em “Usar esta” para ela responder.".into(),
         relay: true,
         ..minds(vec![
             plan,
@@ -601,7 +603,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_voice(VoiceView {
         models: ModelRc::new(VecModel::from(vec![
             model("Leve", "335 MB, até 0,8 GB de memória enquanto usa", true, false),
-            model("Preciso", "1,4 GB, até 1,8 GB de memória enquanto usa", false, true),
+            model("Mais preciso", "1,4 GB, até 1,8 GB de memória enquanto usa", false, true),
         ])),
         languages: ModelRc::new(VecModel::from_iter(
             ["Português", "English", "Español", "Automático"].map(SharedString::from),

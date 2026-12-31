@@ -11,6 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LEVE, FORTE = "gemini-3.5-flash-lite", "gemini-helium"
+ESCRITORIO = "http://127.0.0.1:8765/escritorio/v1"  # outra IA, que fala a lingua da API da OpenAI
 acabou = set()  # os modelos que passaram do limite gratis
 visto = []  # o que chegou, para o relatorio
 
@@ -123,6 +124,8 @@ def responde(modelo, pedido, sistema, respostas):
         if feito == 3:
             return [chama("Computador__type_text", text="Comprar: pão, leite e café")]
         return [fala("Escrevi no Notepad: “Comprar: pão, leite e café”.")]
+    if "you read the work of another ai" in pedido:
+        return [fala("VERDICT: ok\nLi a página inteira: só a saudação mudou, e não achei problema.")]
     if "this is the last round" in pedido:
         return [fala("Continuo no mensal para quem chega. O anual só faz sentido para quem já conhece a loja.")]
     if "other ais are answering" in pedido:
@@ -147,11 +150,29 @@ class Porta(BaseHTTPRequestHandler):
         self.wfile.write(corpo.encode())
 
     def do_GET(self):
+        if self.path.startswith("/escritorio/v1/models"):
+            return self.manda(200, "application/json", json.dumps({"object": "list", "data": [{"id": "atendente-7b", "object": "model"}]}))
         nomes = ["gemini-2.5-flash-lite", LEVE, "gemini-3.8-flash", FORTE, "gemini-helium-live"]
         self.manda(200, "application/json", json.dumps({"models": [{"name": f"models/{nome}"} for nome in nomes]}))
 
+    def escritorio(self, corpo):
+        visto.append(f"escritorio, {corpo['model']}: {str(corpo['messages'][-1]['content'])[:60]!r}")
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        time.sleep(0.5)
+        pedacos = [{"content": pedaco} for pedaco in ("Sou a IA ", "do escritório, ", "rodando aqui perto.")]
+        for pedaco, fim in [*((pedaco, None) for pedaco in pedacos), ({}, "stop")]:
+            evento = {"id": "1", "object": "chat.completion.chunk", "model": corpo["model"],
+                      "choices": [{"index": 0, "delta": pedaco, "finish_reason": fim}]}
+            self.wfile.write(f"data: {json.dumps(evento, ensure_ascii=False)}\n\n".encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+
     def do_POST(self):
         corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if self.path.startswith("/escritorio/v1/chat/completions"):
+            return self.escritorio(corpo)
         modelo = re.search(r"models/([^:]+):", self.path).group(1)
         if modelo in acabou:
             visto.append(f"{modelo}: passou do limite")

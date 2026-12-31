@@ -24,7 +24,8 @@ export component Row inherits HorizontalLayout {
 
     Text {
         width: 92px;
-        height: Metrics.control;
+        // In the middle of what is beside it, or of the first of them.
+        height: beside.preferred-height < 48px ? beside.preferred-height : Metrics.control;
         text: root.label;
         color: Theme.dim;
         font-size: 14px;
@@ -32,7 +33,7 @@ export component Row inherits HorizontalLayout {
         vertical-alignment: center;
     }
 
-    VerticalLayout {
+    beside := VerticalLayout {
         horizontal-stretch: 1;
         spacing: 8px;
         @children

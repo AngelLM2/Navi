@@ -16,6 +16,7 @@ use tokio::task::AbortHandle;
 use super::App;
 use super::talk::Talk;
 use crate::ui::{PermissionView, ServerState, ServerView, ToolsView};
+use crate::view;
 
 pub(super) enum ServerStatus {
     Connecting(AbortHandle),
@@ -322,7 +323,12 @@ impl App {
             self.window.set_permission(PermissionView {
                 title: question.title.as_str().into(),
                 server: question.server.as_str().into(),
-                arguments: question.arguments.as_str().into(),
+                arguments: if question.yes.is_empty() {
+                    question.arguments.as_str().into()
+                } else {
+                    view::spoken(&question.arguments).into()
+                },
+                prose: !question.yes.is_empty(),
                 danger: question.danger.as_deref().unwrap_or_default().into(),
                 always: always.into(),
                 yes: if question.yes.is_empty() { "Permitir" } else { question.yes }.into(),

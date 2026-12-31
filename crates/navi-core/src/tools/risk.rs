@@ -221,6 +221,16 @@ pub fn of_press(name: Option<&str>) -> Option<String> {
     (serious || runs(name)).then(|| format!("Vai apertar “{}”.", short(name)))
 }
 
+/// The same, saying where that is.
+pub fn in_place(why: String, place: &str) -> String {
+    let place = place.trim();
+    if place.is_empty() || !why.ends_with("”.") {
+        why
+    } else {
+        format!("{} em {}.", &why[..why.len() - 1], short(place))
+    }
+}
+
 /// Opening `what`: a program or a script that is a file, not an app of the Start menu.
 pub fn of_open(what: &str) -> Option<String> {
     let what = what.trim().trim_matches('"');
@@ -298,6 +308,9 @@ mod tests {
             assert!(of_press(Some(name)).is_some(), "{name}");
         }
         assert!(of_press(None).is_some(), "what cannot be known is asked about");
+        let send = of_press(Some("Enviar")).expect("it is serious");
+        assert_eq!(in_place(send.clone(), " Ana | WhatsApp "), "Vai apertar “Enviar” em Ana | WhatsApp.");
+        assert_eq!(in_place(send.clone(), ""), send);
         for name in [
             "Abrir",
             "Próxima página",

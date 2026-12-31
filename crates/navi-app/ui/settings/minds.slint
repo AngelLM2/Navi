@@ -47,6 +47,7 @@ export struct MindsView {
 export component PasteKey inherits VerticalLayout {
     in property <MindsView> view;
     in-out property <string> pasted <=> field.text;
+    in property <string> hint: "Cole a chave de qualquer IA, ou um endereço";
     callback paste(string);
     callback choose(string);
     private property <int> before;
@@ -57,7 +58,7 @@ export component PasteKey inherits VerticalLayout {
         field := LineEdit {
             icon: Icons.key;
             input-type: InputType.password;
-            placeholder-text: "Cole a chave de qualquer IA, ou um endereço";
+            placeholder-text: root.hint;
             accessible-label: "Chave de qualquer IA, ou um endereço";
             edited(text) => {
                 // Pasted, and not typed: there is nothing more to wait for.
@@ -184,7 +185,7 @@ export component MemberCard inherits Card {
 
             if root.member.state == MemberState.needs-login || root.member.state == MemberState.needs-program: Middle {
                 Button {
-                    text: "Verificar";
+                    text: "Já fiz, conferir";
                     clicked => {
                         root.look-again();
                     }
@@ -203,6 +204,7 @@ export component MemberCard inherits Card {
             if root.usable && !root.member.answers: Middle {
                 Button {
                     text: "Usar esta";
+                    label: "Usar " + root.member.name;
                     clicked => {
                         root.use();
                     }

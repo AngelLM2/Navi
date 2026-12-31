@@ -88,7 +88,7 @@ pub enum ChatError {
     Blind(String),
     #[error("{} está com problemas agora. Tente de novo.", .0.name())]
     ProviderDown(Provider),
-    #[error("Não consegui falar com {}. Confira a internet.", .0.name())]
+    #[error("{} não respondeu. Confira a sua internet.", .0.name())]
     Offline(Provider),
     #[error("O Ollama não está rodando neste computador.")]
     OllamaOff,

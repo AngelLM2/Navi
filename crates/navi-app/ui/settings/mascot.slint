@@ -53,7 +53,7 @@ export component MascotRows inherits VerticalLayout {
         label: "Sem uso";
         Segmented {
             horizontal-stretch: 1;
-            model: ["Vira o mascote", "Fica a janela", "Some"];
+            model: ["Vira o mascote", "Fica a janela", "Se esconde"];
             current-index: root.view.rest;
             selected => {
                 root.pick-rest(self.current-index);

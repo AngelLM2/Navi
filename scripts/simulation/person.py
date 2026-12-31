@@ -116,6 +116,22 @@ def clica(nome, tipo="ButtonControl"):
     time.sleep(0.35)
 
 
+def rola_ate(nome, tipo=None):
+    """Rola a pagina ate o que tem este nome aparecer inteiro."""
+    for _ in range(25):
+        janela = navi().BoundingRectangle
+        try:
+            caixa = controle(nome, tipo, 0.6).BoundingRectangle
+            if janela.top + 80 < caixa.top and caixa.bottom < janela.bottom - 20:
+                return
+        except AssertionError:
+            pass
+        anda((janela.left + janela.right) // 2, janela.bottom - 130)
+        auto.WheelDown(1)
+        time.sleep(0.35)
+    raise AssertionError(f"rolei e nao cheguei em “{nome}”")
+
+
 def digita(texto):
     for letra in texto:
         auto.SendUnicodeChar(letra)
@@ -251,21 +267,16 @@ processo = abre_o_navi()
 def comeco():
     espera("Quem vai responder?")
     time.sleep(2.5)
-    clica("Começar grátis")
+    clica("Criar chave grátis")
     espera("Sua chave grátis do Gemini")
     espera("não mande nada sigiloso")
     time.sleep(2.5)
 
 
-# A chave dela seria do Google. Aqui a IA e o brain.py, entao o endereco muda antes de ela colar a chave.
+# A chave dela seria do Google. Aqui a IA e o brain.py: ele entra pelo arquivo, no lugar da chave.
 processo.kill()
 processo.wait()
-texto = AJUSTES.read_text(encoding="utf-8") if AJUSTES.exists() else ""
-assert 'provider = "gemini"' in texto, texto
-texto = texto.replace("sleeps_after = 10", "sleeps_after = 1")
-assert "sleeps_after = 1\n" in texto, texto
-AJUSTES.write_text(texto + f'\n[endpoints]\ngemini = "{endereco}"\n' if "[endpoints]" not in texto
-                   else texto.replace("[endpoints]", f'[endpoints]\ngemini = "{endereco}"'), encoding="utf-8")
+AJUSTES.write_text(f'provider = "gemini"\n\n[pet]\nsleeps_after = 1\n\n[endpoints]\ngemini = "{endereco}"\n', encoding="utf-8")
 processo = abre_o_navi()
 
 
@@ -478,10 +489,13 @@ def repete():
 @cena("17. Ela já assina o Claude: usa o plano dela, sem chave, e vê o limite")
 def plano():
     aperta("ctrl", ",")
-    clica("Geral", None)
-    clica("Claude", None)
-    clica("Meu plano do Claude", None)
-    espera("Pronto. Usa o seu plano do Claude.")
+    clica("IAs", None)
+    rola_ate("Meu plano do Claude")
+    clica("Meu plano do Claude")
+    espera("Pronto, pelo Claude Code.")
+    rola_ate("Usar Claude")
+    clica("Usar Claude")
+    espera("sem cobrar por uso")
     espera("64% usado")
     time.sleep(3)
     print_da_tela("17-limites")
@@ -498,21 +512,10 @@ def plano():
 @cena("18. A equipe: o Claude e o Gemini discutem, e ela lê tudo")
 def equipe():
     aperta("ctrl", ",")
-    clica("Equipe", None)
-    espera("Ligue mais de uma IA")
-    time.sleep(1.5)
+    clica("IAs", None)
+    rola_ate("As que estão ligadas também conversam entre si")
     janela = navi().BoundingRectangle
     assert janela.top >= 0, f"a janela saiu da tela: {janela}"
-    anda((janela.left + janela.right) // 2, janela.bottom - 160)
-    for _ in range(15):
-        try:
-            if controle("Gemini na equipe", None, 0.6).BoundingRectangle.bottom < janela.bottom - 30:
-                break
-        except AssertionError:
-            pass
-        auto.WheelDown(1)
-        time.sleep(0.4)
-    clica("Gemini na equipe", None)
     time.sleep(1.5)
     aperta("esc")
     aperta("ctrl", "n")
@@ -523,23 +526,127 @@ def equipe():
     time.sleep(3)
 
 
-@cena("19. O limite do plano acaba: um clique e outra IA continua")
+@cena("19. Ela corrige o Navi uma vez, e ele aprende")
+def aprende():
+    aperta("ctrl", "n")
+    pede("não, nas minhas planilhas o total vai sempre na última linha")
+    espera("Aprendi: Planilhas com o total na última linha")
+    respondeu("Da próxima vez já sai assim")
+    aperta("ctrl", "n")
+    pede("como eu gosto das planilhas?")
+    respondeu("O total na última linha.")
+    aperta("ctrl", ",")
+    clica("Memória", None)
+    rola_ate("Usar o que já veio com o Navi")
+    espera("Planilhas com o total na última linha")
+    time.sleep(2.5)
+    print_da_tela("19-memoria")
+    aperta("esc")
+
+
+@cena("20. Cola o endereço de outra IA, e o Navi descobre o que tem lá")
+def endereco_de_outra():
+    aperta("ctrl", ",")
+    clica("IAs", None)
+    rola_ate("Chave de qualquer IA", "EditControl")
+    clica("Chave de qualquer IA", "EditControl")
+    digita(brain.ESCRITORIO)
+    aperta("enter")
+    espera("Seu endereço: ligada.")
+    time.sleep(2)
+    print_da_tela("20-endereco")
+    for _ in range(8):
+        auto.WheelUp(3)
+        time.sleep(0.1)
+    rola_ate("Usar 127.0.0.1")
+    clica("Usar 127.0.0.1")
+    aperta("esc")
+    aperta("ctrl", "n")
+    pede("quem é você?")
+    respondeu("Sou a IA do escritório")
+    # E volta para a de antes.
+    aperta("ctrl", ",")
+    rola_ate("Usar Claude")
+    clica("Usar Claude")
+    rola_ate("Tirar 127.0.0.1")
+    clica("Tirar 127.0.0.1")
+    time.sleep(1)
+    aperta("esc")
+
+
+SITE = PASTA / "site-da-loja"
+SITE.mkdir()
+PAGINA = "<!doctype html>\r\n<title>Loja da Bia</title>\r\n<h1>Bem vindo</h1>\r\n<p>Roupas e acessórios.</p>\r\n"
+(SITE / "index.html").write_bytes(PAGINA.encode())
+
+
+@cena("21. O site da loja: ele mostra o plano, faz, outra IA revisa, e ela desfaz")
+def projeto():
+    aperta("ctrl", "n")
+    # Para ver o plano antes, ele volta a perguntar.
+    if "Sem perguntas. Clique para voltar a perguntar" in tudo():
+        clica("Sem perguntas. Clique para voltar a perguntar")
+    aperta("ctrl", "p")
+    espera("Trabalhe numa pasta sua")
+    time.sleep(1.5)
+    clica("Escolher pasta")
+    escolha = auto.WindowControl(searchDepth=3, Name="Escolha a pasta do projeto")
+    assert escolha.Exists(10, 0.2), "a escolha da pasta nao abriu"
+    time.sleep(1)
+    digita(str(SITE))
+    time.sleep(0.5)
+    print_da_tela("21-escolha")
+    aperta("enter")
+    espera("Comando que confere o projeto")
+    clica("Comando que confere o projeto", "EditControl")
+    digita("findstr Boas index.html")
+    time.sleep(1.5)
+    print_da_tela("21-projetos")
+    aperta("esc")
+    espera("Claude Code faz, Gemini revisa")
+    pede("troca a saudação da página por boas-vindas")
+    espera("Fazer este plano?")
+    espera("Mudar só o index.html")
+    time.sleep(3)
+    print_da_tela("21-plano")
+    clica("Fazer", "ButtonControl")
+    espera("Conferir o trabalho com")
+    time.sleep(1.5)
+    clica("Conferir", "ButtonControl")
+    espera("1 arquivo mudou", 90)
+    respondeu("a página agora dá boas-vindas")
+    feito = (SITE / "index.html").read_bytes()
+    assert "<h1>Boas-vindas à loja da Bia</h1>\r\n".encode() in feito, feito
+    assert "não achei problema" in tudo(), tudo()[-900:]
+    clica("index.html, 1 linhas a mais")
+    time.sleep(2.5)
+    print_da_tela("21-o-que-mudou")
+    clica("Desfazer", "ButtonControl")
+    espera("Desfeito")
+    assert (SITE / "index.html").read_bytes() == PAGINA.encode(), "nao voltou como era"
+    time.sleep(2)
+    clica("Sair do projeto")
+
+
+@cena("22. O limite do plano acaba: um clique e outra IA continua")
 def continua():
+    aperta("ctrl", "n")
     (PROGRAMAS / "acabou").touch()
     pede("e o preço?")
-    espera("O limite do seu plano do Claude acabou. Volta: 3pm.")
+    espera("O limite do seu plano do Claude acabou. Volta às 15h.")
     time.sleep(2.5)
-    print_da_tela("19-limite")
+    print_da_tela("22-limite")
     clica("Continuar com Gemini")
     respondeu("R$ 59 por mês")
     espera("Agora quem responde é o Gemini")
     time.sleep(2)
 
 
-@cena("20. As licenças do que vai dentro dele, num clique")
+@cena("23. As licenças do que vai dentro dele, num clique")
 def licencas():
     aperta("ctrl", ",")
-    clica("Geral", None)
+    clica("Aparência", None)
+    rola_ate("Licenças")
     espera("Navi 3.")
     clica("Licenças")
     assert auto.WindowControl(searchDepth=1, SubName="licencas").Exists(12, 0.3), "o arquivo nao abriu"
@@ -548,7 +655,7 @@ def licencas():
     aperta("esc")
 
 
-@cena("21. Esquecido, ele dorme no canto dele")
+@cena("24. Esquecido, ele dorme no canto dele")
 def dorme():
     for _ in range(3):
         if mascote().Exists(1, 0.2):
@@ -566,7 +673,7 @@ processo.kill()
 gravando = False
 camera.join()
 relatorio = "\n".join(notas) + "\n\nO que chegou na IA:\n" + "\n".join(brain.visto)
-for arquivo in ("memoria.json", "rotinas.json", "uso.json"):
+for arquivo in ("memoria.json", "licoes.json", "rotinas.json", "projetos.json", "uso.json"):
     if (PASTA / arquivo).exists():
         relatorio += f"\n\n{arquivo}:\n" + (PASTA / arquivo).read_text(encoding="utf-8")
 (SAIDA / "relatorio.txt").write_text(relatorio, encoding="utf-8")

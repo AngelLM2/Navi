@@ -138,7 +138,10 @@ impl Pages {
         }
         let now = browser.now(&pick(browser, arguments).ok()?).await.ok()?;
         match name {
-            "click_on_page" => of_click(&now),
+            "click_on_page" => {
+                let why = of_click(&now)?;
+                Some(risk::in_place(why, internet::host(&browser.address().await)))
+            }
             "write_on_page" => self.of_write(browser, &now, arguments).await,
             _ => None,
         }

@@ -362,7 +362,7 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     uses(&mut socket, "Computador__click", "{\"element\":0}");
     until("the warning", || window.get_asking_permission()).await;
     let card = window.get_permission();
-    assert_eq!((card.danger.as_str(), card.always.as_str()), ("Vai apertar “Enviar”.", ""));
+    assert_eq!((card.danger.as_str(), card.always.as_str()), ("Vai apertar “Enviar” em Nota.", ""));
     // Anybody in the room, or a video, can call it: that is not who says yes to this.
     app.heard_in_a_call("pode sim");
     assert!(window.get_asking_permission() && window.get_notice().contains("Isto é sério"));
@@ -623,7 +623,7 @@ fn begins_with_nobody(app: Rc<App>) {
     assert!(window.get_minds().trouble && window.get_minds().said.contains("não parece uma chave"));
     window.invoke_paste_key(format!("sk-{}", "a1B2".repeat(10)).into());
     let minds = window.get_minds();
-    assert!(!minds.trouble && !minds.testing && minds.said.contains("De quem é"), "{}", minds.said);
+    assert!(!minds.trouble && !minds.testing && minds.said.contains("De qual empresa é"), "{}", minds.said);
     assert_eq!(names(minds.candidates), ["OpenAI", "DeepSeek", "Kimi", "MiniMax", "Outra"]);
     window.invoke_choose_company("outra".into());
     assert_eq!(names(window.get_minds().candidates).len(), 18, "any of them");
@@ -778,6 +778,7 @@ async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::
     until("the plan", || window.get_asking_permission()).await;
     let card = window.get_permission();
     assert_eq!((card.title.as_str(), card.yes.as_str(), card.always.as_str()), ("Fazer este plano?", "Fazer", ""));
+    assert!(card.prose && card.arguments == "1. Trocar o texto", "it is read before it is answered");
     window.invoke_allow();
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("said yes to your plan"), "{asked}");

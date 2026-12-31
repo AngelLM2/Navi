@@ -198,9 +198,14 @@ fn changed(changes: &Changes, at: usize) -> BlockView {
         readable: file.kept && !file.binary,
     });
     let count = changes.files.len();
+    let said = match count {
+        _ if changes.is_out() && !changes.waits => "Mudança desfeita".to_owned(),
+        1 => "1 arquivo mudou".to_owned(),
+        _ => format!("{count} arquivos mudaram"),
+    };
     BlockView {
         kind: BlockKind::Changes,
-        plain: if count == 1 { "1 arquivo mudou".to_owned() } else { format!("{count} arquivos mudaram") }.into(),
+        plain: said.into(),
         files: ModelRc::new(VecModel::from_iter(files)),
         part: at as i32,
         undone: changes.is_out(),

@@ -47,6 +47,7 @@ export struct PermissionView {
     danger: string,         // why it is asked although it was allowed
     always: string,         // the button that allows it from now on; none when it cannot be
     yes: string,            // the button that says yes
+    prose: bool,            // `arguments` is to be read as a text: a plan
 }
 
 // What the button beside a problem does.
@@ -189,10 +190,11 @@ export component PermissionCard inherits Rectangle {
         height: 0px;
         width: root.width - 100px;
         text: root.view.arguments;
-        font-family: Theme.mono-font;
-        font-size: 12.5px;
+        font-family: root.view.prose ? Theme.text-font : Theme.mono-font;
+        font-size: root.view.prose ? Metrics.body-text : 12.5px;
         wrap: word-wrap;
     }
+    private property <length> room: root.view.prose ? 250px : 150px;
 
     inside := VerticalLayout {
         x: 12px;
@@ -234,7 +236,7 @@ export component PermissionCard inherits Rectangle {
         }
 
         if root.view.arguments != "": Rectangle {
-            height: min(150px, arguments.preferred-height + 20px);
+            height: min(root.room, arguments.preferred-height + 20px);
             border-radius: 16px;
             background: Theme.bg;
             clip: true;
@@ -248,15 +250,15 @@ export component PermissionCard inherits Rectangle {
                     width: parent.width - 32px;
                     text: root.view.arguments;
                     color: Theme.ink;
-                    font-family: Theme.mono-font;
-                    font-size: 12.5px;
+                    font-family: root.view.prose ? Theme.text-font : Theme.mono-font;
+                    font-size: root.view.prose ? Metrics.body-text : 12.5px;
                     wrap: word-wrap;
                 }
             }
         }
 
         // What is not in sight is said to be there: the person decides by all of it.
-        if root.view.arguments != "" && arguments-size.preferred-height > 130px: Text {
+        if root.view.arguments != "" && arguments-size.preferred-height > root.room - 20px: Text {
             text: "Tem mais abaixo. Role para ler tudo antes de decidir.";
             color: Theme.alert;
             font-size: Metrics.small-text;
@@ -409,7 +411,7 @@ component ChangedFile inherits VerticalLayout {
                     size: 30px;
                     enabled: root.file.kept;
                     icon: root.file.undone ? Icons.refresh : Icons.undo;
-                    label: root.file.undone ? "Pôr de novo" : "Desfazer neste arquivo";
+                    label: root.file.undone ? "Refazer neste arquivo" : "Desfazer neste arquivo";
                     clicked => {
                         if (root.file.undone) {
                             root.put-again();
@@ -497,7 +499,7 @@ component ChangesCard inherits Rectangle {
                 }
 
                 if root.view.waits || root.view.undone: Text {
-                    text: root.view.waits ? "Feito numa cópia: o projeto ainda não tem isto." : "Desfeito: o projeto está como era antes.";
+                    text: root.view.waits ? "Fiz numa cópia, porque outro trabalho estava nesta pasta. Gostou? Traga para o projeto." : "O projeto está como era antes.";
                     color: Theme.dim;
                     font-size: Metrics.small-text;
                     wrap: word-wrap;
@@ -507,8 +509,8 @@ component ChangesCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Button {
-                    text: root.view.waits ? "Trazer para o projeto" : root.view.undone ? "Pôr de novo" : "Desfazer";
-                    icon: root.view.waits ? Icons.down : root.view.undone ? Icons.refresh : Icons.undo;
+                    text: root.view.waits ? "Trazer para o projeto" : root.view.undone ? "Refazer" : "Desfazer";
+                    icon: root.view.waits ? Icons.check : root.view.undone ? Icons.refresh : Icons.undo;
                     primary: root.view.waits;
                     clicked => {
                         if (root.view.undone) {

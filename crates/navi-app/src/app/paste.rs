@@ -80,7 +80,7 @@ impl App {
             (Pasted::Key(provider, key), _) => self.try_out(provider, Some(key), None),
             (Pasted::Place(provider, address), _) => self.try_out(provider, None, Some(address)),
             (Pasted::OneOf(who, key), _) => {
-                self.say_of_key("De quem é essa chave? Mais de uma empresa usa chaves assim, e eu só mostro a sua para a dona dela.", false);
+                self.say_of_key("De qual empresa é essa chave? Mais de uma usa chaves com essa cara, e eu só envio a sua para a dona dela.", false);
                 {
                     let mut pasting = self.minds.pasting.borrow_mut();
                     pasting.held = Some(Held::Key(key));
@@ -115,7 +115,7 @@ impl App {
                 "É do Google. Chave nova pode levar até um minuto para valer: se ela não responder, tento de novo sozinho."
                     .to_owned()
             }
-            (None, Some(_)) => format!("É da {name}. Testando só com ela…"),
+            (None, Some(_)) => format!("É uma chave {name}. Testando só lá…"),
         };
         self.say_of_key(saying, false);
         let turn = {
@@ -202,7 +202,7 @@ impl App {
         } else {
             self.settings_changed();
         }
-        let next = if answers { "Já é ela que responde." } else { "Toque em “Usar esta” para ela responder." };
+        let next = if answers { "Já é ela que responde." } else { "Clique em “Usar esta” para ela responder." };
         self.say_of_key(format!("{name}: ligada. {next}{but}"), false);
     }
 }

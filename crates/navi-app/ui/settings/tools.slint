@@ -95,18 +95,19 @@ export component ToolsPage inherits VerticalLayout {
                 spacing: 8px;
                 alignment: end;
                 Button {
-                    text: "Voltar";
-                    clicked => {
-                        root.unsure = false;
-                    }
-                }
-
-                Button {
                     text: "Entendi, não perguntar";
-                    primary: true;
                     clicked => {
                         root.unsure = false;
                         root.pick-trust(2);
+                    }
+                }
+
+                // The way back is the one that calls the eye.
+                Button {
+                    text: "Continuar perguntando";
+                    primary: true;
+                    clicked => {
+                        root.unsure = false;
                     }
                 }
             }
@@ -145,7 +146,7 @@ export component ToolsPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. O atalho do Navi para na hora."
+            text: root.view.browser-name != "" ? "Usa o " + root.view.browser-name + " numa janela separada, sem as suas contas. Para interromper, aperte o atalho do Navi."
                 : "Precisa do Chrome, Edge, Brave, Vivaldi ou Opera neste computador.";
         }
     }
@@ -161,7 +162,7 @@ export component ToolsPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: "Ela lê as janelas, clica e digita, e repete uma tarefa para uma lista inteira. Esc para na hora.";
+            text: "Ela lê as janelas, clica e digita, e repete uma tarefa para uma lista inteira. Para interromper, aperte Esc ou o atalho do Navi.";
         }
     }
 

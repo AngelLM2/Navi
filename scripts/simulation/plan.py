@@ -70,6 +70,20 @@ else:
         dito = usa("Navi__save_table", name="gastos da Bia", columns=["Mês", "Aluguel", "Mercado"],
                    rows=[["Outubro", 900, 612.4], ["Novembro", 900, 580], ["Dezembro", 900, 733.9]])
         fala("Pronto, Bia! A planilha está em Documentos, na pasta Navi." if "Written" in dito else f"Não deu: {dito}")
+    elif "reply with a plan" in pedido:
+        fala("PLAN\n1. Trocar “Bem vindo” por “Boas-vindas à loja da Bia”\n2. Mudar só o index.html\n3. Abrir a página e ler a saudação")
+    elif "said yes to your plan" in pedido:
+        # Na pasta em que o Navi o abriu, como o de verdade.
+        pagina = pathlib.Path("index.html")
+        pagina.write_bytes(pagina.read_bytes().replace(b"Bem vindo", "Boas-vindas à loja da Bia".encode()))
+        time.sleep(1)
+        fala("Pronto: a página agora dá boas-vindas a quem chega.")
+    elif "total vai sempre" in pedido:
+        usa("Navi__learn", rule="Planilhas com o total na última linha")
+        fala("Certo, Bia. Da próxima vez já sai assim.")
+    elif "gosto das planilhas" in pedido:
+        regras = pathlib.Path(depois_de("--system-prompt-file")).read_text(encoding="utf-8")
+        fala("O total na última linha." if "Planilhas com o total na última linha" in regras else "Ainda não sei.")
     elif "discutirem" in pedido:
         usa("Equipe__discuss", topic="Clube de assinatura da loja: plano mensal ou anual?", who=["claude-code", "gemini"], rounds=2)
         fala("Os dois concordam: **mensal para quem chega, anual para quem já comprou**. Eu começaria assim.")
