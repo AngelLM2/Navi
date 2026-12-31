@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 
 /// What was in a file, and where it goes back to.
 #[derive(Debug, Default)]
-pub(crate) struct Kept<T> {
+pub struct Kept<T> {
     pub value: T,
     /// Nothing when the file is there but could not be read: then it is not written over.
     pub path: Option<PathBuf>,
@@ -18,7 +18,7 @@ pub(crate) struct Kept<T> {
     pub trouble: Option<String>,
 }
 
-pub(crate) fn open<T: DeserializeOwned + Default>(path: Option<PathBuf>) -> Kept<T> {
+pub fn open<T: DeserializeOwned + Default>(path: Option<PathBuf>) -> Kept<T> {
     let Some(path) = path else { return Kept::default() };
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     // An antivirus may hold it for a moment.
@@ -57,12 +57,12 @@ pub(crate) fn open<T: DeserializeOwned + Default>(path: Option<PathBuf>) -> Kept
     }
 }
 
-pub(crate) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     write(path, &serde_json::to_string_pretty(value).map_err(io::Error::other)?)
 }
 
 /// Written beside and then put in place: a crash in the middle leaves the old file whole.
-pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
+pub fn write(path: &Path, text: &str) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -77,12 +77,12 @@ pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// What a thread that failed left behind is still good to read.
-pub(crate) fn lock<T>(mutex: &sync::Mutex<T>) -> sync::MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &sync::Mutex<T>) -> sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(sync::PoisonError::into_inner)
 }
 
 /// In small letters, without accents or marks, for what is said to match what is written.
-pub(crate) fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let letters: String = text
         .to_lowercase()
         .chars()

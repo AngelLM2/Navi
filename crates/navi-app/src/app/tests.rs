@@ -363,6 +363,9 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     until("the warning", || window.get_asking_permission()).await;
     let card = window.get_permission();
     assert_eq!((card.danger.as_str(), card.always.as_str()), ("Vai apertar “Enviar”.", ""));
+    // Anybody in the room, or a video, can call it: that is not who says yes to this.
+    app.heard_in_a_call("pode sim");
+    assert!(window.get_asking_permission() && window.get_notice().contains("Isto é sério"));
     window.invoke_refuse();
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("did not allow"), "{asked}");
@@ -538,6 +541,34 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     let first = app.talk().exchanges.row_data(0).expect("the routine");
     assert_eq!(first.blocks.row_data(0).expect("a line").plain, "Abrir Nada Disso");
     assert_eq!(first.blocks.row_count(), 2, "and that it could not");
+
+    // What the voice wrote wrong and the person put right is learned; a change of mind is not.
+    window.invoke_new_conversation();
+    app.settings.borrow_mut().voice.ask_at_once = false;
+    app.heard("abre o cloud code e o tracer na terça");
+    assert_eq!(window.get_question(), "abre o Claude Code e o tracer na terça", "some it knew already");
+    window.invoke_ask("abre o Claude Code e o Traycer na sexta".into());
+    answers("Abri.");
+    until("the end", || window.get_phase() == Phase::Done).await;
+    let words = window.get_memory().words;
+    assert_eq!(words.iter().map(|word| word.meant.to_string()).collect::<Vec<_>>(), ["Traycer"]);
+    let line = last(&app).blocks.iter().last().expect("a line");
+    assert_eq!((line.plain.as_str(), line.language.as_str()), ("Aprendi: “tracer” é “Traycer”", "Voz"));
+    app.heard("o tracer");
+    assert_eq!(window.get_question(), "o Traycer");
+    window.set_question("".into());
+
+    // Called by its name, it asks at once, does one thing at a time, and stops when it is told to.
+    assert!(!window.get_voice().wake.on && !app.ears_are_open(), "only if the person turns it on");
+    app.heard_in_a_call("para");
+    app.heard_in_a_call("conte uma história do cloud code");
+    let (asked, _socket) = provider.next();
+    assert!(asked.contains("conte uma história do Claude Code"), "{asked}");
+    app.heard_in_a_call("abre o Spotify");
+    assert!(window.get_notice().contains("outro pedido"), "{}", window.get_notice());
+    app.heard_in_a_call("Para!");
+    assert_eq!(window.get_phase(), Phase::Rest);
+    app.settings.borrow_mut().voice.ask_at_once = true;
 
     // A question is answered out loud too.
     window.invoke_new_conversation();
@@ -783,6 +814,22 @@ async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::
     window.invoke_stop();
     until("what it had done", || last(&app).blocks.iter().any(|block| block.kind == BlockKind::Changes)).await;
     assert_eq!(changes().files.row_data(0).expect("a file").how, "novo");
+
+    // Corrected, it keeps the rule for the next times in this project.
+    window.invoke_ask("sempre com aspas simples".into());
+    let (_, mut socket) = provider.next();
+    begin(&mut socket);
+    piece(&mut socket, "Certo.\\nLEARNED: Use aspas simples", true);
+    until("the end", || window.get_phase() == Phase::Done).await;
+    let lesson = window.get_memory().lessons.row_data(0).expect("a lesson");
+    assert_eq!((lesson.text.as_str(), lesson.about.as_str()), ("Use aspas simples", "loja"));
+    let tool = last(&app).blocks.iter().find(|block| block.kind == BlockKind::Tool && block.plain.contains("Aprendi"));
+    assert!(tool.is_some() && !app.talk().conversation.borrow().last().expect("it").text().contains("LEARNED"));
+    window.invoke_new_conversation();
+    window.invoke_ask("e agora?".into());
+    let (asked, _socket) = provider.next();
+    assert!(asked.contains("Use aspas simples") && asked.contains("smallest change"), "{asked}");
+    window.invoke_stop();
     app.settings.borrow_mut().trust = navi_core::tools::Trust::Ask;
 
     // From a conversation about anything, work begins beside it.
@@ -804,8 +851,32 @@ async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::
     let of_the_work = |asked: &&(String, TcpStream)| asked.0.contains("Projeto__read_file");
     assert!(asked.borrow().iter().find(of_the_work).is_some_and(|(asked, _)| asked.contains("arrume o rodapé")));
     assert_eq!(work().state, WorkState::Goes);
+
+    // Closed in the middle of it, what it had changed is there when Navi opens again, and can be undone.
+    let mut sockets = asked.take();
+    let at = sockets.iter().position(|(asked, _)| asked.contains("Projeto__read_file")).expect("the work");
+    app.settings.borrow_mut().trust = navi_core::tools::Trust::Full;
+    uses(&mut sockets[at].1, "Projeto__write_file", "{\"path\":\"rodape.txt\",\"text\":\"x\"}");
+    let _answering = provider.next_alive().await;
     app.stop_all();
-    assert!(!app.is_at_work());
+    assert!(!app.is_at_work() && window.get_works().row_count() == 1);
+    assert!(shop.join("rodape.txt").exists());
+    app.pick_up_works();
+    until("the work that was cut", || window.get_works().iter().any(|work| work.state == WorkState::Done)).await;
+    window.invoke_open_work(0);
+    assert!(last(&app).question.contains("loja que parou no meio"), "{}", last(&app).question);
+    assert_eq!(changes().files.row_data(0).expect("a file").path, "rodape.txt");
+    window.invoke_put_back(0, changes().part, -1);
+    assert!(!shop.join("rodape.txt").exists());
+
+    // What was kept of it lives as long as the conversation.
+    let kept = app.folder.join("trabalhos");
+    let count = || std::fs::read_dir(&kept).map_or(0, Iterator::count);
+    window.invoke_new_conversation();
+    app.stop_all();
+    assert!(count() > 0);
+    window.invoke_clear_history();
+    until("nothing is left", || count() == 0).await;
 }
 
 /// The one that answers is over its limit, and another of the person's is there.

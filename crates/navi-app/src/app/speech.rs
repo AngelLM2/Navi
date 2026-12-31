@@ -11,8 +11,9 @@ use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
+use super::keeps::lock;
 use super::{App, Transcriber};
-use crate::ear::{MODELS, Microphone, VoiceModel};
+use crate::ear::{MODELS, Microphone, Said, VoiceModel};
 use crate::ui::{Speech, VoiceModelView, VoiceView};
 
 /// As the settings keep them, and as the person reads them.
@@ -31,6 +32,10 @@ pub(super) struct Voice {
     coming: RefCell<Option<(&'static str, AbortHandle)>>,
     progress: Cell<f32>,
     problem: RefCell<String>,
+    /// What it wrote in the box and was not sent yet.
+    wrote: RefCell<String>,
+    /// What was learned from how the person put it right, to be said with the answer.
+    pub learned: RefCell<Option<String>>,
 }
 
 impl Voice {
@@ -46,6 +51,8 @@ impl Voice {
             coming: RefCell::default(),
             progress: Cell::default(),
             problem: RefCell::default(),
+            wrote: RefCell::default(),
+            learned: RefCell::default(),
         }
     }
 
@@ -89,9 +96,52 @@ impl App {
     }
 
     /// The chosen model, if it is on this computer.
-    fn voice_file(&self) -> Option<PathBuf> {
+    pub(super) fn voice_file(&self) -> Option<PathBuf> {
         let model = VoiceModel::find(&self.settings.borrow().voice.model)?;
         model.is_here(&self.voice.folder).then(|| model.path(&self.voice.folder))
+    }
+
+    fn language(&self) -> Option<String> {
+        Some(self.settings.borrow().voice.language.clone()).filter(|code| !code.is_empty())
+    }
+
+    /// The model is loaded before it is needed.
+    pub(super) fn prepare_the_voice(&self) {
+        if let Some(model) = self.voice_file() {
+            self.voice.transcriber.prepare(&model);
+        }
+    }
+
+    /// The words in a sound; nothing without a model.
+    pub(super) fn write_down(
+        &self,
+        samples: Vec<f32>,
+    ) -> Option<impl Future<Output = Result<String, String>> + Send + use<>> {
+        let (model, language) = (self.voice_file()?, self.language());
+        let transcriber = self.voice.transcriber.clone();
+        Some(async move { transcriber.transcribe(&model, samples, language.as_deref()).await })
+    }
+
+    /// What somebody asked after calling it by its name, if they did.
+    pub(super) fn read_a_call(
+        &self,
+        said: Said,
+    ) -> Option<impl Future<Output = Result<Option<String>, String>> + Send + use<>> {
+        let (model, language) = (self.voice_file()?, self.language());
+        let transcriber = self.voice.transcriber.clone();
+        let call = self.wake.call();
+        Some(async move { transcriber.asked(&model, &call, &said, language.as_deref()).await })
+    }
+
+    /// Another time of speaking begins: what comes late from the one before does not count.
+    pub(super) fn next_turn(&self) -> u64 {
+        let turn = self.voice.turn.get() + 1;
+        self.voice.turn.set(turn);
+        turn
+    }
+
+    pub(super) fn is_turn(&self, turn: u64) -> bool {
+        self.voice.turn.get() == turn
     }
 
     pub(super) fn can_speak(&self) -> bool {
@@ -106,8 +156,8 @@ impl App {
         if self.window.get_speech() != Speech::None || busy {
             return;
         }
-        let turn = self.voice.turn.get() + 1;
-        self.voice.turn.set(turn);
+        let turn = self.next_turn();
+        self.wake.rest(true);
         self.window.set_level(0.0);
         self.corner.window.set_level(0.0);
         self.corner.window.set_listening(true);
@@ -142,7 +192,11 @@ impl App {
     }
 
     pub(super) fn stop_listening(self: &Rc<Self>) {
+        if self.wake.is_taking() {
+            return self.wake.enough();
+        }
         self.voice.level.stop();
+        self.wake.rest(false);
         self.corner.window.set_listening(false);
         let (Some(microphone), Some(model)) = (self.voice.microphone.take(), self.voice_file()) else {
             // It had not opened yet: nothing was heard.
@@ -151,8 +205,7 @@ impl App {
         };
         self.window.set_speech(Speech::Writing);
         let turn = self.voice.turn.get();
-        let transcriber = self.voice.transcriber.clone();
-        let language = Some(self.settings.borrow().voice.language.clone()).filter(|code| !code.is_empty());
+        let (transcriber, language) = (self.voice.transcriber.clone(), self.language());
         let handle = self.runtime.handle().clone();
         let writing = async move {
             let heard = handle.spawn_blocking(move || microphone.finish()).await;
@@ -171,7 +224,28 @@ impl App {
         });
     }
 
+    /// The person put right what the voice had written, before sending it.
+    pub(super) fn learn_from_the_voice(&self, sent: &str) {
+        let wrote = self.voice.wrote.take();
+        if wrote.is_empty() || !self.settings.borrow().memory {
+            return;
+        }
+        let learned = lock(&self.lessons).compare(&wrote, sent);
+        if !learned.is_empty() {
+            let names = learned.iter().map(|word| format!("“{}” é “{}”", word.heard, word.meant));
+            self.voice.learned.replace(Some(names.collect::<Vec<_>>().join(", ")));
+        }
+    }
+
     pub(super) fn heard(self: &Rc<Self>, said: &str) {
+        let at_once = self.settings.borrow().voice.ask_at_once;
+        self.take_down(said, at_once);
+    }
+
+    /// What was said is an answer to what Navi asked, or a question for it: asked `at_once`, or left to be
+    /// read first.
+    pub(super) fn take_down(self: &Rc<Self>, said: &str, at_once: bool) {
+        let said = &lock(&self.lessons).put_right(said);
         self.window.set_speech(Speech::None);
         self.window.set_notice(SharedString::new());
         if self.talk().question.borrow().is_some() {
@@ -180,7 +254,7 @@ impl App {
                 None => self.window.set_notice(format!("Ouvi “{said}”. Diga sim ou não.").into()),
             };
         }
-        let asks_now = self.settings.borrow().voice.ask_at_once && self.window.get_ready();
+        let asks_now = at_once && self.window.get_ready();
         // To be read before it is sent, it has to be seen.
         if self.is_a_pet_now() && !asks_now {
             self.show();
@@ -190,6 +264,7 @@ impl App {
         let whole = if typed.trim().is_empty() { said.to_owned() } else { format!("{} {said}", typed.trim_end()) };
         self.window.set_question(whole.as_str().into());
         self.window.invoke_focus_question();
+        self.voice.wrote.replace(if asks_now { String::new() } else { whole.clone() });
         if asks_now {
             self.window.set_in_settings(false);
             self.ask(&whole);
@@ -207,6 +282,8 @@ impl App {
 
     fn close_microphone(&self) {
         self.voice.level.stop();
+        self.wake.never_mind();
+        self.wake.rest(false);
         self.corner.window.set_listening(false);
         self.voice.hold.stop();
         self.voice.microphone.take();
@@ -268,7 +345,7 @@ impl App {
     fn choose_voice(self: &Rc<Self>, id: &str) {
         self.settings.borrow_mut().voice.model = id.to_owned();
         self.settings_changed();
-        self.show_voice();
+        self.settle_ears();
     }
 
     fn remove_voice(self: &Rc<Self>, id: &str) {
@@ -279,11 +356,12 @@ impl App {
             Ok(()) => String::new(),
             Err(error) => format!("Não consegui apagar agora, tente daqui a alguns minutos: {error}"),
         });
-        self.show_voice();
+        self.settle_ears();
     }
 
     pub(super) fn show_voice(&self) {
         self.window.set_can_speak(self.voice_file().is_some());
+        self.corner.window.set_hears(self.ears_are_open());
         let settings = self.settings.borrow();
         let coming = self.voice.coming.borrow().as_ref().map(|(id, _)| *id);
         let models = MODELS.iter().map(|model| VoiceModelView {
@@ -301,6 +379,7 @@ impl App {
             language: LANGUAGES.iter().position(|(code, _)| *code == settings.voice.language).unwrap_or(0) as i32,
             ask_at_once: settings.voice.ask_at_once,
             problem: self.voice.problem.borrow().as_str().into(),
+            wake: self.wake_view(),
         });
     }
 }

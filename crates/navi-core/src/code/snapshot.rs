@@ -2,7 +2,7 @@
 //! any folder, with or without Git, and never touches the person's own Git.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -24,6 +24,7 @@ const LEFT_OUT_MOST: usize = 2000;
 /// A file written this close to when it was looked at may change again without its time changing.
 const TOO_CLOSE: Duration = Duration::from_secs(2);
 const LIST: &str = "mudancas.json";
+const NOTE: &str = "json";
 
 /// What others make and nobody edits, even where no `.gitignore` says so.
 const MADE_BY_OTHERS: &[&str] = &[
@@ -63,7 +64,7 @@ pub(crate) fn name_in(folder: &Path, path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Seen {
     size: u64,
     modified: Option<SystemTime>,
@@ -75,6 +76,11 @@ struct Seen {
 struct Look {
     files: BTreeMap<String, Seen>,
     folders: BTreeSet<String>,
+}
+
+/// Some programs leave files from before 1970, which is no time at all.
+fn when(about: &Metadata) -> Option<SystemTime> {
+    about.modified().ok().filter(|time| *time >= SystemTime::UNIX_EPOCH)
 }
 
 fn look(folder: &Path) -> Result<Look, String> {
@@ -97,7 +103,7 @@ fn look(folder: &Path) -> Result<Look, String> {
         {
             let only_watched = about.len() > LARGEST;
             bytes += if only_watched { 0 } else { about.len() };
-            found.files.insert(name, Seen { size: about.len(), modified: about.modified().ok(), only_watched });
+            found.files.insert(name, Seen { size: about.len(), modified: when(&about), only_watched });
             if found.files.len() > MOST_FILES || bytes > MOST_BYTES {
                 return Err(
                     "Esta pasta tem coisa demais para eu guardar como ela era antes. Escolha só a pasta do projeto."
@@ -120,21 +126,21 @@ fn look(folder: &Path) -> Result<Look, String> {
         {
             let Some(left) = room.checked_sub(1) else { break };
             room = left;
-            found.files.insert(name, Seen { size: about.len(), modified: about.modified().ok(), only_watched: true });
+            found.files.insert(name, Seen { size: about.len(), modified: when(&about), only_watched: true });
         }
     }
     Ok(found)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
     seen: Seen,
     /// Where it begins in the pack, and how long it is there.
     at: Option<(u64, u64)>,
 }
 
-/// The folder as it was, in one file of Navi's own.
-#[derive(Debug)]
+/// The folder as it was, in one file of Navi's own, and beside it what there is in that file.
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     folder: PathBuf,
     pack: PathBuf,
@@ -177,6 +183,25 @@ struct Difference {
 impl Snapshot {
     /// Reads the whole folder: not to be called where a window waits.
     pub fn take(folder: &Path, pack: &Path) -> Result<Self, String> {
+        let taken = Self::read(folder, pack)?;
+        taken.note();
+        Ok(taken)
+    }
+
+    /// For the day the computer is turned off in the middle of the work. Without it, the work can be undone
+    /// for as long as Navi is open.
+    fn note(&self) {
+        if let Ok(text) = serde_json::to_string(self) {
+            let _ = store::write(&self.pack.with_extension(NOTE), &text);
+        }
+    }
+
+    /// One whose work nobody saw the end of.
+    pub fn left(pack: &Path) -> Option<Self> {
+        serde_json::from_str(&fs::read_to_string(pack.with_extension(NOTE)).ok()?).ok()
+    }
+
+    fn read(folder: &Path, pack: &Path) -> Result<Self, String> {
         let trouble = |error: io::Error| format!("Não consegui guardar como a pasta era antes: {error}");
         let taken = SystemTime::now();
         let look = look(folder)?;
@@ -206,9 +231,11 @@ impl Snapshot {
     /// The same of a copy of the folder, made at `copy`, for work that goes on beside another's. Nothing
     /// reaches the folder itself until the person says.
     pub fn take_in_a_copy(folder: &Path, pack: &Path, copy: &Path) -> Result<Self, String> {
-        let there = Self::take(folder, pack)?;
+        let there = Self::read(folder, pack)?;
         there.copy_to(copy)?;
-        Ok(Self { copy_of: Some(folder.to_owned()), ..Self::take(copy, pack)? })
+        let taken = Self { copy_of: Some(folder.to_owned()), ..Self::read(copy, pack)? };
+        taken.note();
+        Ok(taken)
     }
 
     /// Where the work is done.
@@ -331,6 +358,7 @@ impl Snapshot {
     /// The pack goes away, and the copy with it.
     pub fn forget(&self) {
         let _ = fs::remove_file(&self.pack);
+        let _ = fs::remove_file(self.pack.with_extension(NOTE));
         if self.copy_of.is_some() {
             let _ = fs::remove_dir_all(&self.folder);
         }
@@ -392,6 +420,11 @@ impl Changes {
 
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    /// Where the files are kept as they were, and as they are.
+    pub fn store(&self) -> &Path {
+        &self.store
     }
 
     /// Lines that came and went, in what was not undone.
@@ -636,6 +669,25 @@ mod tests {
         assert_eq!(left.iter().map(|left| left.path.as_str()).collect::<Vec<_>>(), ["css/tema.css"]);
         assert_eq!(room.read("site/index.html").as_deref(), Some("da cópia\n"));
         assert_eq!(room.read("site/css/tema.css").as_deref(), Some("body { color: green }\r\n"));
+    }
+
+    #[test]
+    fn work_that_nobody_saw_the_end_of_can_still_be_undone() {
+        let room = Room::new();
+        let pack = room.at("navi/antes.pack");
+        assert!(Snapshot::left(&pack).is_none());
+        drop(room.take());
+        room.write("site/index.html", "pela metade");
+        let mut changes = Snapshot::left(&pack).expect("noted").finish(&room.at("navi/4")).expect("finished");
+        assert!(!pack.exists() && Snapshot::left(&pack).is_none());
+        assert_eq!((changes.files.len(), changes.undo(None).len()), (1, 0));
+        assert_eq!(room.read("site/index.html").as_deref(), Some("<h1>Oi</h1>\n<p>um</p>\n"));
+
+        let copy = room.at("copia");
+        drop(Snapshot::take_in_a_copy(&room.at("site"), &pack, &copy).expect("taken"));
+        room.write("copia/index.html", "na cópia");
+        let changes = Snapshot::left(&pack).expect("noted").finish(&room.at("navi/5")).expect("finished");
+        assert!(changes.waits && changes.folder == room.at("site") && !copy.exists());
     }
 
     #[test]

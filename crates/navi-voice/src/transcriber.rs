@@ -10,6 +10,10 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use transcribe_cpp::{Model, RunOptions, Session, SessionOptions, TranscriptStyle};
 
+use crate::attention::Said;
+use crate::call::Call;
+use crate::sound;
+
 /// After this long unused, the memory goes back to the computer.
 const REST: Duration = Duration::from_secs(180);
 
@@ -78,6 +82,29 @@ impl Transcriber {
             return Err(gone());
         }
         wait.await.map_err(|_| gone())?
+    }
+
+    /// What was asked in a call, without the name; nothing if it was not a call. A sound just like theirs
+    /// is enough: a name by itself is what models write worst.
+    pub async fn asked(
+        &self,
+        model: &Path,
+        call: &Call,
+        said: &Said,
+        language: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let all = self.transcribe(model, said.samples.clone(), language).await?;
+        if let Some(asked) = call.after_it(&all) {
+            return Ok(Some(asked.to_owned()));
+        }
+        if !said.surely || call.is_someone_else(&all) {
+            return Ok(None);
+        }
+        let after = said.samples.get(said.name..).unwrap_or_default();
+        if !sound::has_sound(after) {
+            return Ok(Some(String::new()));
+        }
+        self.transcribe(model, after.to_vec(), language).await.map(Some)
     }
 }
 

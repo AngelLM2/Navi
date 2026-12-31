@@ -1,5 +1,6 @@
 //! The conversations that ended, each in a file on this computer: what was said, never the pictures.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
@@ -108,6 +109,16 @@ pub fn list(folder: &Path, looking_for: &str) -> Vec<Saved> {
 
 pub fn open(folder: &Path, id: &str) -> Option<Saved> {
     serde_json::from_str(&fs::read_to_string(file(folder, id)?).ok()?).ok()
+}
+
+/// Where what some work changed is kept, for all the conversations that have any.
+pub fn stores(folder: &Path) -> BTreeSet<PathBuf> {
+    let changed = |part: &Part| match part {
+        Part::Changed(changes) => Some(changes.store().to_owned()),
+        _ => None,
+    };
+    let all = list(folder, "");
+    all.iter().flat_map(|saved| &saved.exchanges).flat_map(|said| &said.answer).filter_map(changed).collect()
 }
 
 pub fn remove(folder: &Path, id: &str) -> io::Result<()> {

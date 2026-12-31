@@ -1,4 +1,4 @@
-//! Listening, only between a press and a release.
+//! The system's microphone, and listening only between a press and a release.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -56,9 +56,21 @@ impl Microphone {
         let heard = Arc::new(Heard::default());
         let (close, closed) = mpsc::channel::<()>();
         let (opened, opening) = mpsc::channel();
-        let ears = heard.clone();
+        let (ears, failed) = (heard.clone(), heard.clone());
+        let mut most = usize::MAX;
+        let hears = move |sounds: &[f32], rate: u32| {
+            most = most.min(LONGEST_SECONDS * rate as usize);
+            let mut samples = ears.samples.lock().unwrap_or_else(PoisonError::into_inner);
+            if samples.len() < most {
+                samples.extend_from_slice(sounds);
+                ears.level.store(sound::loudness(sounds).to_bits(), Ordering::Relaxed);
+            }
+        };
+        let fails = move |error| {
+            failed.failure.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(error);
+        };
         // A stream stays in the thread that made it.
-        let thread = std::thread::spawn(move || match listen(&ears) {
+        let thread = std::thread::spawn(move || match listen(hears, fails) {
             Ok((stream, rate)) => {
                 // It fails only if nobody waits any more, and then `closed` ends too.
                 let _ = opened.send(Ok(rate));
@@ -103,30 +115,30 @@ impl Drop for Microphone {
     }
 }
 
-fn listen(heard: &Arc<Heard>) -> Result<(cpal::Stream, u32), MicrophoneError> {
+/// Opens it: `hears` gets the sound as it comes, one channel, and its rate; `fails`, why it stopped.
+pub(crate) fn listen(
+    mut hears: impl FnMut(&[f32], u32) + Send + 'static,
+    fails: impl Fn(MicrophoneError) + Send + 'static,
+) -> Result<(cpal::Stream, u32), MicrophoneError> {
     let device = cpal::default_host().default_input_device().ok_or(MicrophoneError::None)?;
     let config = device.default_input_config()?;
     let channels = usize::from(config.channels()).max(1);
     let rate = config.sample_rate();
     let format = config.sample_format();
-    let most = LONGEST_SECONDS * rate as usize;
     let hears = |read: fn(&Data, usize, &mut Vec<f32>)| {
-        let (heard, failed) = (heard.clone(), heard.clone());
+        let mut samples = Vec::new();
         device.build_input_stream_raw(
             config.into(),
             format,
             move |data: &Data, _: &_| {
-                let mut samples = heard.samples.lock().unwrap_or_else(PoisonError::into_inner);
-                let before = samples.len();
-                if before < most {
-                    read(data, channels, &mut samples);
-                    heard.level.store(sound::loudness(&samples[before..]).to_bits(), Ordering::Relaxed);
-                }
+                samples.clear();
+                read(data, channels, &mut samples);
+                hears(&samples, rate);
             },
             move |error: cpal::Error| {
                 // These are only hiccups: it goes on listening.
                 if !matches!(error.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged) {
-                    failed.failure.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(error.into());
+                    fails(error.into());
                 }
             },
             None,

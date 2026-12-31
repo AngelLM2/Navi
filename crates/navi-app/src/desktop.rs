@@ -64,6 +64,10 @@ mod system {
 
     pub fn give_front(_front: Front) {}
 
+    pub fn is_locked() -> bool {
+        false
+    }
+
     /// Nothing: it cannot, here.
     pub fn starts_with_system() -> Option<bool> {
         None
@@ -89,6 +93,9 @@ mod system {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
     use windows::Win32::System::Registry::{
         HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    };
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -214,6 +221,20 @@ mod system {
         done.ok().map_err(|error| error.message())
     }
 
+    /// Nobody can be told from anybody else: the computer is locked, or asks for a password.
+    pub fn is_locked() -> bool {
+        // Programs may not open the desktop that has the keyboard then.
+        // SAFETY: it only asks for a handle, which is closed right below and goes nowhere else.
+        match unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) } {
+            Ok(desktop) => {
+                // SAFETY: the handle that was just opened. There is nothing to do if it does not close.
+                let _ = unsafe { CloseDesktop(desktop) };
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
     /// Windows' "Animation effects".
     pub fn motion() -> bool {
         let mut on = BOOL(1);
@@ -231,6 +252,6 @@ mod system {
 }
 
 pub use system::{
-    front, give_front, in_taskbar, motion, place, place_at, show_quietly, start_with_system, starts_with_system,
-    undress,
+    front, give_front, in_taskbar, is_locked, motion, place, place_at, show_quietly, start_with_system,
+    starts_with_system, undress,
 };

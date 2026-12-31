@@ -382,7 +382,10 @@ impl Hands for WindowsHands {
 
     fn open(&mut self, what: &str) -> Result<(), String> {
         let is_page = what.starts_with("https://") || what.starts_with("http://");
-        if !is_page && !what.starts_with(r"shell:AppsFolder\") && !Path::new(what).exists() {
+        // A page of Windows' own settings: it only shows it.
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let is_settings = what.strip_prefix("ms-settings:").is_some_and(|page| page.chars().all(plain));
+        if !is_page && !is_settings && !what.starts_with(r"shell:AppsFolder\") && !Path::new(what).exists() {
             return Err(format!("“{what}” does not exist"));
         }
         // SAFETY: the texts live through the call.

@@ -3643,6 +3643,7 @@ dependencies = [
  "open",
  "png",
  "rfd",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",
@@ -3715,7 +3716,10 @@ version = "3.0.0-alpha.2"
 dependencies = [
  "cpal",
  "futures",
+ "navi-core",
  "reqwest",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.27",

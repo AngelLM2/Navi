@@ -8,6 +8,7 @@ use std::time::Duration;
 use navi_core::ai::agent;
 use navi_core::ai::conversation::{Attachment, Conversation, ToolUse, UseState};
 use navi_core::ai::prompt::{self, Told};
+use navi_core::data::base;
 use navi_core::data::history::{self, Saved};
 use navi_core::data::routines::{Routine, Routines};
 use navi_core::data::skills;
@@ -16,7 +17,9 @@ use slint::{ModelRc, SharedString, VecModel};
 
 use super::talk::Talk;
 use super::{App, News};
-use crate::ui::{Exchange, FactView, MemoryView, PastView, Phase, PlaceView, RoutineView, RoutinesView};
+use crate::ui::{
+    Exchange, FactView, LessonView, MemoryView, PastView, Phase, PlaceView, RoutineView, RoutinesView, WordView,
+};
 use crate::view;
 
 /// Between one letter and the next of a search.
@@ -58,6 +61,30 @@ impl App {
             app.tell_again();
             app.tell_kept(forgotten.err());
         }));
+        window.on_forget_lesson(self.with(|app, id: i32| {
+            let forgotten = lock(&app.lessons).remove(u32::try_from(id).unwrap_or_default());
+            app.tell_again();
+            app.tell_kept(forgotten.err());
+        }));
+        window.on_forget_word(self.with(|app, heard: SharedString| {
+            let forgotten = lock(&app.lessons).remove_word(&heard);
+            app.tell_kept(forgotten.err());
+        }));
+        window.on_set_base(self.with(|app, on: bool| {
+            app.settings.borrow_mut().base = on;
+            lock(&app.lessons).with_base = on;
+            lock(&app.places).with_base = on;
+            app.settings_changed();
+            app.tell_again();
+            app.show_keeps();
+        }));
+        window.on_open_base(self.then(|app| {
+            let file = app.folder.join("o-que-ja-veio.txt");
+            let opened = std::fs::write(&file, base::written()).and_then(|()| open::that_detached(&file));
+            if let Err(error) = opened {
+                app.window.set_notice(format!("Não consegui abrir: {error}").into());
+            }
+        }));
         window.on_set_history(self.with(|app, on: bool| {
             app.settings.borrow_mut().history = on;
             app.settings_changed();
@@ -68,6 +95,7 @@ impl App {
             for talk in app.beside.borrow().iter().chain([&app.talk()]) {
                 talk.conversation.borrow_mut().file_deleted();
             }
+            app.tidy_works();
             app.tell_kept(cleared.err());
         }));
         window.on_history_opened(self.then(|app| app.show_past("")));
@@ -82,6 +110,7 @@ impl App {
                     talk.conversation.borrow_mut().file_deleted();
                 }
             }
+            app.tidy_works();
             app.show_past("");
         }));
         window.on_run_routine(self.with(|app, name: SharedString| {
@@ -152,7 +181,25 @@ impl App {
             .list()
             .map(|place| PlaceView { name: place.name.as_str().into(), notes: place.notes.replace('\n', " ").into() })
             .collect();
+        let learned = lock(&self.lessons);
+        let lessons = learned.list().iter().map(|lesson| LessonView {
+            id: lesson.id as i32,
+            text: lesson.text.as_str().into(),
+            about: lesson.about.as_str().into(),
+        });
+        let words = learned
+            .words()
+            .iter()
+            .map(|word| WordView { heard: word.heard.as_str().into(), meant: word.meant.as_str().into() });
+        let (rules, known) = base::size();
         self.window.set_memory(MemoryView {
+            lessons: ModelRc::new(VecModel::from_iter(lessons)),
+            words: ModelRc::new(VecModel::from_iter(words)),
+            base: settings.base,
+            base_note: format!(
+                "{rules} regras de como fazer bem feito, e como mexer em {known} apps e sites. O que você corrigir vence."
+            )
+            .into(),
             places: ModelRc::new(VecModel::from(places)),
             on: settings.memory,
             facts: ModelRc::new(VecModel::from(facts)),
@@ -174,6 +221,20 @@ impl App {
             .set_routines(RoutinesView { routines: ModelRc::new(VecModel::from(routines)), problem: problem.into() });
     }
 
+    /// The person corrected whoever works in a project: the rule stays for the next times, there.
+    pub(super) fn learned_in(&self, talk: &Rc<Talk>, project: &str, rule: &str) {
+        if self.settings.borrow().memory && lock(&self.lessons).learn(rule, project, None).is_ok() {
+            Self::say_it_learned(talk, rule, project);
+        }
+    }
+
+    /// Nothing is learned without showing in the conversation.
+    pub(super) fn say_it_learned(talk: &Rc<Talk>, what: &str, from: &str) {
+        let line =
+            ToolUse { title: format!("Aprendi: {what}"), server: from.to_owned(), ..ToolUse::new(UseState::Done) };
+        talk.conversation.borrow_mut().tool_started(line);
+    }
+
     // ---- what the model is told at the beginning ----
 
     pub(super) fn told(&self) -> String {
@@ -181,6 +242,7 @@ impl App {
         prompt::system(&Told {
             day: view::today(),
             facts: if settings.memory { lock(&self.memory).told() } else { String::new() },
+            lessons: if settings.memory { lock(&self.lessons).told() } else { String::new() },
             skills: skills::told(&skills::all(Some(&self.skills_folder()))),
             routines: lock(&self.routines).told(),
             alone: settings.trust == Trust::Full,

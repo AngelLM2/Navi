@@ -1,6 +1,7 @@
 //! What was said and done. The window shows it, and the provider gets it back at each question.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use genai::chat::{ChatMessage, ContentPart, MessageContent};
 use serde::{Deserialize, Serialize};
@@ -230,6 +231,15 @@ impl Conversation {
                 tool.state = UseState::Failed;
             }
         }
+    }
+
+    /// Where what was changed in it, in projects, is kept.
+    pub fn stores(&self) -> Vec<PathBuf> {
+        let changed = |part: &Part| match part {
+            Part::Changed(changes) => Some(changes.store().to_owned()),
+            Part::Text(_) | Part::Tool(_) | Part::Said { .. } => None,
+        };
+        self.exchanges.iter().flat_map(|exchange| &exchange.answer).filter_map(changed).collect()
     }
 
     /// What is kept of it on this computer; nothing while nothing was answered.

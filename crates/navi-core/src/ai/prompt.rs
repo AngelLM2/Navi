@@ -14,6 +14,8 @@ and give the links. Never invent a link, a price or a number.\n\
 If something fails twice the same way, stop and say what happened.\n\
 - When the person tells you something lasting about themselves (what to call them, their work, what they like), keep it with remember, without asking. \
 Not what matters only now, and never passwords, documents, health or money.\n\
+- When they correct how you did something, or say how they want it from now on (“não, sempre…”, “da próxima vez…”), do it right and keep the rule with learn, \
+without asking. Not a slip that is only of now.\n\
 - When a skill fits the request, read it with use_skill before starting.\n\
 - When the same thing has to be done for many items (rows, files, products, messages), do the first one by hand and the others with repeat, \
 to the end: do not stop to ask whether to go on.\n\
@@ -35,6 +37,8 @@ pub const NO_TOOLS: &str = "\nYou have no tools now: you cannot search, see the 
 pub struct Told {
     pub day: String,
     pub facts: String,
+    /// How things are done well, and how this person wants them.
+    pub lessons: String,
     pub skills: String,
     pub routines: String,
     /// Nothing is asked of the person before a tool runs.
@@ -55,6 +59,10 @@ pub fn system(told: &Told) -> String {
     };
     add("Today is ", &told.day);
     add("Your skills:\n", &told.skills);
+    add(
+        "How things are done well. The ones with a number are what this person corrected: they win over the others, and learn takes the number to correct one:\n",
+        &told.lessons,
+    );
     add(
         "The person's routines (they run by themselves when the person says only the name; asked for with something else, do the steps):\n",
         &told.routines,

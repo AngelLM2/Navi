@@ -4,6 +4,7 @@ import { Palette } from "std-widgets.slint";
 import { Look, Metrics, Theme } from "theme.slint";
 import { Mascot, Mood } from "mascot.slint";
 import { Waves } from "controls.slint";
+import { Icon, Icons } from "icons.slint";
 
 // The z of someone asleep, one after the other.
 component Dream inherits Rectangle {
@@ -56,6 +57,7 @@ export component PetWindow inherits Window {
     in property <bool> serious;             // it needs the person
     in property <bool> at-left;             // of the screen: the balloon goes to the other side
     in property <bool> alone;               // it asks nothing before doing things
+    in property <bool> hears;               // its microphone is open, for whoever calls it
     in property <bool> seen: true;          // hidden, nothing in it moves
 
     callback open;
@@ -166,6 +168,23 @@ export component PetWindow inherits Window {
         border-width: 2px;
         border-color: Theme.bg;
         background: Theme.alert;
+    }
+
+    // Nor is a microphone that is open.
+    if root.hears: Rectangle {
+        x: root.at-left ? face.x + face.width - self.width + 2px : face.x - 2px;
+        y: face.y + face.height - self.height + 4px;
+        width: max(18px, 24px * root.unit);
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+        Icon {
+            size: parent.width * 0.6;
+            source: Icons.mic;
+            color: Theme.accent;
+        }
     }
 
     area := TouchArea {

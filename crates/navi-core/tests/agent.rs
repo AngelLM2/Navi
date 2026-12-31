@@ -132,7 +132,7 @@ async fn run_trusting(
             Event::ToolStarted(tool) => states.push(tool.state),
             Event::ToolEnded(_, state) => states.push(state),
             Event::Handed { why, model } => questions.push(format!("{why}: {model}")),
-            Event::Outside | Event::ToolDoing(..) | Event::Said { .. } | Event::Changed(_) => {}
+            Event::Outside | Event::ToolDoing(..) | Event::Said { .. } | Event::Changed(_) | Event::Learned(_) => {}
         }
     }
     let result = answering.await.expect("no panic");
@@ -317,7 +317,7 @@ async fn with_two(answers: Vec<(u16, String)>, decisions: Vec<Decision>) -> (See
             }
             Event::ToolEnded(_, state) => states.push(state),
             Event::Handed { why, model } => questions.push(format!("{why}: {model}")),
-            Event::Outside | Event::ToolDoing(..) | Event::Said { .. } | Event::Changed(_) => {}
+            Event::Outside | Event::ToolDoing(..) | Event::Said { .. } | Event::Changed(_) | Event::Learned(_) => {}
         }
     }
     let result = answering.await.expect("no panic");

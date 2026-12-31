@@ -14,6 +14,7 @@ use crate::ai::chat::{ChatError, Ending, Target, without_thoughts};
 use crate::ai::conversation::{ToolUse, UseState};
 use crate::ai::program::{self, Asking, Heard, Passing, Plan, Reach};
 use crate::ai::prompt::NO_TOOLS;
+use crate::data::lessons::Lessons;
 use crate::data::places::Places;
 use crate::data::routines::Routine;
 use crate::tools::bridge::Bridge;
@@ -97,6 +98,8 @@ pub struct Work {
     pub tainted: bool,
     /// What it has noted of apps and sites.
     pub places: Arc<Mutex<Places>>,
+    /// What it learned from being corrected.
+    pub lessons: Arc<Mutex<Lessons>>,
     /// Where the program of a plan keeps the conversation, if it has all of it but the last question.
     pub thread: Option<String>,
 }
@@ -106,14 +109,17 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
     if let Some(plan) = work.target.plan.clone() {
         return by_plan(work, &plan, events).await;
     }
-    let Work { mut target, system, mut messages, toolbox, granted, trust, mut strong, tainted, places, .. } = work;
+    let Work {
+        mut target, system, mut messages, toolbox, granted, trust, mut strong, tainted, places, lessons, ..
+    } = work;
     let light = target.model.clone();
     let stronger = target.strong.clone();
     strong &= stronger.is_some();
     let client = target.client()?;
     let already = messages.len();
     let mut with_tools = !toolbox.is_empty() || stronger.is_some();
-    let mut bench = Bench::new(toolbox, granted, trust, tainted, Some(target.clone()), places, events.clone());
+    let mut bench =
+        Bench::new(toolbox, granted, trust, tainted, Some(target.clone()), (places, lessons), events.clone());
     let mut forgetful = false;
     let mut swapped = false;
     // Taking over because the other one is out is only for this answer.
@@ -228,10 +234,10 @@ fn report(
 
 /// By a program of the person's: it does the thinking and the asking for tools; the tools are Navi's.
 async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) -> Result<Report, ChatError> {
-    let Work { target, system, messages, toolbox, granted, trust, tainted, places, mut thread, .. } = work;
+    let Work { target, system, messages, toolbox, granted, trust, tainted, places, lessons, mut thread, .. } = work;
     let found = toolbox.found().clone();
     let has_tools = !toolbox.is_empty();
-    let bench = Bench::new(toolbox, granted, trust, tainted, None, places, events.clone());
+    let bench = Bench::new(toolbox, granted, trust, tainted, None, (places, lessons), events.clone());
     let outside = bench.outside.clone();
     let bench = Arc::new(tokio::sync::Mutex::new(bench));
     let trouble = |error: std::io::Error| ChatError::Other(format!("Não consegui preparar as ferramentas: {error}"));
@@ -342,9 +348,9 @@ fn transcript(messages: &[ChatMessage]) -> String {
 
 /// The steps of a routine, without an AI but for the small questions in it.
 pub async fn follow(work: Work, title: &str, routine: &Routine, events: mpsc::UnboundedSender<Event>) -> ToolOutput {
-    let Work { target, toolbox, granted, trust, tainted, places, .. } = work;
+    let Work { target, toolbox, granted, trust, tainted, places, lessons, .. } = work;
     let thinker = Some(target).filter(|target| target.plan.is_none() && !target.model.is_empty());
-    let mut bench = Bench::new(toolbox, granted, trust, tainted, thinker, places, events);
+    let mut bench = Bench::new(toolbox, granted, trust, tainted, thinker, (places, lessons), events);
     bench.run_steps(title, routine.steps.clone(), routine.items.clone()).await
 }
 

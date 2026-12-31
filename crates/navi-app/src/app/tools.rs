@@ -243,6 +243,7 @@ impl App {
             routines: self.routines.clone(),
             skills: skills::all(Some(&self.skills_folder())),
             remembers: settings.memory,
+            lessons: self.lessons.clone(),
             places: self.places.clone(),
             tables: own::tables_folder(),
         })];

@@ -53,6 +53,8 @@ pub struct Settings {
     pub browser: bool,
     /// Keeping facts about the person from one conversation to the next.
     pub memory: bool,
+    /// Using what came with Navi of apps, sites, and how things are done well.
+    pub base: bool,
     /// Keeping the conversations.
     pub history: bool,
     /// The person has asked something already: the examples are not shown any more.
@@ -143,11 +145,13 @@ pub struct Voice {
     pub language: String,
     /// Ask as soon as the key is let go, or leave the text to be read first.
     pub ask_at_once: bool,
+    /// Come when it is called by its name: the microphone stays open. Off until the person wants it.
+    pub wake: bool,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { model: String::new(), language: "pt".to_owned(), ask_at_once: true }
+        Self { model: String::new(), language: "pt".to_owned(), ask_at_once: true, wake: false }
     }
 }
 
@@ -173,6 +177,7 @@ impl Default for Settings {
             internet: true,
             browser: true,
             memory: true,
+            base: true,
             history: true,
             started: false,
             voice: Voice::default(),

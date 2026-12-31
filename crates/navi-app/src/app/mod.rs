@@ -13,6 +13,7 @@ mod talk;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod wake;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ use navi_core::ai::chat::{Abilities, ChatError, Ending};
 use navi_core::ai::conversation::{Attachment, TODAY, UseState};
 use navi_core::code::job::Done;
 use navi_core::code::projects::Projects;
+use navi_core::data::lessons::Lessons;
 use navi_core::data::memory::Memory;
 use navi_core::data::places::Places;
 use navi_core::data::routines::Routines;
@@ -114,9 +116,11 @@ struct App {
     context: RefCell<Option<Context>>,
     chosen: Cell<[bool; 2]>,
     voice: speech::Voice,
+    wake: wake::Wake,
     corner: pet::Corner,
     minds: minds::Minds,
     places: Arc<Mutex<Places>>,
+    lessons: Arc<Mutex<Lessons>>,
 }
 
 /// Opens Navi and stays until the person leaves it.
@@ -148,6 +152,7 @@ pub fn run() -> Result<(), Failure> {
     let troubles = [
         keeps::lock(&app.memory).trouble.take(),
         keeps::lock(&app.routines).trouble.take(),
+        keeps::lock(&app.lessons).trouble.take(),
         app.projects.borrow_mut().trouble.take(),
     ];
     let notices: Vec<String> =
@@ -178,6 +183,8 @@ pub fn run() -> Result<(), Failure> {
     app.meet_the_provider();
     app.look_at_plans(false);
     app.watch();
+    app.settle_ears();
+    app.pick_up_works();
     if app.rests() == Rest::Pet {
         app.make_pet();
     }
@@ -188,6 +195,7 @@ pub fn run() -> Result<(), Failure> {
         _ => app.show(),
     }
     let ended = slint::run_event_loop_until_quit();
+    app.wake.close();
     app.voice.close();
     let pages = app.pages.clone();
     // A browser that does not close in time is left to the person.
@@ -226,12 +234,15 @@ impl App {
         navi_core::ai::program::tidy(&folder.join("equipe"));
         let minds = minds::Minds::new(&folder);
         let (wanted, hears_wanted) = mpsc::unbounded_channel();
-        let places = Arc::new(Mutex::new(Places::open(Some(folder.join("lugares.json")))));
+        let mut places = Places::open(Some(folder.join("lugares.json")));
+        places.with_base = settings.base;
+        let lessons = Lessons::open(Some(folder.join("licoes.json")), settings.base);
         let app = Rc::new(Self {
             window: AppWindow::new()?,
             runtime,
             settings: RefCell::new(settings),
             voice: speech::Voice::new(&folder),
+            wake: wake::Wake::new(&folder),
             path,
             save_later: Timer::default(),
             key: RefCell::default(),
@@ -260,7 +271,8 @@ impl App {
             chosen: Cell::default(),
             corner: pet::Corner::new()?,
             minds,
-            places,
+            places: Arc::new(Mutex::new(places)),
+            lessons: Arc::new(Mutex::new(lessons)),
         });
         let window = &app.window;
         window.set_exchanges(ModelRc::from(app.talk().exchanges.clone()));
@@ -290,6 +302,7 @@ impl App {
         app.listen_to_preferences();
         app.listen_to_tools();
         app.listen_to_speech();
+        app.listen_to_wake();
         app.listen_to_keeps();
         app.listen_to_minds();
         app.listen_to_projects();
@@ -450,6 +463,7 @@ impl App {
 
     /// Out of the way: into what the person chose for it to be.
     fn hide(self: &Rc<Self>) {
+        self.give_up_learning();
         self.corner.dragged.set(self.corner.dragged.get() && self.rests() == Rest::Window);
         if self.rests() == Rest::Window {
             self.window.window().with_winit_window(|window| window.set_minimized(true));
@@ -572,6 +586,7 @@ impl App {
             return self.run_routine(&talk, question.trim(), routine);
         }
         self.internet.heard(question);
+        self.learn_from_the_voice(question);
         let [selection, picture] = self.chosen.replace([false; 2]);
         let mut attachments = Vec::new();
         if let Some(context) = self.context.borrow().as_ref()
@@ -656,6 +671,7 @@ impl App {
             strong: conversation.strong,
             tainted: conversation.tainted,
             places: if settings.memory { self.places.clone() } else { Arc::default() },
+            lessons: if settings.memory { self.lessons.clone() } else { Arc::default() },
             thread: thread.map(|thread| thread.id.clone()),
             target,
         }
@@ -759,6 +775,11 @@ impl App {
             Event::Handed { why, model } => conversation.handed(why, &model),
             Event::Outside => conversation.tainted = true,
             Event::Changed(changes) => conversation.changed(changes),
+            Event::Learned(rule) => {
+                let project = talk.project.borrow().clone().unwrap_or_default();
+                drop(conversation);
+                self.learned_in(talk, &project, &rule);
+            }
             Event::Question(question) => {
                 drop(conversation);
                 self.show_question(talk, question);
@@ -810,6 +831,9 @@ impl App {
 
     /// The end of an answer, whatever it was: how it is shown, said and kept.
     fn is_answered(self: &Rc<Self>, talk: &Rc<Talk>, problem: &str, remedy: Remedy, note: &str) {
+        if let Some(learned) = self.voice.learned.take() {
+            Self::say_it_learned(talk, &learned, "Voz");
+        }
         talk.conversation.borrow_mut().stop();
         self.show_answer(talk);
         self.set_phase(talk, if problem.is_empty() { Phase::Done } else { Phase::Failed });

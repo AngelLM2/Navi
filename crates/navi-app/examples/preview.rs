@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AppWindow, ChipView, Exchange, FactView, MemberState, MemberView, MemoryView, MeterView, MindsView, Mood,
-    OfferView, PastView, PermissionView, PetView, PetWindow, Phase, PlaceView, ProjectView, ProjectsView, Remedy,
+    AppWindow, ChipView, Exchange, FactView, LessonView, MemberState, MemberView, MemoryView, MeterView, MindsView,
+    Mood, OfferView, PastView, PermissionView, PetView, PetWindow, Phase, PlaceView, ProjectView, ProjectsView, Remedy,
     RoutineView, RoutinesView, ServerState, ServerView, SettingsView, Speech, ToolsView, VoiceModelView, VoiceView,
-    WorkState, WorkView,
+    WakeView, WordView, WorkState, WorkView,
 };
 use navi_app::view;
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
@@ -197,6 +197,10 @@ fn pets(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
     ui.set_mood(Mood::Surprised);
     ui.set_level(0.8);
     studio.picture(&folder.join("34-mascote-ouvindo.png"))?;
+    ui.set_listening(false);
+    ui.set_mood(Mood::Idle);
+    ui.set_hears(true);
+    studio.picture(&folder.join("35-mascote-atento.png"))?;
     Ok(())
 }
 
@@ -603,9 +607,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             ["Português", "English", "Español", "Automático"].map(SharedString::from),
         )),
         ask_at_once: true,
+        wake: WakeView {
+            can: true,
+            note:
+                "Para chamar sem usar as mãos. O microfone fica aberto enquanto isto estiver ligado; nada do que ele \
+                   ouve é guardado nem sai do computador."
+                    .into(),
+            ..WakeView::default()
+        },
         ..VoiceView::default()
     });
     studio.picture(&folder.join("15-ajustes-voz.png"))?;
+    let voice = ui.get_voice();
+    let wake = |on, line: &str, note: &str| WakeView {
+        on,
+        can: true,
+        line: line.into(),
+        step: if line.is_empty() { SharedString::new() } else { "3 de 4".into() },
+        note: note.into(),
+    };
+    let teaching = wake(false, "Ei, Navi, que horas são?", "Foi curto demais. Fale de novo.");
+    ui.set_level(0.7);
+    ui.set_voice(VoiceView { wake: teaching, ..voice.clone() });
+    studio.picture(&folder.join("15-ei-navi-gravando.png"))?;
+    let open = "O microfone está aberto. O Navi só compara o som com a sua gravação, aqui no computador, e joga fora. \
+                Com fone Bluetooth, a música pode perder qualidade.";
+    ui.set_voice(VoiceView { wake: wake(true, "", open), ..voice.clone() });
+    studio.picture(&folder.join("15-ei-navi-ligado.png"))?;
+    ui.set_voice(voice);
 
     ui.set_settings_tab(3);
     let server = |name: &str, summary: &str, state, note: &str| ServerView {
@@ -642,7 +671,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_settings_tab(4);
     let fact = |id, text: &str| FactView { id, text: text.into() };
     let place = |name: &str, notes: &str| PlaceView { name: name.into(), notes: notes.into() };
+    let lesson = |id, text: &str, about: &str| LessonView { id, text: text.into(), about: about.into() };
     ui.set_memory(MemoryView {
+        base: true,
+        base_note: "17 regras de como fazer bem feito, e como mexer em 25 apps e sites. O que você corrigir vence."
+            .into(),
+        lessons: ModelRc::new(VecModel::from(vec![
+            lesson(1, "Planilhas sempre com o total na última linha", ""),
+            lesson(2, "Usar aspas simples", "loja-da-bia"),
+        ])),
+        words: ModelRc::new(VecModel::from(vec![WordView { heard: "tracer".into(), meant: "Traycer".into() }])),
         places: ModelRc::new(VecModel::from(vec![
             place("SistemaLoja", "Cadastro: menu Clientes > Novo. Campos Nome, Telefone. Salvar volta para a lista."),
             place("mercadolivre.com.br", "Buscar no topo; filtro de preço à esquerda."),

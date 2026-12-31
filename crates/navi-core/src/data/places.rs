@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::data::base::BASE;
 use crate::data::store::{self, plain};
 
 const MOST: usize = 200;
@@ -22,6 +23,8 @@ pub struct Place {
 #[derive(Debug, Default)]
 pub struct Places {
     all: BTreeMap<String, Place>,
+    /// What came with Navi is used where it has no notes of its own.
+    pub with_base: bool,
     path: Option<PathBuf>,
     pub trouble: Option<String>,
 }
@@ -29,7 +32,7 @@ pub struct Places {
 impl Places {
     pub fn open(path: Option<PathBuf>) -> Self {
         let kept = store::open(path);
-        Self { all: kept.value, path: kept.path, trouble: kept.trouble }
+        Self { all: kept.value, with_base: false, path: kept.path, trouble: kept.trouble }
     }
 
     pub fn list(&self) -> impl Iterator<Item = &Place> {
@@ -53,7 +56,8 @@ impl Places {
     }
 
     pub fn of(&self, name: &str) -> Option<&Place> {
-        self.all.get(&plain(name))
+        let name = plain(name);
+        self.all.get(&name).or_else(|| if self.with_base { BASE.places.get(&name) } else { None })
     }
 
     pub fn remove(&mut self, name: &str) -> io::Result<()> {
@@ -83,5 +87,10 @@ mod tests {
         assert_eq!(again.of("BLOCO DE NOTAS").map(|place| place.notes.as_str()), Some("Salvar: ctrl+s. Novo: ctrl+n"));
         again.remove("Bloco de notas").expect("removed");
         assert!(again.of("bloco de notas").is_none());
+        assert!(again.of("youtube.com").is_none());
+        again.with_base = true;
+        assert!(again.of("youtube.com").is_some_and(|place| place.notes.contains("search_query")));
+        again.note("youtube.com", "Do meu jeito").expect("noted");
+        assert_eq!(again.of("youtube.com").map(|place| place.notes.as_str()), Some("Do meu jeito"), "its own wins");
     }
 }

@@ -15,7 +15,24 @@ export struct PlaceView {
     notes: string,
 }
 
+// A rule that the person taught by correcting it.
+export struct LessonView {
+    id: int,
+    text: string,
+    about: string,          // where it holds; empty is everywhere
+}
+
+// A name that the voice writes wrong.
+export struct WordView {
+    heard: string,
+    meant: string,
+}
+
 export struct MemoryView {
+    lessons: [LessonView],
+    words: [WordView],
+    base: bool,             // it uses what came with it
+    base-note: string,      // how much that is
     places: [PlaceView],
     on: bool,
     facts: [FactView],
@@ -23,6 +40,37 @@ export struct MemoryView {
     past: int,              // how many are kept
     most: int,              // past this, the ones not used for longer go away
     problem: string,
+}
+
+component Learned inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> about;
+    callback forget;
+    spacing: 8px;
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: Theme.ink;
+        font-size: Metrics.body-text;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.about != "": Quiet {
+        text: root.about;
+        vertical-alignment: center;
+        wrap: no-wrap;
+    }
+
+    Middle {
+        IconButton {
+            icon: Icons.trash;
+            label: "Desaprender isto";
+            clicked => {
+                root.forget();
+            }
+        }
+    }
 }
 
 export component MemoryPage inherits VerticalLayout {
@@ -34,6 +82,10 @@ export component MemoryPage inherits VerticalLayout {
     callback set-history(bool);
     callback clear-history;
     callback forget-place(string);
+    callback forget-lesson(int);
+    callback forget-word(string);
+    callback set-base(bool);
+    callback open-base;
     private property <bool> sure-facts;
     private property <bool> sure-past;
     spacing: 14px;
@@ -49,7 +101,7 @@ export component MemoryPage inherits VerticalLayout {
         }
 
         Quiet {
-            text: "Conte algo sobre você e ele guarda aqui, neste computador. O que está na lista vai junto das perguntas, para a IA que você escolheu.";
+            text: "Conte algo sobre você, ou corrija o que ele fez, e ele guarda aqui, neste computador. O que está nas listas vai junto das perguntas, para a IA que você escolheu.";
         }
     }
 
@@ -90,6 +142,61 @@ export component MemoryPage inherits VerticalLayout {
                     root.forget-all();
                 }
                 root.sure-facts = !root.sure-facts;
+            }
+        }
+    }
+
+    if root.view.on: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 12px;
+            Middle {
+                horizontal-stretch: 1;
+                Switch {
+                    text: "Usar o que já veio com o Navi";
+                    checked: root.view.base;
+                    toggled => {
+                        root.set-base(self.checked);
+                    }
+                }
+            }
+
+            Middle {
+                Button {
+                    text: "Ver";
+                    clicked => {
+                        root.open-base();
+                    }
+                }
+            }
+        }
+
+        Quiet {
+            text: root.view.base-note;
+        }
+    }
+
+    if root.view.lessons.length + root.view.words.length > 0: Quiet {
+        text: "O que aprendeu quando você corrigiu. Isto vence o que já veio com ele:";
+    }
+
+    if root.view.lessons.length + root.view.words.length > 0: Card {
+        VerticalLayout {
+            padding: 8px;
+            padding-left: 20px;
+            for lesson in root.view.lessons: Learned {
+                text: lesson.text;
+                about: lesson.about;
+                forget => {
+                    root.forget-lesson(lesson.id);
+                }
+            }
+            for word in root.view.words: Learned {
+                text: "“" + word.heard + "” é “" + word.meant + "”";
+                about: "voz";
+                forget => {
+                    root.forget-word(word.heard);
+                }
             }
         }
     }

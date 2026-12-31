@@ -3,20 +3,21 @@ import { Segmented } from "controls.slint";
 import { LooksPage, RiceView, SettingsView } from "settings/looks.slint";
 import { MemberState, MemberView, MindsPage, MindsView } from "settings/minds.slint";
 import { MeterView, OfferView } from "settings/parts.slint";
-import { VoiceModelView, VoiceView, VoicePage } from "settings/voice.slint";
+import { VoiceModelView, VoiceView, VoicePage, WakeView } from "settings/voice.slint";
 import { ServerState, ServerView, ToolsView, ToolsPage } from "settings/tools.slint";
-import { FactView, MemoryView, MemoryPage, PlaceView } from "settings/memory.slint";
+import { FactView, LessonView, MemoryView, MemoryPage, PlaceView, WordView } from "settings/memory.slint";
 import { PetView } from "settings/mascot.slint";
 import { RoutineView, RoutinesView, RoutinesPage } from "settings/routines.slint";
 
 export {
-    RiceView, SettingsView, VoiceModelView, VoiceView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
-    RoutinesView, MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PlaceView,
+    RiceView, SettingsView, VoiceModelView, VoiceView, WakeView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
+    RoutinesView, LessonView, WordView, MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PlaceView,
 }
 
 export component SettingsPage inherits VerticalLayout {
     in property <SettingsView> view;
     in property <VoiceView> voice;
+    in property <float> level;
     in property <ToolsView> tools;
     in property <MemoryView> memory;
     in property <RoutinesView> routines;
@@ -46,6 +47,9 @@ export component SettingsPage inherits VerticalLayout {
     callback cancel-download;
     callback choose-voice(string);
     callback remove-voice(string);
+    callback set-wake(bool);
+    callback learn-name;
+    callback cancel-learning;
     callback pick-language(int);
     callback set-ask-at-once(bool);
     callback look-again;
@@ -59,6 +63,10 @@ export component SettingsPage inherits VerticalLayout {
     callback set-talks(bool);
     callback set-starts(bool);
     callback forget-place(string);
+    callback forget-lesson(int);
+    callback forget-word(string);
+    callback set-base(bool);
+    callback open-base;
     callback set-computer(bool);
     callback set-internet(bool);
     callback set-browser(bool);
@@ -129,6 +137,10 @@ export component SettingsPage inherits VerticalLayout {
         remove(id) => { root.remove-voice(id); }
         pick-language(index) => { root.pick-language(index); }
         set-ask-at-once(on) => { root.set-ask-at-once(on); }
+        level: root.level;
+        set-wake(on) => { root.set-wake(on); }
+        learn-name => { root.learn-name(); }
+        cancel-learning => { root.cancel-learning(); }
     }
 
     if root.tab == 3: ToolsPage {
@@ -153,6 +165,10 @@ export component SettingsPage inherits VerticalLayout {
         set-history(on) => { root.set-history(on); }
         clear-history => { root.clear-history(); }
         forget-place(name) => { root.forget-place(name); }
+        forget-lesson(id) => { root.forget-lesson(id); }
+        forget-word(heard) => { root.forget-word(heard); }
+        set-base(on) => { root.set-base(on); }
+        open-base => { root.open-base(); }
     }
 
     if root.tab == 5: RoutinesPage {

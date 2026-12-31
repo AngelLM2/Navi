@@ -11,14 +11,15 @@ import {
 import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
 import { ProjectBar, ProjectsPage, ProjectsView, ProjectView, WorkChip, WorkState, WorkView } from "projects.slint";
 import {
-    FactView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
+    FactView, LessonView, WordView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
     ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView,
+    WakeView,
 } from "settings.slint";
 
 export {
-    FileView, LineKind, LineView, ProjectsView, ProjectView, WorkState, WorkView,
+    FileView, LessonView, LineKind, LineView, WordView, ProjectsView, ProjectView, WorkState, WorkView,
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
-    ToolState, ToolsView, VoiceModelView, VoiceView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
+    ToolState, ToolsView, VoiceModelView, VoiceView, WakeView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
     MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PetWindow, PlaceView, Mood,
 }
 
@@ -179,6 +180,10 @@ export component AppWindow inherits Window {
     callback set-talks <=> settings-page.set-talks;
     callback set-starts <=> settings-page.set-starts;
     callback forget-place <=> settings-page.forget-place;
+    callback forget-lesson <=> settings-page.forget-lesson;
+    callback forget-word <=> settings-page.forget-word;
+    callback set-base <=> settings-page.set-base;
+    callback open-base <=> settings-page.open-base;
     callback retry;
     callback allow;
     callback allow-always;
@@ -207,6 +212,9 @@ export component AppWindow inherits Window {
     callback cancel-download <=> settings-page.cancel-download;
     callback choose-voice <=> settings-page.choose-voice;
     callback remove-voice <=> settings-page.remove-voice;
+    callback set-wake <=> settings-page.set-wake;
+    callback learn-name <=> settings-page.learn-name;
+    callback cancel-learning <=> settings-page.cancel-learning;
     callback pick-language <=> settings-page.pick-language;
     callback set-ask-at-once <=> settings-page.set-ask-at-once;
     callback set-computer <=> settings-page.set-computer;
@@ -221,6 +229,13 @@ export component AppWindow inherits Window {
     private property <bool> fresh;          // for a moment, in a new conversation
     private property <length> header-height: max(76px, min(input.preferred-height, 120px) + 46px);
     private property <bool> in-page: root.in-settings || root.in-history || root.in-projects;
+    // The microphone is open to learn the name only while the person has that in front of them.
+    private property <bool> taught-unseen: root.voice.wake.line != "" && !(root.in-settings && root.settings-tab == 2);
+    changed taught-unseen => {
+        if (self.taught-unseen) {
+            root.cancel-learning();
+        }
+    }
     private property <bool> welcoming: !root.ready && !root.in-page && root.exchanges.length == 0;
     private property <bool> trying: root.ready && !root.started && !root.in-page && root.exchanges.length == 0
         && input.text == "" && root.speech == Speech.none && root.project == "";
@@ -569,9 +584,10 @@ export component AppWindow inherits Window {
                     alignment: center;
                     IconButton {
                         icon: root.speech == Speech.listening ? Icons.stop : Icons.mic;
-                        tone: root.speech == Speech.listening ? Theme.accent : Theme.dim;
+                        // Open for whoever calls it, it is never out of sight.
+                        tone: root.speech == Speech.listening || root.voice.wake.on ? Theme.accent : Theme.dim;
                         enabled: root.speech != Speech.writing;
-                        label: root.speech == Speech.listening ? "Pronto" : "Falar (ou segure " + root.settings.hotkey + ")";
+                        label: root.speech == Speech.listening ? "Pronto" : (root.voice.wake.on ? "Atento ao “Ei, Navi”. " : "") + "Falar (ou segure " + root.settings.hotkey + ")";
                         clicked => {
                             root.speak();
                         }
@@ -793,6 +809,7 @@ export component AppWindow inherits Window {
                     width: parent.width;
                     view: root.settings;
                     voice: root.voice;
+                    level: root.level;
                     tools: root.tools;
                     rices: root.rices;
                     memory: root.memory;

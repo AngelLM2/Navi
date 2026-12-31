@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::ai::chat::Target;
 use crate::ai::conversation::{ToolUse, UseState};
 use crate::code::snapshot::Changes;
+use crate::data::lessons::Lessons;
 use crate::data::places::Places;
 use crate::data::store::{lock, plain};
 use crate::tools::{
@@ -95,6 +96,8 @@ pub enum Event {
     },
     /// The work in a folder is done: what is different there.
     Changed(Changes),
+    /// Whoever works in a project was corrected by the person: the rule for the next times.
+    Learned(String),
 }
 
 pub(crate) type Events = mpsc::UnboundedSender<Event>;
@@ -110,6 +113,7 @@ pub(crate) struct Bench {
     pub(super) thinker: Option<Target>,
     pub(super) uses: u64,
     places: Arc<Mutex<Places>>,
+    lessons: Arc<Mutex<Lessons>>,
     /// The places whose notes it has got already in this answer.
     told_of: BTreeSet<String>,
     /// Where what came from outside came from, in this answer: nothing for what is of no place.
@@ -153,12 +157,13 @@ impl Bench {
         trust: Trust,
         tainted: bool,
         thinker: Option<Target>,
-        places: Arc<Mutex<Places>>,
+        (places, lessons): (Arc<Mutex<Places>>, Arc<Mutex<Lessons>>),
         events: Events,
     ) -> Self {
         let seen = if tainted { BTreeSet::from([None]) } else { BTreeSet::new() };
         let outside = Outside(Arc::new(AtomicBool::new(tainted)));
-        Self { toolbox, outside, trust, granted, events, thinker, uses: 0, places, told_of: BTreeSet::new(), seen }
+        let told_of = BTreeSet::new();
+        Self { toolbox, outside, trust, granted, events, thinker, uses: 0, places, lessons, told_of, seen }
     }
 
     /// Whoever listens may be gone: then nobody needs to know.
@@ -241,11 +246,15 @@ impl Bench {
         if !entry.info.lasting {
             self.seen.insert(place.as_deref().map(plain));
         }
-        if let Some(place) = place.filter(|_| !quiet)
-            && let Some(known) = lock(&self.places).of(&place)
-            && self.told_of.insert(place)
-        {
-            let _ = write!(output.text, "\n\n(Your notes about {}, from another time: {})", known.name, known.notes);
+        if let Some(place) = place.filter(|place| !quiet && !self.told_of.contains(place)) {
+            if let Some(known) = lock(&self.places).of(&place) {
+                let (name, notes) = (&known.name, &known.notes);
+                let _ = write!(output.text, "\n\n(Your notes about {name}, from another time: {notes})");
+            }
+            if let Some(learned) = lock(&self.lessons).about(&place) {
+                let _ = write!(output.text, "\n\n(What the person corrected here before: {})", learned.trim_end());
+            }
+            self.told_of.insert(place);
         }
         if !quiet {
             self.tell(Event::ToolEnded(id, if output.failed { UseState::Failed } else { UseState::Done }));

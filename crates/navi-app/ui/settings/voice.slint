@@ -1,8 +1,8 @@
 // Speaking to Navi.
 import { Theme, Metrics } from "../theme.slint";
 import { Icons, Icon } from "../icons.slint";
-import { Button, IconButton, Segmented, Switch } from "../controls.slint";
-import { Middle, Row, Problem, Quiet } from "parts.slint";
+import { Button, IconButton, Segmented, Switch, Waves } from "../controls.slint";
+import { Card, Middle, Row, Problem, Quiet } from "parts.slint";
 
 export struct VoiceModelView {
     id: string,
@@ -14,12 +14,31 @@ export struct VoiceModelView {
     progress: float,        // 0..1
 }
 
+// Coming when it is called by its name.
+export struct WakeView {
+    on: bool,
+    can: bool,              // there is a model on this computer
+    line: string,           // what to say now, for it to learn; empty, nothing is being learned
+    step: string,           // "1 de 4"
+    note: string,
+}
+
 export struct VoiceView {
+    wake: WakeView,
     models: [VoiceModelView],
     languages: [string],
     language: int,
     ask-at-once: bool,
     problem: string,
+}
+
+// It follows what is so: a switch that somebody used stops following a plain binding.
+component ShownSwitch inherits Switch {
+    in property <bool> shown;
+    checked: root.shown;
+    changed shown => {
+        root.checked = root.shown;
+    }
 }
 
 export component VoicePage inherits VerticalLayout {
@@ -32,120 +51,212 @@ export component VoicePage inherits VerticalLayout {
     callback remove(string);
     callback pick-language(int);
     callback set-ask-at-once(bool);
-    spacing: 16px;
+    in property <float> level;              // how loud the microphone is now, 0..1
+    callback set-wake(bool);
+    callback learn-name;
+    callback cancel-learning;
 
-    Quiet {
-        text: "Segure " + root.hotkey + " e fale; solte para o Navi responder. Sua voz não sai deste computador.";
-        font-size: Metrics.body-text;
-    }
+    if root.view.wake.line == "": VerticalLayout {
+        spacing: 16px;
 
-    for model in root.view.models: Rectangle {
-        border-radius: Metrics.card-radius;
-        background: Theme.panel;
-        HorizontalLayout {
-            padding: 14px;
-            padding-left: 20px;
-            spacing: 10px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 3px;
-                alignment: center;
-                Text {
-                    text: model.name;
-                    color: Theme.ink;
-                    font-size: 15px;
-                    font-weight: 700;
-                }
+        Quiet {
+            text: "Segure " + root.hotkey + " e fale; solte para o Navi responder. Sua voz não sai deste computador.";
+            font-size: Metrics.body-text;
+        }
 
-                Quiet {
-                    text: model.about;
-                }
+        for model in root.view.models: Rectangle {
+            border-radius: Metrics.card-radius;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding: 14px;
+                padding-left: 20px;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    alignment: center;
+                    Text {
+                        text: model.name;
+                        color: Theme.ink;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
 
-                if model.coming: Rectangle {
-                    height: 6px;
-                    border-radius: 3px;
-                    background: Theme.line;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * clamp(model.progress, 0, 1);
+                    Quiet {
+                        text: model.about;
+                    }
+
+                    if model.coming: Rectangle {
+                        height: 6px;
                         border-radius: 3px;
-                        background: Theme.accent;
+                        background: Theme.line;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * clamp(model.progress, 0, 1);
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
                     }
                 }
-            }
 
-            if model.coming: Middle {
-                Button {
-                    text: Math.round(model.progress * 100) + "%  Parar";
-                    clicked => {
-                        root.cancel-download();
+                if model.coming: Middle {
+                    Button {
+                        text: Math.round(model.progress * 100) + "%  Parar";
+                        clicked => {
+                            root.cancel-download();
+                        }
                     }
                 }
-            }
 
-            if !model.here && !model.coming: Middle {
-                Button {
-                    text: "Baixar";
-                    clicked => {
-                        root.download(model.id);
+                if !model.here && !model.coming: Middle {
+                    Button {
+                        text: "Baixar";
+                        clicked => {
+                            root.download(model.id);
+                        }
                     }
                 }
-            }
 
-            if model.here && !model.chosen: Middle {
-                Button {
-                    text: "Usar";
-                    clicked => {
-                        root.choose(model.id);
+                if model.here && !model.chosen: Middle {
+                    Button {
+                        text: "Usar";
+                        clicked => {
+                            root.choose(model.id);
+                        }
                     }
                 }
-            }
 
-            if model.here && model.chosen: Middle {
-                Icon {
-                    size: 20px;
-                    source: Icons.check;
-                    color: Theme.accent;
+                if model.here && model.chosen: Middle {
+                    Icon {
+                        size: 20px;
+                        source: Icons.check;
+                        color: Theme.accent;
+                    }
                 }
-            }
 
-            if model.here: Middle {
-                IconButton {
-                    icon: Icons.trash;
-                    label: "Apagar deste computador";
-                    clicked => {
-                        root.remove(model.id);
+                if model.here: Middle {
+                    IconButton {
+                        icon: Icons.trash;
+                        label: "Apagar deste computador";
+                        clicked => {
+                            root.remove(model.id);
+                        }
                     }
                 }
             }
         }
-    }
 
-    if root.view.models.length == 0: Quiet {
-        text: "Este Navi foi compilado sem voz.";
-    }
+        if root.view.models.length == 0: Quiet {
+            text: "Este Navi foi compilado sem voz.";
+        }
 
-    Row {
-        label: "Idioma";
-        Segmented {
-            horizontal-stretch: 1;
-            model: root.view.languages;
-            current-index: root.view.language;
-            selected => {
-                root.pick-language(self.current-index);
+        Row {
+            label: "Idioma";
+            Segmented {
+                horizontal-stretch: 1;
+                model: root.view.languages;
+                current-index: root.view.language;
+                selected => {
+                    root.pick-language(self.current-index);
+                }
             }
         }
-    }
 
-    Switch {
-        text: "Perguntar assim que eu soltar a tecla";
-        checked: root.view.ask-at-once;
-        toggled => {
-            root.set-ask-at-once(self.checked);
+        Switch {
+            text: "Perguntar assim que eu soltar a tecla";
+            checked: root.view.ask-at-once;
+            toggled => {
+                root.set-ask-at-once(self.checked);
+            }
+        }
+
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 12px;
+                Middle {
+                    horizontal-stretch: 1;
+                    ShownSwitch {
+                        text: "Atender quando eu disser “Ei, Navi”";
+                        shown: root.view.wake.on;
+                        enabled: root.view.wake.can;
+                        toggled => {
+                            root.set-wake(self.checked);
+                        }
+                    }
+                }
+
+                if root.view.wake.on: Middle {
+                    Button {
+                        text: "Gravar de novo";
+                        clicked => {
+                            root.learn-name();
+                        }
+                    }
+                }
+            }
+
+            Quiet {
+                text: root.view.wake.note;
+            }
+        }
+
+        if root.view.problem != "": Problem {
+            text: root.view.problem;
         }
     }
 
-    if root.view.problem != "": Problem {
-        text: root.view.problem;
+    // While it learns, there is nothing else to look at.
+    if root.view.wake.line != "": Card {
+        VerticalLayout {
+            padding: 18px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Diga: “" + root.view.wake.line + "”";
+                    color: Theme.ink;
+                    font-size: 18px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                Middle {
+                    Quiet {
+                        text: root.view.wake.step;
+                        wrap: no-wrap;
+                    }
+                }
+            }
+
+            Quiet {
+                text: root.view.wake.note;
+                font-size: Metrics.body-text;
+            }
+
+            HorizontalLayout {
+                Middle {
+                    Waves {
+                        width: 70px;
+                        height: 34px;
+                        level: root.level;
+                    }
+                }
+
+                Rectangle { }
+
+                Middle {
+                    Button {
+                        text: "Cancelar";
+                        clicked => {
+                            root.cancel-learning();
+                        }
+                    }
+                }
+            }
+        }
     }
 }

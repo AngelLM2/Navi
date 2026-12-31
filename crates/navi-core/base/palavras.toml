@@ -1,0 +1,26 @@
+# Nomes que a voz costuma escrever errado em português: como sai, e como é. Só o que não pode ser outra
+# coisa: "cloud" sozinho é uma palavra, "cloud code" não.
+
+palavras = [
+    ["cloud code", "Claude Code"],
+    ["claude coude", "Claude Code"],
+    ["clode code", "Claude Code"],
+    ["chat gpt", "ChatGPT"],
+    ["chat g p t", "ChatGPT"],
+    ["git hub", "GitHub"],
+    ["guit hub", "GitHub"],
+    ["guithub", "GitHub"],
+    ["you tube", "YouTube"],
+    ["whats app", "WhatsApp"],
+    ["uats app", "WhatsApp"],
+    ["uatsap", "WhatsApp"],
+    ["power point", "PowerPoint"],
+    ["java script", "JavaScript"],
+    ["type script", "TypeScript"],
+    ["vs code", "VS Code"],
+    ["open router", "OpenRouter"],
+    ["deep seek", "DeepSeek"],
+    ["ponto exe", ".exe"],
+    ["ponto pdf", ".pdf"],
+    ["ponto com ponto br", ".com.br"],
+]

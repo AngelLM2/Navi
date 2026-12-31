@@ -1,0 +1,156 @@
+# O que o Navi já sabe de apps e sites quando chega. Cada nota foi lida numa página oficial (a fonte está
+# em cima dela). Nota errada é pior que nota nenhuma: na dúvida, fica de fora.
+#
+# `ids`: o nome do programa como o `read_window` diz (sem .exe), ou o endereço do site sem `www.`.
+# As notas são em inglês, porque quem lê é a IA; os nomes de botões e menus são os da versão em português.
+
+# https://support.microsoft.com/pt-br/accessibility/windows/keyboard-shortcuts-in-windows
+[[lugar]]
+ids = ["explorer"]
+name = "Explorador de Arquivos"
+notes = "Alt+D address bar (type a folder and Enter); Ctrl+F search box; Ctrl+Shift+N new folder; F2 rename; Alt+Up parent folder; Alt+Left back; Alt+Enter properties; Ctrl+Z undoes the last move, rename or delete. Delete sends to the Lixeira; Shift+Delete deletes for good: do not use it."
+
+# https://support.microsoft.com/pt-br/windows/apps/help-in-notepad
+[[lugar]]
+ids = ["notepad"]
+name = "Bloco de Notas"
+notes = "Save with the menu Arquivo > Salvar como, type the file name and Enter. The shortcuts change with the language of Windows: go by the menu."
+
+# https://learn.microsoft.com/pt-br/windows/apps/develop/launch/launch-settings
+[[lugar]]
+ids = ["systemsettings"]
+name = "Configurações"
+notes = "Go straight to a page with the tool open and one of these: ms-settings:display, sound, bluetooth, network-wifi, printers, defaultapps, appsfeatures (installed apps), windowsupdate, easeofaccess-display (text size), easeofaccess-magnifier, easeofaccess-narrator, nightlight, powersleep, storagesense, regionlanguage, dateandtime, privacy-microphone (each after ms-settings:)."
+
+# https://support.microsoft.com/pt-br/windows/apps/use-the-calculator-in-windows
+[[lugar]]
+ids = ["calculatorapp"]
+name = "Calculadora"
+notes = "The button “Abrir menu de navegação” changes the kind: Científica, Programador, Cálculo de data, and converters (Moeda, Comprimento, Temperatura). For one sum, work it out yourself instead."
+
+# https://support.microsoft.com/pt-br/windows/apps/use-snipping-tool-to-capture-screenshots
+[[lugar]]
+ids = ["snippingtool"]
+name = "Ferramenta de Captura"
+notes = "Win+Shift+S captures a part of the screen, Win+Shift+R records it. The capture goes to the clipboard and opens here to mark; Ctrl+S saves, Ctrl+C copies."
+
+# https://support.microsoft.com/pt-br/accessibility/excel/keyboard-shortcuts-in-excel
+# https://support.microsoft.com/pt-br/excel/functions/sum-function
+[[lugar]]
+ids = ["excel"]
+name = "Excel"
+notes = "When Excel is in Portuguese its keys are others: Ctrl+B SAVES, Ctrl+N is bold, Ctrl+A opens a file. F12 Salvar como; F2 edits the cell; Enter commits and goes down; Esc gives up; Alt+Enter a line inside the cell; Ctrl+Home the first cell. Formulas in Portuguese with ; between the parts: =SOMA(A1:A3;B1) =SE(A1>0;\"Sim\";\"Não\") PROCV PROCX CONT.SE SOMASE MÉDIA. The box at the left of the formula bar takes a cell name to go to."
+
+# https://support.microsoft.com/pt-br/accessibility/word/keyboard-shortcuts-in-word
+[[lugar]]
+ids = ["winword"]
+name = "Word"
+notes = "When Word is in Portuguese its keys are others: Ctrl+B SAVES, Ctrl+A OPENS a file, Ctrl+O new document, Ctrl+N bold, Ctrl+S underline, Ctrl+I italic. F12 Salvar como, Ctrl+P print, Ctrl+K link, Ctrl+Enter new page. To replace: Página Inicial > Substituir, fill Localizar and Substituir por, then Substituir Tudo."
+
+# https://support.microsoft.com/pt-br/accessibility/powerpoint/use-keyboard-shortcuts-to-create-powerpoint-presentations
+[[lugar]]
+ids = ["powerpnt"]
+name = "PowerPoint"
+notes = "Ctrl+M new slide; Ctrl+Enter goes to the next text box (on the last one it makes a slide); Esc leaves the box; Page Down and Page Up change slide. F5 shows from the beginning, Shift+F5 from here, Esc ends."
+
+# https://support.microsoft.com/pt-br/accessibility/outlook/keyboard-shortcuts-for-outlook
+[[lugar]]
+ids = ["olk"]
+name = "Outlook (novo)"
+notes = "In Portuguese: Ctrl+O new message, Ctrl+R reply, Ctrl+Shift+R reply all, Ctrl+F FORWARDS (it does not find), Ctrl+Enter SENDS at once, Esc closes the message, Ctrl+2 calendar, ? lists the shortcuts."
+
+# https://github.com/telegramdesktop/tdesktop/wiki/Keyboard-Shortcuts
+[[lugar]]
+ids = ["telegram"]
+name = "Telegram"
+notes = "Ctrl+J looks for a contact, Ctrl+F searches the open chat, Ctrl+0 goes to Mensagens Salvas, Ctrl+O attaches a file, Up edits the last message sent, Esc goes back. Enter sends; Shift+Enter is a new line."
+
+# https://support.spotify.com/br-pt/article/keyboard-shortcuts/
+[[lugar]]
+ids = ["spotify"]
+name = "Spotify"
+notes = "Ctrl+K opens the search: type the song or playlist and Enter. Space plays or pauses, Ctrl+S shuffle, Ctrl+R repeat, Alt+Shift+B likes, Alt+Shift+0 library, Alt+Shift+Q queue."
+
+# https://code.visualstudio.com/docs/reference/default-keybindings
+[[lugar]]
+ids = ["code"]
+name = "Visual Studio Code"
+notes = "Ctrl+Shift+P finds any command by its name; Ctrl+P opens a file by its name; Ctrl+S saves; Ctrl+F finds, Ctrl+H replaces, Ctrl+Shift+F searches all files; Ctrl+G goes to a line; Ctrl+` the terminal; Ctrl+, the settings."
+
+# https://support.google.com/chrome/answer/157179?hl=pt-BR&co=GENIE.Platform%3DDesktop
+[[lugar]]
+ids = ["chrome", "brave", "vivaldi", "msedge", "opera"]
+name = "Navegador"
+notes = "Ctrl+L address bar (type and Enter, to go or to search); Ctrl+T new tab; Ctrl+W closes it; Ctrl+Shift+T opens it again; Ctrl+Tab next tab; Ctrl+1 to 8 that tab, Ctrl+9 the last; Alt+Left back; Ctrl+F finds in the page; Ctrl+D favorite; Ctrl+H history; Ctrl+J downloads; Ctrl+Plus and Ctrl+Minus size, Ctrl+0 normal."
+
+# https://support.microsoft.com/pt-br/accessibility/teams/keyboard-shortcuts-for-microsoft-teams
+[[lugar]]
+ids = ["ms teams"]
+name = "Microsoft Teams"
+notes = "Ctrl+N new chat (the caret goes to “Para:”); Ctrl+G goes to a chat or channel; Shift+Enter new line; Ctrl+Shift+M microphone; Ctrl+Shift+O camera; Ctrl+Shift+H hangs up; Ctrl+. lists the shortcuts. Alt+Shift+A and Alt+Shift+V CALL the other person at once."
+
+# https://support.zoom.com/hc/pb/article?id=zm_kb&sysparm_article=KB0067057
+[[lugar]]
+ids = ["zoom"]
+name = "Zoom"
+notes = "In a meeting: Alt+A microphone, Alt+V camera, Alt+S shares the screen, Alt+H chat, Alt+Y raises the hand, Alt+Q asks to leave. The person may have changed them in the settings."
+
+# https://support.google.com/youtube/answer/7631406?hl=pt-BR
+[[lugar]]
+ids = ["youtube.com", "m.youtube.com"]
+name = "YouTube"
+notes = "Search by the address: https://www.youtube.com/results?search_query=WORDS. Keys: / search box, k plays or pauses, j and l go 10 s back and forward, m sound, f whole screen, c captions, Shift+N next video."
+
+# https://support.google.com/mail/answer/6594?hl=pt-BR&co=GENIE.Platform%3DDesktop
+[[lugar]]
+ids = ["mail.google.com"]
+name = "Gmail"
+notes = "The keys of one letter work only if the person turned them on (Configurações > Ver todas as configurações > Atalhos do teclado): c write, / search, r reply, a reply all, e archive. In a message Ctrl+Enter SENDS at once; Ctrl+Shift+C adds Cc, Ctrl+Shift+B Cco."
+
+# https://support.google.com/calendar/answer/37034?hl=pt-BR&co=GENIE.Platform%3DDesktop
+[[lugar]]
+ids = ["calendar.google.com"]
+name = "Google Agenda"
+notes = "The keys work only if the person turned them on (Configurações > Ativar atalhos do teclado): c new event, / search, t today, g go to a date, d w m day, week and month, z undo. On an event's page Ctrl+S saves."
+
+# https://support.google.com/docs/answer/179738?hl=pt-BR&co=GENIE.Platform%3DDesktop
+[[lugar]]
+ids = ["docs.google.com"]
+name = "Documentos Google"
+notes = "New files: https://docs.new, https://sheets.new, https://slides.new. It saves by itself. Ctrl+H finds and replaces, Ctrl+B is bold (not as Word in Portuguese), Alt+/ finds any menu by its name, Ctrl+/ lists the shortcuts."
+
+# https://support.google.com/drive/answer/2563044?hl=pt-BR&co=GENIE.Platform%3DDesktop
+[[lugar]]
+ids = ["drive.google.com"]
+name = "Google Drive"
+notes = "The arrows move the selection, Enter opens, F2 renames, Shift+Space selects more, Esc clears, Ctrl+/ lists the shortcuts."
+
+# https://faq.whatsapp.com/5913398998672934
+[[lugar]]
+ids = ["web.whatsapp.com", "whatsapp", "whatsapp root"]
+name = "WhatsApp"
+notes = "Search over the list of chats: type the name, open the chat, and read the name at the top before writing. Enter sends at once; Shift+Enter is a new line. For a number that is not a contact: https://wa.me/55DDDNUMBER?text=WORDS opens the chat with the text written, and does not send it."
+
+# https://docs.github.com/pt/get-started/accessibility/keyboard-shortcuts
+[[lugar]]
+ids = ["github.com"]
+name = "GitHub"
+notes = "Search: https://github.com/search?q=WORDS. New repository: https://github.com/new. In a repository: / search, t finds a file, l goes to a line, g then c code, g then i issues, g then p pull requests."
+
+# Conferido abrindo o endereço.
+[[lugar]]
+ids = ["pt.wikipedia.org"]
+name = "Wikipédia"
+notes = "Search: https://pt.wikipedia.org/w/index.php?search=WORDS goes straight to the article when the title is that one."
+
+# Conferido abrindo o endereço.
+[[lugar]]
+ids = ["gov.br"]
+name = "gov.br"
+notes = "Search: https://www.gov.br/pt-br/search?SearchableText=WORDS. To enter an account the person types the CPF and the password themselves."
+
+# Conferido abrindo o endereço.
+[[lugar]]
+ids = ["rastreamento.correios.com.br"]
+name = "Rastreamento dos Correios"
+notes = "https://rastreamento.correios.com.br/app/index.php takes up to 20 tracking codes. It asks for the letters of a picture: the person types those."

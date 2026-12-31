@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
+use crate::data::lessons::{Lessons, PROJECTS};
 use crate::data::memory::Memory;
 use crate::data::places::Places;
 use crate::data::routines::{Routine, Routines, Step};
@@ -23,6 +24,7 @@ pub struct Own {
     pub skills: Vec<Skill>,
     /// The person may not want it to remember.
     pub remembers: bool,
+    pub lessons: Arc<Mutex<Lessons>>,
     pub places: Arc<Mutex<Places>>,
     /// Where tables are written, if there is a place for them.
     pub tables: Option<PathBuf>,
@@ -128,6 +130,17 @@ impl Own {
                     Err(error) => Err(format!("it could not be saved: {error}")),
                 }
             }
+            "learn" => {
+                let (heard, meant) = (text(arguments, "heard"), text(arguments, "meant"));
+                let mut lessons = lock(&self.lessons);
+                if !heard.is_empty() && !meant.is_empty() {
+                    lessons.learn_word(heard, meant)?;
+                    return Ok(format!("Learned: when the voice writes “{heard}”, it is “{meant}”."));
+                }
+                let instead = arguments.get("instead_of").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok());
+                let id = lessons.learn(text(arguments, "rule"), text(arguments, "about"), instead)?;
+                Ok(format!("Learned, number {id}."))
+            }
             "save_routine" => {
                 let routine = routine(arguments)?;
                 let name = routine.name.clone();
@@ -174,6 +187,21 @@ impl ToolSource for Own {
                 "Forgets a fact, by its number, when the person asks or it is no longer true.",
                 json!({"number": {"type": "integer"}}),
                 &["number"],
+            ));
+            tools.push(tool(
+                "learn",
+                "Aprender",
+                "Keeps how this person wants something done, from a correction of theirs: a short order that makes sense by itself, in their language, \
+                 like \"Planilhas sempre com o total na última linha\". Not facts about them (remember), nor what is only for now. \
+                 Or a name that the voice wrote wrong, with heard and meant alone.",
+                json!({
+                    "rule": {"type": "string"},
+                    "about": {"type": "string", "description": format!("Where it holds: an app's name in brackets, a site's host, a project's name, \"{PROJECTS}\" for any project. Leave out for everywhere")},
+                    "instead_of": {"type": "integer", "description": "The number of the lesson that this one corrects"},
+                    "heard": {"type": "string", "description": "As the voice wrote it"},
+                    "meant": {"type": "string", "description": "As it is"},
+                }),
+                &[],
             ));
         }
         tools.push(ToolInfo {
@@ -252,6 +280,8 @@ impl ToolSource for Own {
     fn label(&self, name: &str, arguments: &Map<String, Value>) -> Option<String> {
         match name {
             "remember" => Some(format!("Guardar na memória: {}", text(arguments, "fact"))),
+            "learn" if !text(arguments, "rule").is_empty() => Some(format!("Aprendi: {}", text(arguments, "rule"))),
+            "learn" => Some(format!("Aprendi: “{}” é “{}”", text(arguments, "heard"), text(arguments, "meant"))),
             "save_routine" => Some(format!("Criar a rotina “{}”", text(arguments, "name"))),
             "note_place" => Some(format!("Anotar como funciona: {}", text(arguments, "place"))),
             "save_table" => Some(format!("Salvar a planilha {}", text(arguments, "name"))),

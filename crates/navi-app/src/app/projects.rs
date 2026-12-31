@@ -1,6 +1,7 @@
 //! Working in the person's projects: which is open, who does the work and who reads it, what changed and the
 //! way back.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use navi_core::ai::chat::ChatError;
 use navi_core::ai::conversation::Attachment;
 use navi_core::ai::program::Program;
 use navi_core::code::job::{self, Done, End, Order};
-use navi_core::code::snapshot::Left;
+use navi_core::code::snapshot::{Changes, Left};
 use navi_core::code::worker::Worker;
 use navi_core::data::history;
 use navi_core::data::settings::Code;
@@ -24,7 +25,7 @@ use tokio::sync::mpsc;
 use super::keeps::lock;
 use super::talk::Talk;
 use super::{App, News};
-use crate::ui::{ProjectView, ProjectsView, Remedy};
+use crate::ui::{Phase, ProjectView, ProjectsView, Remedy};
 use crate::view;
 
 /// A program that was just ended may still be writing its last file.
@@ -353,7 +354,7 @@ impl App {
             plan_first: settings.code.plan_first,
             trust: settings.trust,
             granted: settings.allowed.union(&talk.conversation.borrow().granted).cloned().collect(),
-            lessons: String::new(),
+            lessons: if settings.memory { lock(&self.lessons).told_in(&name) } else { String::new() },
             searches: settings.internet,
             tools: if settings.internet { vec![self.internet.clone()] } else { Vec::new() },
             store,
@@ -414,12 +415,72 @@ impl App {
         });
     }
 
-    /// Everything that goes on, here and beside, ends.
+    /// Everything that goes on, here and beside, ends: Navi is closing.
     pub(super) fn stop_all(self: &Rc<Self>) {
         self.stop();
-        for talk in self.beside.take() {
-            talk.abandon();
+        for talk in self.beside.take().into_iter().chain([self.talk()]) {
+            if talk.abandon() {
+                talk.conversation.borrow_mut().stop();
+                self.keep_conversation(&talk);
+            }
+            // There is no time to see what it had changed: that is for when Navi opens again.
+            lock(&talk.before).take();
         }
+    }
+
+    /// Navi was closed in the middle of some work, or the computer was: what that changed is here to be
+    /// seen, and undone.
+    pub(super) fn pick_up_works(self: &Rc<Self>) {
+        let works = self.folder.join("trabalhos");
+        let looking = async move { tokio::task::spawn_blocking(move || job::left_behind(&works)).await };
+        self.later(looking, |app, left| {
+            for changes in left.unwrap_or_default() {
+                app.pick_up(changes);
+            }
+            app.tidy_works();
+        });
+    }
+
+    fn pick_up(self: &Rc<Self>, changes: Changes) {
+        let talk = Rc::new(Talk::default());
+        let name = {
+            let projects = self.projects.borrow();
+            let mut all = projects.list().into_iter();
+            all.find(|project| project.folder == changes.folder).map(|project| project.name.clone())
+        };
+        let place = name.clone().unwrap_or_else(|| changes.folder.display().to_string());
+        talk.project.replace(name);
+        let question = format!("O trabalho em {place} que parou no meio");
+        {
+            let mut conversation = talk.conversation.borrow_mut();
+            conversation.ask(&question, Vec::new());
+            conversation
+                .answer("O Navi fechou antes do fim. Isto é o que está diferente desde que o trabalho começou:");
+            conversation.changed(changes);
+        }
+        talk.show_question(&question);
+        talk.change_last(|exchange| exchange.waiting = false);
+        talk.phase.set(Phase::Done);
+        self.show_answer(&talk);
+        self.keep_conversation(&talk);
+        self.beside.borrow_mut().push(talk);
+        self.show_works();
+        self.say(&format!("{question}: dá para ver e desfazer."), false);
+    }
+
+    /// What was kept of works that are in no conversation any more goes away.
+    pub(super) fn tidy_works(self: &Rc<Self>) {
+        let [works, copies] = ["trabalhos", "copias"].map(|name| self.folder.join(name));
+        let past = self.past_folder();
+        let mut known = BTreeSet::new();
+        for talk in self.beside.borrow().iter().chain([&self.talk()]) {
+            known.insert(talk.store.borrow().clone());
+            known.extend(talk.conversation.borrow().stores());
+        }
+        self.runtime.spawn_blocking(move || {
+            known.extend(history::stores(&past));
+            job::tidy(&works, &copies, &known);
+        });
     }
 
     pub(super) fn is_at_work(&self) -> bool {

@@ -239,7 +239,7 @@ impl ToolSource for Computer {
                 "open",
                 "Abrir",
                 ACT,
-                "Opens an app by its Start menu name, a web address, a file or a folder.",
+                "Opens an app by its Start menu name, a web address, a file, a folder, or a page of Windows' settings (ms-settings:display).",
                 json!({"what": {"type": "string"}}),
                 &["what"],
             ),
