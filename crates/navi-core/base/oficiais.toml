@@ -1,0 +1,187 @@
+# Quem os golpes mais fingem ser, e o endereço de verdade de cada um. É com isto que a guarda compara o site aberto,
+# aqui no computador, sem perguntar a ninguém. Endereço errado é pior que endereço nenhum: na dúvida, fica de fora.
+#
+# `palavras`: como o nome aparece num endereço, sem acento e sem espaço. Nome que também é palavra comum (“caixa”,
+#   “inter”, “safra”) só entra junto de outra: “caixaeconomica”, “bancointer”.
+# `sites`: os verdadeiros. O primeiro é o que o Navi oferece para abrir.
+# `titulos`: o que a aba diz nas páginas dele, quando o nome vem no começo.
+# `sozinha`: só existe em .gov.br. Com essa palavra em qualquer outro lugar, não é o site de verdade.
+#
+# Os endereços dos bancos vêm da lista de domínios verificados do Banco Central:
+# https://dadosabertos.bcb.gov.br/dataset/relacao-de-instituicoes-em-funcionamento-no-pais (DominiosVerificados)
+
+[[quem]]
+nome = "governo"
+tipo = "governo"
+sozinha = true
+palavras = ["govbr", "receitafederal", "meuinss", "valoresareceber", "caixaeconomicafederal"]
+titulos = ["gov.br", "govbr", "valores a receber", "sistema valores a receber", "receita federal", "meu inss", "banco central do brasil"]
+sites = ["gov.br"]
+
+[[quem]]
+nome = "Itaú"
+tipo = "banco"
+palavras = ["itau", "itauunibanco", "bancoitau"]
+titulos = ["itau", "banco itau"]
+sites = ["itau.com.br", "itau-unibanco.com.br", "itau.com", "itaucard.com.br"]
+
+[[quem]]
+nome = "Bradesco"
+tipo = "banco"
+palavras = ["bradesco", "bancobradesco"]
+titulos = ["bradesco", "banco bradesco"]
+sites = ["bradesco.com.br", "bradescoseguros.com.br", "bradescoberj.com.br"]
+
+[[quem]]
+nome = "Santander"
+tipo = "banco"
+palavras = ["santander", "bancosantander"]
+titulos = ["santander", "banco santander"]
+sites = ["santander.com.br", "santandernet.com.br", "santander.com", "santanderx.com"]
+
+[[quem]]
+nome = "Banco do Brasil"
+tipo = "banco"
+palavras = ["bancodobrasil", "bancobrasil", "cartaobb"]
+titulos = ["banco do brasil", "bb"]
+sites = ["bb.com.br", "bancodobrasil.com.br", "bbseguros.com.br"]
+
+[[quem]]
+nome = "Caixa"
+tipo = "banco"
+palavras = ["caixaeconomica", "caixatem", "caixafederal"]
+titulos = ["caixa economica federal", "caixa tem", "internet banking caixa"]
+sites = ["caixa.gov.br", "caixaconsorcio.com.br"]
+
+[[quem]]
+nome = "Nubank"
+tipo = "banco"
+palavras = ["nubank"]
+titulos = ["nubank"]
+sites = ["nubank.com.br", "nubank.com", "nubank.com.mx", "nu.com", "nu.com.mx", "nu.com.co"]
+
+[[quem]]
+nome = "Inter"
+tipo = "banco"
+palavras = ["bancointer"]
+titulos = ["banco inter"]
+sites = ["inter.co", "bancointer.com.br"]
+
+[[quem]]
+nome = "C6 Bank"
+tipo = "banco"
+palavras = ["c6bank"]
+titulos = ["c6 bank"]
+sites = ["c6bank.com.br", "c6bank.tech", "c6bank.online"]
+
+[[quem]]
+nome = "PicPay"
+tipo = "banco"
+palavras = ["picpay"]
+titulos = ["picpay"]
+sites = ["picpay.com"]
+
+[[quem]]
+nome = "PagBank"
+tipo = "banco"
+palavras = ["pagbank", "pagseguro"]
+titulos = ["pagbank", "pagseguro"]
+sites = ["pagbank.com.br", "pagseguro.uol.com.br", "pagseguro.com.br"]
+
+[[quem]]
+nome = "Mercado Pago"
+tipo = "banco"
+palavras = ["mercadopago"]
+titulos = ["mercado pago"]
+sites = ["mercadopago.com.br", "mercadopago.com"]
+
+[[quem]]
+nome = "Sicoob"
+tipo = "banco"
+palavras = ["sicoob"]
+titulos = ["sicoob"]
+sites = ["sicoob.com.br", "bancoob.com.br"]
+
+[[quem]]
+nome = "Sicredi"
+tipo = "banco"
+palavras = ["sicredi"]
+titulos = ["sicredi"]
+sites = ["sicredi.com.br"]
+
+[[quem]]
+nome = "Banrisul"
+tipo = "banco"
+palavras = ["banrisul"]
+titulos = ["banrisul"]
+sites = ["banrisul.com.br", "banrisulpagamentos.com.br"]
+
+[[quem]]
+nome = "Crefisa"
+tipo = "banco"
+palavras = ["crefisa"]
+titulos = ["crefisa"]
+sites = ["crefisa.com.br"]
+
+[[quem]]
+nome = "Serasa"
+tipo = "banco"
+palavras = ["serasa", "serasaexperian", "limpanome"]
+titulos = ["serasa", "serasa limpa nome"]
+sites = ["serasa.com.br", "serasaexperian.com.br"]
+
+[[quem]]
+nome = "Correios"
+tipo = "entrega"
+palavras = ["correios"]
+titulos = ["correios"]
+sites = ["correios.com.br"]
+
+[[quem]]
+nome = "Mercado Livre"
+tipo = "loja"
+palavras = ["mercadolivre"]
+titulos = ["mercado livre"]
+sites = ["mercadolivre.com.br", "mercadolivre.com", "mercadolibre.com"]
+
+[[quem]]
+nome = "Magalu"
+tipo = "loja"
+palavras = ["magalu", "magazineluiza"]
+titulos = ["magalu", "magazine luiza"]
+sites = ["magazineluiza.com.br", "magalu.com", "magazinevoce.com.br"]
+
+[[quem]]
+nome = "Shopee"
+tipo = "loja"
+palavras = ["shopee"]
+titulos = ["shopee"]
+sites = ["shopee.com.br", "shopee.com"]
+
+[[quem]]
+nome = "Amazon"
+tipo = "loja"
+palavras = ["amazon"]
+titulos = ["amazon"]
+sites = ["amazon.com.br", "amazon.com"]
+
+[[quem]]
+nome = "Casas Bahia"
+tipo = "loja"
+palavras = ["casasbahia"]
+titulos = ["casas bahia"]
+sites = ["casasbahia.com.br"]
+
+[[quem]]
+nome = "Netflix"
+tipo = "loja"
+palavras = ["netflix"]
+titulos = ["netflix"]
+sites = ["netflix.com", "netflix.shop"]
+
+[[quem]]
+nome = "WhatsApp"
+tipo = "loja"
+palavras = ["whatsapp"]
+titulos = ["whatsapp", "whatsapp web"]
+sites = ["whatsapp.com"]

@@ -63,6 +63,7 @@ pub struct Settings {
     pub pet: Pet,
     pub access: Access,
     pub teaching: Teaching,
+    pub guard: Guarding,
 }
 
 /// Who works in the person's projects, and how.
@@ -223,6 +224,23 @@ impl Default for Teaching {
     }
 }
 
+/// The guard against tricks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Guarding {
+    pub on: bool,
+    /// In Firefox too. It is asked for apart because there it has a cost: a heavy page takes 57 MB more.
+    pub firefox: bool,
+    /// What the person does not want to hear of again: a site, a program.
+    pub quiet: BTreeSet<String>,
+}
+
+impl Default for Guarding {
+    fn default() -> Self {
+        Self { on: true, firefox: false, quiet: BTreeSet::new() }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -252,6 +270,7 @@ impl Default for Settings {
             pet: Pet::default(),
             access: Access::default(),
             teaching: Teaching::default(),
+            guard: Guarding::default(),
         }
     }
 }
