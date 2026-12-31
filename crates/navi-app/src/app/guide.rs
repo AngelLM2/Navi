@@ -1355,6 +1355,11 @@ pub(super) fn a_lesson_goes_from_one_to_another(app: &Rc<App>, folder: &Path) {
     assert!(theirs(app) == Some(true) && !window.get_guides().has_received);
     app.receive(&folder.join("nada.aula"));
     assert!(window.get_guides().problem.contains("Não consegui ler"));
+    // Navi was opened once more: the one that is there shows itself.
+    window.hide().expect("put away");
+    hand_over(&app.folder, None);
+    app.look_for_handed();
+    assert!(window.window().is_visible() && !app.folder.join(HANDED).exists());
     // Opened with two clicks, by another Navi that leaves at once.
     hand_over(&app.folder, Some(&sent));
     app.look_for_handed();
