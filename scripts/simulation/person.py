@@ -137,11 +137,11 @@ def rola_ate(nome, tipo=None):
         janela = navi().BoundingRectangle
         try:
             caixa = controle(nome, tipo, 0.6).BoundingRectangle
-            if janela.top + 80 < caixa.top and caixa.bottom < janela.bottom - 20:
+            if janela.top + 80 * ESCALA < caixa.top and caixa.bottom < janela.bottom - 20 * ESCALA:
                 return
         except AssertionError:
             pass
-        anda((janela.left + janela.right) // 2, janela.bottom - 130)
+        anda((janela.left + janela.right) // 2, janela.bottom - int(130 * ESCALA))
         auto.WheelDown(1)
         time.sleep(0.35)
     raise AssertionError(f"rolei e nao cheguei em “{nome}”")
@@ -744,9 +744,9 @@ def sem_voz():
     espera("Pôr uma voz")
     clica("Voz que lê", "ComboBoxControl")
     time.sleep(0.6)
-    # A lista abre embaixo; a primeira e a automatica.
+    # A lista abre embaixo; a primeira e a automatica, e a segunda e uma voz.
     caixa = controle("Voz que lê", "ComboBoxControl").BoundingRectangle
-    anda((caixa.left + caixa.right) // 2, caixa.bottom + 70)
+    anda((caixa.left + caixa.right) // 2, caixa.bottom + int(70 * ESCALA))
     ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
     ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
     ate(lambda: "inglês" in valor(controle("Voz que lê", "ComboBoxControl")), 5, "a voz nao foi escolhida")
