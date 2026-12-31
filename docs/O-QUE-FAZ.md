@@ -70,6 +70,7 @@ dela. Não usa IA, então funciona sem conta, sem chave e sem internet (a não s
   Ele diz que falta preencher algo antes. Já está na sua conta? Ele pula essa parte. Mudou de janela? **Voltar para lá** traz a
   certa para a frente.
 - Quem digita devagar não é apressado: ele acompanha o ritmo de cada pessoa.
+- O clique se perdeu porque a página ainda estava abrindo? Se era um link, ele volta e pede de novo, uma vez.
 - Parou no meio? A lista mostra **Continuar do passo 6**.
 - Dá para **ouvir cada passo**, na voz do Windows, para dizer “já fiz”, “volta” e “de novo” em vez de clicar, e para usar só o
   teclado: `Win+Alt+P` vai para o próximo passo, e `Win+Alt+V` volta um.
@@ -116,9 +117,10 @@ você calou: Ajustes > Ferramentas > **Guarda contra golpe**. Ela vem ligada.
 está copiado, só quando você abre o Executar ou um terminal. Tudo é comparado neste computador com uma lista de sites oficiais, sem
 IA. Os endereços não vão para ninguém e não ficam guardados, só os que você mandar calar.
 
-**Quanto pesa:** a guarda gasta cerca de 0,1% de um núcleo. Medido num Windows de verdade, com uma página bem pesada aberta, o Chrome
-e o Edge não gastaram nada a mais. No Firefox não muda nada numa página comum, mas numa muito cheia ele passou a gastar uns 60 MB e
-de 2 a 4% de um núcleo a mais: por isso lá ela só olha os sites se você ligar. Brave, Opera e Vivaldi não foram testados.
+**Quanto pesa:** a guarda gasta cerca de 0,1% de um núcleo. Medido num Windows de verdade, com uma página bem pesada aberta, a
+diferença no Chrome e no Edge ficou abaixo de 1% de um núcleo, menos do que eles oscilam sozinhos, e a memória não mudou. No
+Firefox não muda nada numa página comum, mas uma muito cheia passou a gastar uns 60 MB e de 2 a 4% de um núcleo a mais: por isso
+lá ela só olha os sites se você ligar. Brave, Opera e Vivaldi não foram testados.
 
 **Até onde vai:** ela não pega todos, e **sem aviso não quer dizer seguro**. De 154 endereços de golpes reais, de um relatório de
 2026, reconheceu 40: os outros têm nomes que não dizem nada. Prefere calar a errar: do milhão de sites mais visitados do mundo,

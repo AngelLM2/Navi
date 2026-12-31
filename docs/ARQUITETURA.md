@@ -139,7 +139,7 @@ não é guardado. A exceção é o que a pessoa manda calar, que fica nos ajuste
 **Não ande pela janela até a barra.** Um navegador feito do Chrome prepara a página inteira para quem não enxerga assim que
 alguém pergunta algo a ela, mesmo que seja só “você é uma página?”, para pular. Medido numa página pesada, isso custava 27% de um
 núcleo e 65 MB, para sempre. Por isso `guard/windows.rs` aponta para onde a barra costuma estar, sempre acima da página, e
-pergunta só ali: a diferença some. `tests/guard.rs` mede isso no Chrome e no Edge a cada mudança. No Firefox não há esse caminho: perguntar pela barra acorda o
+pergunta só ali: a diferença cai para menos de 1%, dentro do que o navegador oscila sozinho. `tests/guard.rs` mede isso no Chrome e no Edge a cada mudança. No Firefox não há esse caminho: perguntar pela barra acorda o
 navegador inteiro (57 MB e 2 a 4% de um núcleo, na mesma página), e por isso lá a pessoa é quem liga.
 
 **Para afinar o que ela acusa**, rode contra uma lista grande de sites de verdade antes. Do milhão mais visitado (lista Tranco),
