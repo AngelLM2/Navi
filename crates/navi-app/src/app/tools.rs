@@ -44,6 +44,8 @@ impl App {
             app.settings.borrow_mut().computer = on;
             app.settings_changed();
             app.show_tools();
+            app.show_access();
+            app.tell_again();
         }));
         window.on_set_internet(self.with(|app, on: bool| {
             app.brake(!on);
@@ -251,7 +253,9 @@ impl App {
         if settings.internet {
             own.push(self.internet.clone());
         }
-        if settings.browser && self.pages.browser().is_some() {
+        // Who wants to do things with their own hands does not want them done in a browser of Navi's.
+        let shows = settings.access.shows && settings.computer;
+        if settings.browser && self.pages.browser().is_some() && !shows {
             own.push(self.pages.clone());
         }
         if let Some(computer) = self.computer.as_ref().filter(|_| settings.computer) {

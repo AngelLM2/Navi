@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use uiautomation::patterns::{
     UIExpandCollapsePattern, UIInvokePattern, UISelectionItemPattern, UITextPattern, UITextRange, UITogglePattern,
@@ -61,13 +61,15 @@ pub(crate) struct WindowsHands {
     /// The window the person was in, before Navi's.
     window: HWND,
     elements: Vec<UIElement>,
+    /// Of the person, that it knows of.
+    escapes: u64,
 }
 
 impl WindowsHands {
     pub(crate) fn new() -> Result<Self, String> {
         start_here()?;
         let automation = UIAutomation::new_direct().map_err(|error| error.to_string())?;
-        let mut hands = Self { automation, window: HWND::default(), elements: Vec::new() };
+        let mut hands = Self { automation, window: HWND::default(), elements: Vec::new(), escapes: 0 };
         hands.look_who_is_in_front();
         hands.stopped();
         Ok(hands)
@@ -345,9 +347,10 @@ impl Hands for WindowsHands {
             _ => return Ok(before),
         };
         if key == VK_ESCAPE {
-            escape_is_ours();
+            press_our_escape(&[VK_LWIN, key])?;
+        } else {
+            press_all(&[VK_LWIN, key])?;
         }
-        press_all(&[VK_LWIN, key])?;
         // The first time, it has to open; and then it gets there little by little.
         let mut last = before;
         for _ in 0..50 {
@@ -406,9 +409,10 @@ impl Hands for WindowsHands {
             }
         }
         if keys.contains(&Key::Escape) {
-            escape_is_ours();
+            press_our_escape(&codes)?;
+        } else {
+            press_all(&codes)?;
         }
-        press_all(&codes)?;
         Ok(())
     }
 
@@ -469,7 +473,7 @@ impl Hands for WindowsHands {
     }
 
     fn stopped(&mut self) -> bool {
-        escaped()
+        escaped(&mut self.escapes)
     }
 
     fn wait(&mut self, milliseconds: u64) {
@@ -487,20 +491,46 @@ pub(crate) fn start_here() -> Result<(), String> {
     }
 }
 
-/// Did the person press Esc since the last time somebody asked? With the Windows key it is for the Magnifier.
-pub(crate) fn escaped() -> bool {
+/// How many times the person pressed Esc, since Navi began to look. The system tells each of them only once,
+/// to who asks first: here it is counted, for the hands and for the reading.
+struct Escapes {
+    count: u64,
+    is_down: bool,
+    /// Navi itself is pressing it: that stops nothing.
+    is_ours: bool,
+}
+
+static ESCAPES: Mutex<Escapes> = Mutex::new(Escapes { count: 0, is_down: false, is_ours: false });
+
+/// Did they press it since the last time this one asked? `seen` is what it knew then.
+pub(crate) fn escaped(seen: &mut u64) -> bool {
+    let mut escapes = lock(&ESCAPES);
+    look_at_escape(&mut escapes);
+    std::mem::replace(seen, escapes.count) != escapes.count
+}
+
+fn look_at_escape(escapes: &mut Escapes) {
     // SAFETY: it only asks about keys. The low bit is "pressed since the last time you asked".
     let state = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) };
     let escape = state(VK_ESCAPE);
-    let is_ours = lock(&OUR_ESCAPE).is_some_and(|when| when.elapsed() < Duration::from_millis(300));
-    (escape & 1 != 0 || escape < 0) && !is_ours && state(VK_LWIN) >= 0 && state(VK_RWIN) >= 0
+    let was_pressed = escape & 1 != 0 || (escape < 0 && !escapes.is_down);
+    escapes.is_down = escape < 0;
+    // With the Windows key it is for the Magnifier.
+    if was_pressed && !escapes.is_ours && state(VK_LWIN) >= 0 && state(VK_RWIN) >= 0 {
+        escapes.count += 1;
+    }
 }
 
-/// When Navi itself last pressed Esc: that stops nothing.
-static OUR_ESCAPE: Mutex<Option<Instant>> = Mutex::new(None);
-
-fn escape_is_ours() {
-    lock(&OUR_ESCAPE).replace(Instant::now());
+/// Presses keys with Esc among them, and it is not taken for the person's.
+fn press_our_escape(codes: &[VIRTUAL_KEY]) -> Result<(), String> {
+    let mut escapes = lock(&ESCAPES);
+    // One that came before is theirs.
+    look_at_escape(&mut escapes);
+    escapes.is_ours = true;
+    let pressed = press_all(codes);
+    look_at_escape(&mut escapes);
+    escapes.is_ours = false;
+    pressed
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -574,6 +604,11 @@ pub(crate) fn picture_of(window: HWND) -> Result<Shot, String> {
     let found = found.ok_or("this window cannot be pictured")?;
     let (left, top) = (found.x().map_err(failed)?, found.y().map_err(failed)?);
     Ok(Shot { image: found.capture_image().map_err(failed)?, left, top })
+}
+
+pub(crate) fn is_open(window: isize) -> bool {
+    // SAFETY: asking about any window is fine, even one that is gone.
+    unsafe { IsWindow(Some(handle(window))) }.as_bool()
 }
 
 /// The window a thing is in, by the handle of any part of it.

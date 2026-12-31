@@ -47,12 +47,11 @@ impl Access {
         };
         let paragraphs =
             arguments.get("paragraphs").and_then(Value::as_u64).and_then(|count| usize::try_from(count).ok());
-        let first = self.reader.read(what, paragraphs.filter(|count| *count > 0)).await?;
-        let first: String = first.chars().take(160).collect();
-        Ok(format!(
-            "It is being read aloud now, from “{first}”. It goes on by itself, and the person has the buttons to pause, \
-             go back and stop. Do not write the text again: a word is enough."
-        ))
+        // Not even the first words are told: the person did not say that the model may see the window.
+        self.reader.read(what, paragraphs.filter(|count| *count > 0)).await?;
+        Ok("It is being read aloud now. It goes on by itself, and the person has the buttons to pause, go back and \
+            stop. A word from you is enough."
+            .to_owned())
     }
 
     async fn zoom(&self, arguments: &Map<String, Value>) -> ToolOutput {

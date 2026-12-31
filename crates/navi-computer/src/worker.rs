@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use base64::Engine as _;
 use image::RgbaImage;
@@ -35,8 +36,9 @@ pub(crate) fn work<H: Hands>(
     inbox: &mpsc::Receiver<Job>,
     hands: Result<H, String>,
     point: UnboundedSender<Option<Pointed>>,
+    hurry: Arc<AtomicBool>,
 ) {
-    let mut desk = hands.map(|hands| Desk::new(hands, point));
+    let mut desk = hands.map(|hands| Desk::new(hands, point, hurry));
     while let Ok(job) = inbox.recv() {
         // Whoever asked may have given up: then nobody gets the answer.
         match (job, &mut desk) {
@@ -136,8 +138,11 @@ struct Desk<H> {
     /// The person pressed Esc since the question was asked.
     stopped: bool,
     point: UnboundedSender<Option<Pointed>>,
-    /// How many steps larger (or smaller) than it was each window is: the way back.
-    resized: HashMap<isize, i32>,
+    /// The person wants something meanwhile.
+    hurry: Arc<AtomicBool>,
+    /// How many steps larger (or smaller) than it was each window is, with what it shows: the way back. A
+    /// browser keeps a size for each site.
+    resized: HashMap<(isize, String), i32>,
 }
 
 enum Target {
@@ -150,7 +155,7 @@ fn acts(name: &str) -> bool {
 }
 
 impl<H: Hands> Desk<H> {
-    fn new(hands: H, point: UnboundedSender<Option<Pointed>>) -> Self {
+    fn new(hands: H, point: UnboundedSender<Option<Pointed>>, hurry: Arc<AtomicBool>) -> Self {
         Self {
             hands,
             elements: Vec::new(),
@@ -160,6 +165,7 @@ impl<H: Hands> Desk<H> {
             renumbered: false,
             stopped: false,
             point,
+            hurry,
             resized: HashMap::new(),
         }
     }
@@ -299,9 +305,15 @@ impl<H: Hands> Desk<H> {
                 let longest = if until.is_some() { f64::from(LONGEST_WAIT) } else { 10.0 };
                 let seconds = arguments.get("seconds").and_then(Value::as_f64);
                 let seconds = seconds.unwrap_or(if until.is_some() { 20.0 } else { 1.0 }).clamp(0.1, longest);
+                self.hurry.store(false, Ordering::Relaxed);
                 for tenth in 0..(seconds * 10.0).round() as u32 {
                     if given_up() || self.hands.stopped() {
                         return Err(Halt::Stopped);
+                    }
+                    if self.hurry.swap(false, Ordering::Relaxed) {
+                        return done(
+                            "Waited less: the person asked for something else. Wait again if it is still needed.",
+                        );
                     }
                     if let Some(until) = until.as_ref().filter(|_| tenth % 5 == 0) {
                         self.renumbered = true;
@@ -424,11 +436,15 @@ impl<H: Hands> Desk<H> {
     ) -> Result<&'static str, Halt> {
         let window = self.hands.window()?.id;
         let mut shown = None;
-        // What they pressed until now was about something else.
+        // What they pressed until now was about something else, and so was what they asked.
         self.hands.pressed();
+        self.hurry.store(false, Ordering::Relaxed);
         for tenth in 0..(seconds * 10.0).round() as u32 {
             if given_up() || self.hands.stopped() {
                 return Err(Halt::Stopped);
+            }
+            if self.hurry.swap(false, Ordering::Relaxed) {
+                return Ok("They asked for something else meanwhile, and the mark is gone. Point again if they go on.");
             }
             // The window may be moved, or what is in it.
             if tenth % 5 == 0 {
@@ -474,17 +490,17 @@ impl<H: Hands> Desk<H> {
     fn zoom(&mut self, to: Size, whole_screen: bool, times: Option<u32>) -> Result<ToolOutput, String> {
         let window = self.hands.window()?;
         let way = if whole_screen { Way::Screen } else { way_of(&window.app) };
-        let steps = self.resized.get(&window.id).copied().unwrap_or(0);
+        let of = (window.id, window.title.clone());
+        let steps = self.resized.get(&of).copied().unwrap_or(0);
         if to == Size::Normal {
-            // First what was changed here, back by the same steps: the person may like it at 125%.
-            let was_magnified = self.hands.magnified() > 1.0;
-            if was_magnified {
-                self.hands.magnify(Size::Normal)?;
-            }
+            // First what was changed here, back by the same steps: the person may like it at 125%, and may have
+            // the Magnifier on for themselves.
             if steps != 0 && !whole_screen {
                 self.resize(way, steps < 0, steps.unsigned_abs())?;
-                self.resized.remove(&window.id);
-            } else if way == Way::Keys && !was_magnified {
+                self.resized.remove(&of);
+            } else if self.hands.magnified() > 1.0 {
+                self.hands.magnify(Size::Normal)?;
+            } else if way == Way::Keys {
                 self.hands.keys(&[Key::Ctrl, Key::Letter('0')])?;
             }
             return Ok(ToolOutput::text("It is back to its normal size."));
@@ -508,7 +524,7 @@ impl<H: Hands> Desk<H> {
         let count = times.unwrap_or(2).clamp(1, 10);
         self.resize(way, larger, count)?;
         let change = i32::try_from(count).unwrap_or(1) * if larger { 1 } else { -1 };
-        self.resized.insert(window.id, steps + change);
+        self.resized.insert(of, steps + change);
         Ok(ToolOutput::text(format!(
             "What “{}” shows is {} now, by {count} steps. If they want more, ask for more; “normal” goes back.",
             window.title,

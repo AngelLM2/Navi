@@ -702,7 +702,9 @@ impl Reading {
         };
         let word = self.page.place(&self.word).and_then(|word| word.lines.first().copied());
         self.first_line = place.lines.first().copied();
-        let went_elsewhere = before.is_some_and(|before| self.first_line.is_some_and(|first| first.top != before.top));
+        // A pixel or two is only rounding. Out of sight, some programs do not say where they are at all.
+        let went_elsewhere =
+            before.is_some_and(|before| self.first_line.is_none_or(|first| (first.top - before.top).abs() > 3));
         if went_elsewhere && self.ours_until.is_none_or(|until| now >= until) {
             self.theirs_until = Some(now + THEIRS);
         }
@@ -911,6 +913,8 @@ mod tests {
         scrolls: bool,
         /// It says that it scrolls, and stays where it is.
         is_glued: bool,
+        /// Of what is out of sight it says nothing, as browsers do.
+        hides: bool,
     }
 
     impl Paper {
@@ -938,8 +942,9 @@ mod tests {
                 let top = before + 20 * i32::try_from(line).expect("few lines") - self.top.get();
                 Area { left: 0, top, right: 100, bottom: top + 20 }
             };
+            let is_seen = |line: &Area| !self.hides || (line.bottom > 0 && line.top < 200);
             Some(Place {
-                lines: (letters.start / 10..=(letters.end - 1) / 10).map(line).collect(),
+                lines: (letters.start / 10..=(letters.end - 1) / 10).map(line).filter(is_seen).collect(),
                 view: Area { left: 0, top: 0, right: 100, bottom: 200 },
                 above: if self.scrolls { self.top.get() } else { 0 },
                 below: if self.scrolls { (self.height() - 200 - self.top.get()).max(0) } else { 0 },
@@ -1122,6 +1127,26 @@ mod tests {
         desk.wait(5000);
         assert_eq!(tried.get(), steps, "and does not insist");
         assert_eq!(desk.hears(95).word.map(|word| word.top), Some(180), "what is there is marked all the same");
+    }
+
+    #[test]
+    fn so_is_one_that_says_nothing_of_what_is_out_of_sight() {
+        let text: &'static str = Box::leak("abcd efgh ".repeat(60).into_boxed_str());
+        let mut desk = Desk::new(&[text], true);
+        let (top, brought) = (Rc::<Cell<i32>>::default(), Rc::<Cell<usize>>::default());
+        desk.reading.page = Box::new(Paper {
+            paragraphs: vec![text],
+            top: top.clone(),
+            brought: brought.clone(),
+            scrolls: true,
+            hides: true,
+            ..Paper::default()
+        });
+        desk.hears(20);
+        desk.wait(1500);
+        top.set(700);
+        desk.wait(4000);
+        assert_eq!((top.get(), brought.get()), (700, 0), "it is not pulled back");
     }
 
     #[test]

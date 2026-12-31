@@ -220,9 +220,15 @@ def tudo():
     return "\n".join(partes)
 
 
+# Para experimentar so algumas: SO_CENAS=1,2,9,24
+SO = {int(numero) for numero in os.environ.get("SO_CENAS", "").split(",") if numero}
+
+
 def cena(titulo):
     def guarda(faz):
         global legenda
+        if SO and int(titulo.split(".")[0]) not in SO:
+            return
         legenda = titulo
         inicio = time.time()
         try:
@@ -657,12 +663,13 @@ def a_vista(nome):
 
 
 def ate(faz, segundos, falha):
+    """`falha`: o que dizer, ou como descobrir o que dizer quando ja nao deu certo."""
     fim = time.time() + segundos
     while time.time() < fim:
         if faz():
             return
         time.sleep(0.15)
-    raise AssertionError(falha)
+    raise AssertionError(falha() if callable(falha) else falha)
 
 
 def balao():
@@ -706,7 +713,7 @@ def sem_voz():
     vira_so_o_mascote()
     frente(pagina())
     aperta("win", "alt", "l")
-    ate(lambda: "ainda não tem voz em português" in balao(), 12, f"nao explicou: {balao()}")
+    ate(lambda: "ainda não tem voz em português" in balao(), 12, lambda: f"nao explicou: {balao()}")
     time.sleep(3)
     print_da_tela("23-sem-voz")
     # Nesta maquina so ha vozes em ingles. Ela escolhe uma assim mesmo.
@@ -733,13 +740,13 @@ def le_comigo():
     vira_so_o_mascote()
     frente(pagina())
     aperta("win", "alt", "l")
-    ate(lambda: a_vista("Navi, leitura"), 12, f"a leitura nao comecou: {balao()}")
+    ate(lambda: a_vista("Navi, leitura"), 12, lambda: f"a leitura nao comecou: {balao()}")
     ate(lambda: a_vista("Navi, marca-texto"), 8, "nao marcou nada")
     assert ctypes.windll.user32.GetForegroundWindow() == pagina().NativeWindowHandle, "a leitura tomou o teclado"
     time.sleep(3)
     print_da_tela("24-lendo")
     antes = rolagem()
-    ate(lambda: rolagem() > antes + 5, 45, f"a pagina nao desceu: {rolagem()}")
+    ate(lambda: rolagem() > antes + 5, 45, lambda: f"a pagina nao desceu: {rolagem()}")
     ate(lambda: a_vista("Navi, marca-texto"), 5, "depois de descer nao marcou")
     time.sleep(0.6)
     print_da_tela("24-desceu")
@@ -766,12 +773,12 @@ def aumenta():
         return pagina().DocumentControl(AutomationId="RootWebArea").GetScrollPattern().VerticalViewSize
     vistos, antes = len(brain.visto), altura()
     pede("aumenta isso")
-    ate(lambda: altura() < antes - 3, 10, f"a pagina nao cresceu: {antes} e {altura()}")
+    ate(lambda: altura() < antes - 3, 10, lambda: f"a pagina nao cresceu: {antes} e {altura()}")
     time.sleep(1.5)
     print_da_tela("25-maior")
     na_frente()
     pede("volta ao normal")
-    ate(lambda: abs(altura() - antes) < 1, 10, f"nao voltou: {antes} e {altura()}")
+    ate(lambda: abs(altura() - antes) < 1, 10, lambda: f"nao voltou: {antes} e {altura()}")
     assert len(brain.visto) == vistos, "perguntou para a IA"
     # E a janela do proprio Navi.
     na_frente()
@@ -780,16 +787,34 @@ def aumenta():
     clica("Acessibilidade", None)
     rola_ate("Grande")
     clica("Grande", None)
-    ate(lambda: abs(navi().BoundingRectangle.width() - largura * 1.3) < 6, 6, f"ele nao cresceu: {navi().BoundingRectangle}")
+    ate(lambda: abs(navi().BoundingRectangle.width() - largura * 1.3) < 6, 6, lambda: f"ele nao cresceu: {navi().BoundingRectangle}")
+    caixa = navi().BoundingRectangle
+    assert caixa.left >= 0 and caixa.top >= 0 and caixa.right <= 1440 and caixa.bottom <= 900, f"saiu da tela: {caixa}"
     time.sleep(1.5)
     print_da_tela("25-navi-grande")
     rola_ate("Como o Windows")
     clica("Como o Windows", None)
-    ate(lambda: abs(navi().BoundingRectangle.width() - largura) < 6, 6, f"ele nao voltou: {navi().BoundingRectangle}")
+    ate(lambda: abs(navi().BoundingRectangle.width() - largura) < 6, 6, lambda: f"ele nao voltou: {navi().BoundingRectangle}")
     aperta("esc")
 
 
-@cena("26. Mostrar onde clicar: o mascote vai até o botão e espera por ela")
+@cena("26. “Estou sem óculos, lê a parte das crianças”: a IA aumenta a letra e lê dali")
+def sem_oculos():
+    na_frente()
+    aperta("ctrl", "n")
+    antes = pagina().DocumentControl(AutomationId="RootWebArea").GetScrollPattern().VerticalViewSize
+    pede("estou sem óculos, lê a parte das crianças")
+    ate(lambda: a_vista("Navi, leitura") and a_vista("Navi, marca-texto"), 20, lambda: f"nao comecou a ler: {balao()}")
+    respondeu("estou lendo essa parte")
+    assert pagina().DocumentControl(AutomationId="RootWebArea").GetScrollPattern().VerticalViewSize < antes - 3, "nao aumentou"
+    assert rolagem() > 5, "nao foi ate a parte das criancas"
+    time.sleep(1.5)
+    print_da_tela("26-sem-oculos")
+    # Tres paragrafos, e ele para sozinho.
+    ate(lambda: not a_vista("Navi, leitura"), 60, "nao parou no fim da parte")
+
+
+@cena("27. Mostrar onde clicar: o mascote vai até o botão e espera por ela")
 def mostra():
     vira_so_o_mascote()
     frente(pagina())
@@ -800,9 +825,9 @@ def mostra():
     time.sleep(1)
     clica("Permitir nesta conversa")
     ate(lambda: a_vista("Navi, aqui"), 20, "nao mostrou")
-    ate(lambda: "Clique em Entrar" in balao(), 8, f"nao disse o que fazer: {balao()}")
+    ate(lambda: "Clique em Entrar" in balao(), 8, lambda: f"nao disse o que fazer: {balao()}")
     time.sleep(1)
-    print_da_tela("26-aqui")
+    print_da_tela("27-aqui")
     anel, rosto = janela_de("Navi, aqui").BoundingRectangle, mascote().BoundingRectangle
     botao = pagina().ButtonControl(Name="Entrar").BoundingRectangle
     x, y = (botao.left + botao.right) // 2, (botao.top + botao.bottom) // 2
@@ -819,7 +844,7 @@ def mostra():
     subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True)
 
 
-@cena("27. As licenças do que vai dentro dele, num clique")
+@cena("28. As licenças do que vai dentro dele, num clique")
 def licencas():
     aperta("ctrl", ",")
     clica("Aparência", None)
@@ -832,7 +857,7 @@ def licencas():
     aperta("esc")
 
 
-@cena("28. Esquecido, ele dorme no canto dele")
+@cena("29. Esquecido, ele dorme no canto dele")
 def dorme():
     for _ in range(3):
         if mascote().Exists(1, 0.2):

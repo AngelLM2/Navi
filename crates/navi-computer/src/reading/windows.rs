@@ -27,15 +27,18 @@ const MOST_MENUS: usize = 60;
 /// How far a program may go that does not tell, in pixels.
 const UNKNOWN: i32 = 100_000;
 const WHEEL_ENDS: Duration = Duration::from_millis(420);
+pub(super) const CLOSED: &str = "a janela que eu estava lendo fechou ou mudou";
 /// A picture, in the text of a page.
 const PICTURE: char = '\u{FFFC}';
 
 pub(super) struct WindowsRoom {
     automation: UIAutomation,
     voice: WindowsVoice,
+    /// Of the person, that it knows of.
+    escapes: u64,
     /// When it last looked for the Magnifier, and found it off.
     unmagnified: Option<Instant>,
-    /// Where it put the pointer, and until when it is the person's, if they moved it.
+    /// Where the pointer was the last time, and until when it is the person's, if they moved it.
     pointer: Option<(i32, i32)>,
     theirs_until: Option<Instant>,
 }
@@ -45,7 +48,7 @@ impl WindowsRoom {
         system::start_here()?;
         let automation = UIAutomation::new_direct().map_err(|error| error.to_string())?;
         let voice = WindowsVoice::new()?;
-        Ok(Self { automation, voice, unmagnified: None, pointer: None, theirs_until: None })
+        Ok(Self { automation, voice, escapes: 0, unmagnified: None, pointer: None, theirs_until: None })
     }
 }
 
@@ -80,7 +83,7 @@ impl Room for WindowsRoom {
     }
 
     fn stopped(&mut self) -> bool {
-        system::escaped()
+        system::escaped(&mut self.escapes)
     }
 
     fn follow(&mut self, word: Area) {
@@ -97,10 +100,11 @@ impl Room for WindowsRoom {
         self.unmagnified = None;
         let part = |side: i32| (side as f32 / times).round() as i32;
         let shown = Area { left, top, right: left + part(screen.width()), bottom: top + part(screen.height()) };
-        let is_theirs = self.pointer.is_some_and(|ours| system::pointer().is_some_and(|there| there != ours));
-        if is_theirs {
-            (self.theirs_until, self.pointer) = (Some(now + Duration::from_secs(4)), None);
+        let there = system::pointer();
+        if self.pointer.is_some() && self.pointer != there {
+            self.theirs_until = Some(now + Duration::from_secs(4));
         }
+        self.pointer = there;
         let may = self.theirs_until.is_none_or(|until| now >= until) && word.inside(&screen).is_some();
         if let Some(point) = to_be_seen(word, shown).filter(|_| may) {
             self.pointer = system::point_to(point);
@@ -172,7 +176,11 @@ impl Written {
         Some((at, more))
     }
 
+    /// Nothing when another tab is in its place, or the window is put away.
     fn view(&self) -> Option<Area> {
+        if self.document.is_offscreen().unwrap_or(true) {
+            return None;
+        }
         let place = area_of(&self.document)?;
         place.inside(&system::area_of(self.window)?)
     }
@@ -191,7 +199,7 @@ impl Written {
 
 impl Page for Written {
     fn text(&mut self) -> Result<String, String> {
-        let gone = |_| "a janela que eu estava lendo fechou ou mudou".to_owned();
+        let gone = |_| CLOSED.to_owned();
         let text = self.here.get_text(-1).map_err(gone)?;
         let is_picture = text.contains(PICTURE) && !text.chars().any(char::is_alphanumeric);
         self.picture = if is_picture { described(&self.here) } else { None };
@@ -216,7 +224,7 @@ impl Page for Written {
             self.here = next;
             Ok(true)
         };
-        go().map_err(|_| "a janela que eu estava lendo fechou ou mudou".to_owned())
+        go().map_err(|_| CLOSED.to_owned())
     }
 
     fn place(&mut self, letters: &Range<usize>) -> Option<Place> {
@@ -361,7 +369,7 @@ impl Things {
 
 impl Page for Things {
     fn text(&mut self) -> Result<String, String> {
-        Ok(self.things[self.at].1.clone())
+        if system::is_open(self.window) { Ok(self.things[self.at].1.clone()) } else { Err(CLOSED.to_owned()) }
     }
 
     fn go(&mut self, forward: bool) -> Result<bool, String> {

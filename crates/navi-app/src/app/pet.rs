@@ -51,6 +51,8 @@ pub(super) struct Corner {
     /// Where it went to show something, away from its corner; and how it gets there and back.
     visiting: Cell<Option<[i32; 2]>>,
     flying: Timer,
+    /// What it shows now, or is on its way to.
+    showing: RefCell<Option<(Area, SharedString)>>,
     /// It came out only for that.
     came_out: Cell<bool>,
     /// How it is when it is not showing anything.
@@ -74,6 +76,7 @@ impl Corner {
             said: RefCell::default(),
             visiting: Cell::default(),
             flying: Timer::default(),
+            showing: RefCell::default(),
             came_out: Cell::default(),
             mood: Cell::default(),
             ring: Aside::new(PointWindow::new, true)?,
@@ -323,7 +326,15 @@ impl App {
 
     /// Where the face is, and the screen it is on. Everything in the screen's pixels.
     fn face(&self) -> Option<([i32; 2], [i32; 2], desktop::Place)> {
-        let left_at = self.corner.visiting.get().or(self.settings.borrow().pet.place);
+        self.face_at(self.corner.visiting.get().or(self.settings.borrow().pet.place))
+    }
+
+    /// The same, when it is not showing anything anywhere.
+    fn home(&self) -> Option<([i32; 2], [i32; 2], desktop::Place)> {
+        self.face_at(self.settings.borrow().pet.place)
+    }
+
+    fn face_at(&self, left_at: Option<[i32; 2]>) -> Option<([i32; 2], [i32; 2], desktop::Place)> {
         let screen =
             self.corner.window.window().with_winit_window(|window| desktop::place_at(window, left_at)).flatten()?;
         let wide = self.corner.window.get_size();
@@ -379,7 +390,7 @@ impl App {
         if self.rests() != Rest::Pet {
             return None;
         }
-        let (face, size, screen) = self.face()?;
+        let (face, size, screen) = self.home()?;
         Some(opening(face, size, self.in_its_size(screen)))
     }
 
@@ -387,9 +398,12 @@ impl App {
 
     /// `lasts`: until something else is said, or for as long as it takes to read.
     pub(super) fn say(&self, text: &str, lasts: bool) {
-        if !self.settings.borrow().pet.talks {
-            return;
+        if self.settings.borrow().pet.talks {
+            self.balloon(text, lasts);
         }
+    }
+
+    pub(super) fn balloon(&self, text: &str, lasts: bool) {
         let text = in_short(text);
         self.corner.window.set_balloon(text.as_str().into());
         self.corner.said.replace(text.clone());
@@ -461,14 +475,32 @@ impl App {
             self.corner.came_out.set(true);
             self.show_pet();
         }
+        self.corner.showing.replace(Some((area, say.into())));
+        self.go_there(area, say);
+    }
+
+    fn go_there(self: &Rc<Self>, area: Area, say: &str) {
+        let point = [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)];
+        let (face, screen) = (self.face(), self.screen_at(Some(point)));
+        let (Some((face, _, _)), Some(screen)) = (face, screen) else {
+            // The system gives it a window only a moment after it comes out for the first time.
+            let again = self.then(|app| {
+                let showing = app.corner.showing.borrow().clone();
+                if let Some((area, say)) = showing {
+                    app.go_there(area, &say);
+                }
+            });
+            return Timer::single_shot(Duration::from_millis(80), again);
+        };
         let pet = &self.corner.window;
         self.corner.balloon.stop();
         pet.set_mood(Mood::Curious);
         // How large it is with the balloon has to be known before it goes; it is seen when it gets there.
         pet.set_balloon(say.into());
-        let (Some((face, size, _)), Some(screen)) = (self.face(), screen) else { return };
         let (wide, high) = (pet.get_wanted_width(), pet.get_wanted_height());
         let window = [wide, high, pet.get_margin()].map(|side| (side * screen.scale).round() as i32);
+        // As large as it is there, which may not be the screen it comes from.
+        let size = [1.0, 66.0 / 96.0].map(|part| (pet.get_size() * part * screen.scale).round() as i32);
         let to = beside(area, size, window, screen);
         pet.set_balloon(SharedString::new());
         let say = SharedString::from(say);
@@ -478,11 +510,20 @@ impl App {
     pub(super) fn come_back(self: &Rc<Self>) {
         self.corner.ring.window.set_seen(false);
         self.corner.ring.hide();
-        let Some(from) = self.corner.visiting.get() else { return };
+        if self.corner.showing.take().is_none() {
+            return;
+        }
         self.corner.window.set_balloon(SharedString::new());
+        let Some(from) = self.corner.visiting.get() else {
+            // It had not even left.
+            self.corner.window.set_mood(self.corner.mood.get());
+            if self.corner.came_out.replace(false) {
+                self.hide_pet();
+            }
+            return;
+        };
         self.corner.window.set_mood(Mood::Happy);
-        self.corner.visiting.set(None);
-        let home = self.face().map_or(from, |(home, _, _)| home);
+        let home = self.home().map_or(from, |(home, _, _)| home);
         self.fly(from, home, |app| {
             app.corner.visiting.set(None);
             app.corner.window.set_mood(app.corner.mood.get());

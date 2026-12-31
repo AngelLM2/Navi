@@ -20,6 +20,8 @@ type Word = (String, Area);
 
 pub(super) struct Picture {
     window: isize,
+    /// Where the window was when the picture was taken.
+    corner: (i32, i32),
     paragraphs: Vec<Vec<Word>>,
     at: usize,
 }
@@ -28,6 +30,7 @@ impl Picture {
     /// Nothing if no text is seen in it, or if this Windows does not read pictures. `page`: only what is in
     /// this part of it, and not the bars of a browser.
     pub(super) fn open(window: isize, page: Option<Area>, from: Option<&str>) -> Option<Self> {
+        let inside = system::area_of(window)?;
         let mut lines = words_in(&system::picture_of(system::handle(window)).ok()?).ok()?;
         for line in &mut lines {
             line.retain(|(_, area)| {
@@ -39,7 +42,7 @@ impl Picture {
         if paragraphs.iter().map(Vec::len).sum::<usize>() < FEWEST_WORDS {
             return None;
         }
-        let mut picture = Self { window, paragraphs, at: 0 };
+        let mut picture = Self { window, corner: (inside.left, inside.top), paragraphs, at: 0 };
         if let Some(from) = from.map(str::to_lowercase) {
             picture.at = picture.paragraphs.iter().position(|words| said(words).to_lowercase().contains(&from))?;
         }
@@ -49,7 +52,8 @@ impl Picture {
 
 impl Page for Picture {
     fn text(&mut self) -> Result<String, String> {
-        Ok(said(&self.paragraphs[self.at]))
+        let is_open = system::is_open(self.window);
+        if is_open { Ok(said(&self.paragraphs[self.at])) } else { Err(super::windows::CLOSED.to_owned()) }
     }
 
     fn go(&mut self, forward: bool) -> Result<bool, String> {
@@ -61,6 +65,7 @@ impl Page for Picture {
 
     fn place(&mut self, letters: &Range<usize>) -> Option<Place> {
         let view = system::area_of(self.window)?;
+        let (across, down) = (view.left - self.corner.0, view.top - self.corner.1);
         let mut end = 0;
         let mut areas = Vec::new();
         for (word, area) in &self.paragraphs[self.at] {
@@ -68,7 +73,12 @@ impl Page for Picture {
             // And the blank after it.
             end += word.chars().count() + 1;
             if start < letters.end && letters.start < end - 1 {
-                areas.push(*area);
+                areas.push(Area {
+                    left: area.left + across,
+                    top: area.top + down,
+                    right: area.right + across,
+                    bottom: area.bottom + down,
+                });
             }
         }
         let lines = super::windows::lines_of(&areas);

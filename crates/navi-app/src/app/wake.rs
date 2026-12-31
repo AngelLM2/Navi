@@ -10,7 +10,7 @@ use navi_computer::reading::Step;
 use navi_core::ai::agent::Decision;
 use navi_core::data::store::{self, plain};
 use navi_core::tools::Trust;
-use slint::{SharedString, Timer, TimerMode};
+use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 use tokio::sync::mpsc;
 
 use super::App;
@@ -305,9 +305,10 @@ impl App {
             match asked {
                 Ok(Some(asked)) if !plain(&asked).is_empty() => app.heard_in_a_call(&asked),
                 // Nobody was calling, or they changed their mind.
-                Ok(_) => app.read_on(),
+                Ok(_) => {}
                 Err(why) => app.tell_the_person(&why),
             }
+            app.read_on();
         });
     }
 
@@ -333,9 +334,15 @@ impl App {
         }
     }
 
-    pub(super) fn tell_the_person(&self, what: &str) {
+    /// Whatever Navi is when nobody uses it, and even if it does not talk: this they asked for.
+    pub(super) fn tell_the_person(self: &Rc<Self>, what: &str) {
         self.window.set_notice(what.into());
-        self.say(what, false);
+        let window = self.window.window();
+        if self.is_a_pet_now() {
+            self.balloon(what, false);
+        } else if !window.is_visible() || window.is_minimized() {
+            self.come_to_front();
+        }
     }
 
     // ---- how it shows ----

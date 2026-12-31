@@ -98,6 +98,11 @@ def responde(modelo, pedido, sistema, respostas):
     if "lembra de mim" in pedido:
         lembra = "Quer ser chamada de Bia" in sistema
         return [fala("Claro, Bia! E sei que você gosta de respostas curtas." if lembra else "Ainda não sei nada sobre você.")]
+    if "sem óculos" in pedido:
+        if feito == 0:
+            return [chama("Acessibilidade__zoom", to="larger"),
+                    chama("Acessibilidade__read_aloud", **{"from": "Para as crianças", "paragraphs": 3})]
+        return [fala("Aumentei a letra e estou lendo essa parte." if "being read aloud" in " ".join(respostas) else f"Não deu: {ultima[:200]}")]
     if "onde eu clico" in pedido:
         if feito == 0:
             return [chama("Computador__read_window")]

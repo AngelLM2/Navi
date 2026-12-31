@@ -204,7 +204,8 @@ impl App {
         let (Some(microphone), Some(model)) = (self.voice.microphone.take(), self.voice_file()) else {
             // It had not opened yet: nothing was heard.
             self.voice.turn.set(self.voice.turn.get() + 1);
-            return self.window.set_speech(Speech::None);
+            self.window.set_speech(Speech::None);
+            return self.read_on();
         };
         self.window.set_speech(Speech::Writing);
         let turn = self.voice.turn.get();
@@ -222,7 +223,10 @@ impl App {
         self.later(writing, move |app, said| match said {
             _ if app.voice.turn.get() != turn => {}
             Ok(said) if said.is_empty() => app.speech_failed("Não ouvi nada."),
-            Ok(said) => app.heard(&said),
+            Ok(said) => {
+                app.heard(&said);
+                app.read_on();
+            }
             Err(why) => app.speech_failed(&why),
         });
     }

@@ -24,6 +24,7 @@ struct Room {
     presses: Vec<Option<(i32, i32)>>,
     program: &'static str,
     magnified: f32,
+    slow: bool,
 }
 
 #[derive(Clone)]
@@ -140,7 +141,11 @@ impl Hands for FakeHands {
     fn stopped(&mut self) -> bool {
         std::mem::take(&mut self.room().escape)
     }
-    fn wait(&mut self, _milliseconds: u64) {}
+    fn wait(&mut self, milliseconds: u64) {
+        if self.room().slow {
+            std::thread::sleep(std::time::Duration::from_millis(milliseconds));
+        }
+    }
 }
 
 fn computer() -> (Computer, FakeHands) {
@@ -163,6 +168,7 @@ fn computer() -> (Computer, FakeHands) {
         presses: Vec::new(),
         program: "notepad",
         magnified: 1.0,
+        slow: false,
     };
     let hands = FakeHands(Arc::new(Mutex::new(room)));
     let theirs = hands.clone();
@@ -380,6 +386,22 @@ async fn it_shows_where_to_click_and_waits_for_them() {
 }
 
 #[tokio::test]
+async fn what_the_person_asks_does_not_wait_for_what_only_waits() {
+    let (computer, hands) = computer();
+    // Real time, as a person takes.
+    hands.room().slow = true;
+    let pointing = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 60}));
+    let asking = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        computer.context().await
+    };
+    let began = std::time::Instant::now();
+    let (pointed, context) = tokio::join!(pointing, asking);
+    assert!(began.elapsed() < std::time::Duration::from_secs(3), "{:?}", began.elapsed());
+    assert!(pointed.text.contains("something else") && context.is_some());
+}
+
+#[tokio::test]
 async fn who_wants_to_do_it_themselves_is_only_shown() {
     let (computer, _) = computer();
     let names = |computer: &Computer| computer.tools().into_iter().map(|tool| tool.name).collect::<Vec<_>>();
@@ -416,6 +438,13 @@ async fn things_get_larger_in_the_way_of_each_program_and_back() {
     computer.zoom(Size::Larger, true, None).await;
     computer.zoom(Size::Normal, false, None).await;
     assert!(hands.done().is_empty() && hands.room().magnified == 1.0);
+
+    // Theirs stays on when what goes back is the page.
+    hands.room().magnified = 2.0;
+    computer.zoom(Size::Larger, false, Some(1)).await;
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!((hands.done().len(), hands.room().magnified), (2, 2.0));
+    hands.room().magnified = 1.0;
 
     // One that does not do it by itself: the whole screen.
     hands.room().program = "sistema-antigo";

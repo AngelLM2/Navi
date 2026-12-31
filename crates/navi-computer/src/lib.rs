@@ -170,6 +170,8 @@ pub struct Computer {
     pointed: Mutex<Option<UnboundedReceiver<Option<Pointed>>>>,
     /// It shows the person what to press, and presses nothing itself.
     only_shows: AtomicBool,
+    /// The person asked for something themselves: what only waits gives way.
+    in_a_hurry: Arc<AtomicBool>,
     /// Which addresses came from somewhere.
     internet: Option<Arc<Internet>>,
 }
@@ -187,8 +189,16 @@ impl Computer {
     pub fn with<H: Hands>(hands: impl FnOnce() -> Result<H, String> + Send + 'static) -> Self {
         let (jobs, inbox) = mpsc::channel();
         let (point, pointed) = unbounded_channel();
-        std::thread::spawn(move || worker::work(&inbox, hands(), point));
-        Self { jobs, pointed: Mutex::new(Some(pointed)), only_shows: AtomicBool::new(false), internet: None }
+        let in_a_hurry = Arc::<AtomicBool>::default();
+        let hurry = in_a_hurry.clone();
+        std::thread::spawn(move || worker::work(&inbox, hands(), point, hurry));
+        Self {
+            jobs,
+            pointed: Mutex::new(Some(pointed)),
+            only_shows: AtomicBool::new(false),
+            in_a_hurry,
+            internet: None,
+        }
     }
 
     /// What is to be marked on the screen, as it comes. Only the first who asks gets it.
@@ -216,6 +226,7 @@ impl Computer {
     /// Where the person is. Asked when Navi is called, before its window comes to the front.
     pub fn context(&self) -> impl Future<Output = Option<Context>> + use<> {
         let (answer, wait) = oneshot::channel();
+        self.in_a_hurry.store(true, Ordering::Relaxed);
         let sent = self.jobs.send(Job::Context(answer));
         async move {
             sent.ok()?;
@@ -240,6 +251,7 @@ impl Computer {
 
     /// Makes what the person is looking at larger or smaller. `times`: how many steps, if not the usual.
     pub async fn zoom(&self, to: Size, whole_screen: bool, times: Option<u32>) -> ToolOutput {
+        self.in_a_hurry.store(true, Ordering::Relaxed);
         self.ask(|answer| Job::Zoom { to, whole_screen, times, answer }).await.unwrap_or_else(gone)
     }
 

@@ -190,6 +190,7 @@ pub fn run() -> Result<(), Failure> {
         (Which::Toggle, Press::Down) => app.aloud.step(Step::Toggle),
         (Which::Back, Press::Down) => app.aloud.step(Step::Back),
         (Which::Skip, Press::Down) => app.aloud.step(Step::Skip),
+        (Which::Stop, Press::Down) => app.aloud.step(Step::Stop),
         (_, Press::Up) => {}
     });
     slint::spawn_local(async move {
@@ -298,7 +299,11 @@ impl App {
         let window = &app.window;
         window.set_exchanges(ModelRc::from(app.talk().exchanges.clone()));
         app.wear();
-        Theme::get(window).set_motion(desktop::motion());
+        // Each window has its own.
+        let motion = desktop::motion();
+        Theme::get(window).set_motion(motion);
+        Theme::get(&app.corner.window).set_motion(motion);
+        Theme::get(&app.aloud.bar.window).set_motion(motion);
 
         window.on_ask(app.with(|app, question: SharedString| app.ask(&question)));
         window.on_ask_harder(app.with(|app, question: SharedString| {
@@ -410,6 +415,10 @@ impl App {
 
     fn come_to_front(self: &Rc<Self>) {
         self.touched();
+        // They may have gone to put a voice in Windows, and come back.
+        if self.window.get_in_settings() {
+            self.load_reading_voices();
+        }
         if self.window.show().is_err() {
             return;
         }
@@ -491,12 +500,32 @@ impl App {
             return;
         }
         // The limits of before are of the size of before.
+        let wide = (WIDTH * wanted).round() as u32;
         window.with_winit_window(|window| {
-            window.set_min_inner_size(None::<winit::dpi::PhysicalSize<u32>>);
-            window.set_max_inner_size(None::<winit::dpi::PhysicalSize<u32>>);
+            window.set_min_inner_size(Some(winit::dpi::PhysicalSize::new(wide, 1)));
+            window.set_max_inner_size(Some(winit::dpi::PhysicalSize::new(wide, 20_000)));
         });
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: wanted });
-        self.resize(self.window.get_wanted_height());
+        // Larger, it could go out of the screen from where it is.
+        if self.corner.dragged.get() {
+            self.resize(self.window.get_wanted_height());
+            self.bring_inside();
+        } else {
+            window.with_winit_window(|window| self.settle(window));
+        }
+    }
+
+    /// Where the person dragged it to, or as near as it is whole on the screen.
+    fn bring_inside(&self) {
+        let scale = self.window.window().scale_factor();
+        let [wide, high] = [WIDTH, self.window.get_wanted_height()].map(|side| (side * scale).round() as i32);
+        self.window.window().with_winit_window(|window| {
+            let Ok(at) = window.outer_position() else { return };
+            let Some(place) = desktop::place_at(window, Some([at.x + wide / 2, at.y + high / 2])) else { return };
+            let left = at.x.min(place.right - wide).max(place.left);
+            let top = at.y.min(place.top + place.height - high).max(place.top);
+            window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
+        });
     }
 
     fn listen_to_sizes(self: &Rc<Self>, mut sizes: mpsc::UnboundedReceiver<Size>) {
@@ -796,6 +825,7 @@ impl App {
     {
         let id = talk.asked.get() + 1;
         talk.asked.set(id);
+        self.hotkeys.borrow_mut().take_the_escape(false);
         let (sender, mut news) = mpsc::unbounded_channel();
         let task = self.runtime.spawn(async move {
             let (events, mut happened) = mpsc::unbounded_channel();

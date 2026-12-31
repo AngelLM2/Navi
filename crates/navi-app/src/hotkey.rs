@@ -24,6 +24,8 @@ pub enum Which {
     Toggle,
     Back,
     Skip,
+    /// Esc, while a voice speaks: it is for the voice, and not for the window it reads.
+    Stop,
 }
 
 const OF_MUSIC: [(Which, Code); 3] = [
@@ -88,6 +90,15 @@ impl Hotkeys {
         if let Some(manager) = &self.manager {
             // Not ours to give back any more is as good as given back.
             let _ = manager.unregister(old);
+        }
+    }
+
+    pub fn take_the_escape(&mut self, on: bool) {
+        if on {
+            // Without it, the reading sees that it was pressed; and so does the window.
+            let _ = self.register(Which::Stop, HotKey::new(None, Code::Escape), "");
+        } else {
+            self.let_go(Which::Stop);
         }
     }
 

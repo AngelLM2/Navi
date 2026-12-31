@@ -9,7 +9,7 @@ use navi_computer::Size;
 use navi_computer::reading::{Area, Manner, News, Now, Reader, Step, VoiceInfo, What};
 use navi_core::data::settings::Access;
 use navi_core::data::store::plain;
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -73,6 +73,11 @@ impl Aloud {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn is_hushed(&self) -> bool {
+        self.hushed.get()
+    }
+
     pub(super) fn is_reading(&self) -> bool {
         self.now.borrow().is_some()
     }
@@ -116,20 +121,26 @@ pub(super) fn order(said: &str, reading: bool) -> Option<Order> {
     if reading && let Some((_, step)) = SPEAKING.iter().find(|((asks, with), _)| fits(asks, with)) {
         return Some(Order::Step(*step));
     }
-    if fits(&["le", "leia", "ler", "leitura"], PLACES) {
+    // “Para de ler”, with nothing being read, is not to begin.
+    let begins = said.split_whitespace().find(|word| !["navi", "ei", "oi", "pode"].contains(word));
+    let is_an_end = begins.is_some_and(|word| ["para", "pare", "parar", "chega"].contains(&word));
+    if !is_an_end && fits(&["le", "leia", "ler", "leitura"], PLACES) {
         return Some(Order::Read);
     }
+    // “Diminui o texto” may be about what was written, and “maior” about anything: those are for an AI.
     let sizes: [(&[&str], Size); 3] = [
         (
             &["tamanho normal", "volta ao normal", "voltar ao normal", "tira o zoom", "tirar o zoom", "sem zoom"],
             Size::Normal,
         ),
-        (&["aumenta", "aumentar", "da zoom", "dar zoom", "da um zoom", "mais zoom", "maior", "zoom"], Size::Larger),
-        (&["diminui", "diminuir", "menos zoom", "menor"], Size::Smaller),
+        (&["aumenta", "aumentar", "da zoom", "dar zoom", "da um zoom", "mais zoom", "zoom"], Size::Larger),
+        (&["diminui", "diminuir", "menos zoom"], Size::Smaller),
     ];
-    let with =
-        [PLACES, &["letra", "letras", "tamanho", "fonte", "zoom", "mais", "bem", "ao", "volta", "voltar"]].concat();
-    sizes.iter().find(|(asks, _)| fits(asks, &with)).map(|(_, size)| Order::Zoom(*size))
+    const SHOWN: &[&str] = &[
+        "pagina", "janela", "tela", "letra", "letras", "tamanho", "fonte", "zoom", "mais", "bem", "ao", "volta",
+        "voltar",
+    ];
+    sizes.iter().find(|(asks, _)| fits(asks, SHOWN)).map(|(_, size)| Order::Zoom(*size))
 }
 
 /// What is left of what was said without these words, if they are there.
@@ -152,13 +163,7 @@ impl App {
             app.aloud.moving.start(TimerMode::SingleShot, HELD, || {});
             app.aloud.bar.window.window().with_winit_window(|window| window.drag_window());
         }));
-        let moved = self.with(|app, to: winit::dpi::PhysicalPosition<i32>| app.bar_moved([to.x, to.y]));
-        bar.window().on_winit_window_event(move |_, event| {
-            if let winit::event::WindowEvent::Moved(to) = event {
-                moved(*to);
-            }
-            EventResult::Propagate
-        });
+        self.aloud.bar.on_moved(self.with(|app, to: [i32; 2]| app.bar_moved(to)));
         let place = self.then(|app| app.place_the_bar());
         bar.on_fit(move |_, _| place());
         self.aloud.marks.window.set_lines(ModelRc::from(self.aloud.lines.clone()));
@@ -178,6 +183,8 @@ impl App {
             let at = usize::try_from(index).ok().and_then(|index| index.checked_sub(1));
             let id = at.and_then(|at| app.aloud.voices.borrow().get(at).map(|voice| voice.id.clone()));
             app.change_access(|access| access.voice = id.unwrap_or_default());
+            // It may have been that there was no voice.
+            app.window.set_notice(SharedString::new());
         }));
         window.on_change_reading_speed(self.with(|app, faster: bool| {
             let speed = navi_computer::reading::next_speed(app.settings.borrow().access.speed as f32 / 100.0, faster);
@@ -284,12 +291,14 @@ impl App {
 
     /// A step larger or smaller, or as Windows is.
     pub(super) fn change_own_size(self: &Rc<Self>, to: Size) {
-        let at = |size: u32| Access::SIZES.iter().position(|other| *other == size).unwrap_or(1).max(1);
         self.change_access(|access| {
+            let of_windows = (desktop::text_size() * 100.0).round() as u32;
+            let now = if access.size == 0 { of_windows } else { access.size };
+            let sizes = Access::SIZES[1..].iter().copied();
             access.size = match to {
                 Size::Normal => 0,
-                Size::Larger => Access::SIZES[(at(access.size) + 1).min(Access::SIZES.len() - 1)],
-                Size::Smaller => Access::SIZES[(at(access.size) - 1).max(1)],
+                Size::Larger => sizes.clone().find(|size| *size > now).unwrap_or(access.size),
+                Size::Smaller => sizes.rev().find(|size| *size < now).unwrap_or(access.size),
             };
         });
     }
@@ -339,6 +348,10 @@ impl App {
         let Some(order) = order(asked, self.aloud.is_reading()).filter(|_| self.aloud.reader.is_some()) else {
             return false;
         };
+        // In a project “aumenta a fonte” is about what is made there.
+        if self.talk().project.borrow().is_some() && !matches!(order, Order::Step(_)) {
+            return false;
+        }
         let was_hushed = self.aloud.hushed.replace(false);
         match order {
             Order::Read => self.read_window(),
@@ -369,7 +382,7 @@ impl App {
         self.aloud.hushed.set(false);
     }
 
-    /// They said nothing after all.
+    /// What they said was not about the reading, nor for an AI: it goes on.
     pub(super) fn read_on(&self) {
         if self.aloud.hushed.replace(false) {
             self.aloud.step(Step::GoOn);
@@ -392,6 +405,7 @@ impl App {
         match news {
             News::Began { on_screen } => {
                 self.aloud.ending.stop();
+                self.window.set_notice(SharedString::new());
                 self.aloud.now.replace(Some(Now::default()));
                 self.aloud.bar.window.set_look(self.window.get_look());
                 self.hotkeys.borrow_mut().take_the_music_keys(true);
@@ -410,6 +424,12 @@ impl App {
     }
 
     fn reading_is_at(self: &Rc<Self>, now: Now) {
+        // Whoever is by the computer now may not be who asked.
+        if !now.paused && desktop::is_locked() {
+            self.aloud.step(Step::Pause);
+        }
+        // While an AI works, Esc is the brake of it all, and one it presses itself has to get where it goes.
+        self.hotkeys.borrow_mut().take_the_escape(!now.paused && !self.is_at_work());
         let bar = &self.aloud.bar.window;
         bar.set_paused(now.paused);
         bar.set_speed(view::speed(now.speed).into());
@@ -469,6 +489,7 @@ impl App {
         self.aloud.now.take();
         self.aloud.hushed.set(false);
         self.hotkeys.borrow_mut().take_the_music_keys(false);
+        self.hotkeys.borrow_mut().take_the_escape(false);
         self.aloud.marks.hide();
         self.aloud.lines.set_vec(Vec::new());
         let goes = self.then(|app| {
@@ -500,13 +521,20 @@ impl App {
         }
         let bar = &self.aloud.bar;
         let reads_at = self.aloud.now.borrow().as_ref().and_then(|now| now.view);
-        let point = reads_at.map(|view| [i32::midpoint(view.left, view.right), i32::midpoint(view.top, view.bottom)]);
-        let Some(screen) = self.screen_at(point) else { return };
+        let reads_at =
+            reads_at.map(|view| [i32::midpoint(view.left, view.right), i32::midpoint(view.top, view.bottom)]);
+        let dragged = self.aloud.dragged.get();
+        let Some(screen) = self.screen_at(dragged.or(reads_at)) else { return };
         let (wide, high) = (bar.window.get_wanted_width(), bar.window.get_wanted_height());
         let [wide, high, foot] = [wide, high, FROM_THE_FOOT].map(|side| (side * screen.scale).round() as i32);
-        let corner = [i32::midpoint(screen.left, screen.right) - wide / 2, screen.top + screen.height - high - foot];
-        // Where the person dragged it to, it stays, with its foot where it was.
-        let corner = self.aloud.dragged.get().map_or(corner, |[left, floor]| [left, floor - high]);
+        let bottom = screen.top + screen.height;
+        let corner = match dragged {
+            // Where the person dragged it to, it stays, with its foot where it was, and whole on the screen.
+            Some([left, floor]) => {
+                [left.min(screen.right - wide).max(screen.left), (floor - high).min(bottom - high).max(screen.top)]
+            }
+            None => [i32::midpoint(screen.left, screen.right) - wide / 2, bottom - high - foot],
+        };
         bar.place(corner, [wide, high]);
     }
 
@@ -568,6 +596,12 @@ mod tests {
             "",
             "abre a página da loja",
             "qual é o maior planeta?",
+            "para de ler",
+            "para a leitura",
+            "diminui o texto",
+            "maior",
+            "menor",
+            "aumenta o artigo",
             "escreve um texto maior sobre isso",
         ] {
             assert_eq!(order(said, false), None, "{said}");

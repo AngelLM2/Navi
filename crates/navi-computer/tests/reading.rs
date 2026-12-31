@@ -224,6 +224,17 @@ fn notepad() {
     assert!(seen.iter().any(|(_, now)| now.sentence.starts_with("Se der, uma dúzia") && now.view.is_some()));
     assert!(!seen.iter().any(|(_, now)| now.sentence.contains("Minimize") || now.sentence.contains("Menu")));
 
+    // Stopped while it was paused, it stops all the same, and the next time it speaks.
+    futures::executor::block_on(reader.read(What::Window { window, from: None }, None)).expect("it reads again");
+    std::thread::sleep(Duration::from_millis(700));
+    reader.step(Step::Pause);
+    std::thread::sleep(Duration::from_millis(400));
+    let began = Instant::now();
+    reader.step(Step::Stop);
+    let (_, end) = listen(&told, Duration::from_secs(5));
+    println!("it stopped in {:.2} s", began.elapsed().as_secs_f32());
+    assert_eq!(end, News::Over { whole: false });
+
     // The Magnifier takes a moment to open, and tells how much it magnifies.
     let zoomed = futures::executor::block_on(computer.zoom(Size::Larger, true, None)).text;
     println!("{zoomed}");

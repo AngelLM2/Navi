@@ -829,14 +829,26 @@ fn shows_what_it_reads(app: &Rc<App>) {
     assert!(!app.aloud.marks.is_shown() && bar.window.get_paused());
     assert_eq!(bar.window.get_caption(), "A feira voltou.");
 
-    // A few words to it are no question for an AI.
+    // Paused to hear them, it goes on if they let go of the key before there was anything to hear.
     app.reading_told(News::At(now));
+    app.hush_the_reading();
+    assert!(app.aloud.is_hushed());
+    app.window.set_speech(Speech::Listening);
+    app.stop_listening();
+    assert!(!app.aloud.is_hushed() && app.window.get_speech() == Speech::None);
     app.window.invoke_pick_tone(2);
     assert_eq!(app.settings.borrow().access.tone, "blue");
     app.reading_told(News::Over { whole: false });
     assert!(!bar.is_shown() && !app.aloud.marks.is_shown() && !app.aloud.is_reading());
     app.reading_told(News::Failed("não achei alto-falante nem fone neste computador".into()));
     assert_eq!(app.window.get_notice(), "Não achei alto-falante nem fone neste computador.");
+    // Hidden, with no character to say it, Navi comes to say it itself.
+    app.settings.borrow_mut().pet.rest = Rest::Hidden;
+    app.hide_pet();
+    app.window.hide().expect("hidden");
+    app.tell_the_person("Não há uma janela aberta para eu ler.");
+    assert!(app.window.window().is_visible());
+    app.settings.borrow_mut().pet.rest = Rest::Pet;
 
     app.window.invoke_save_reading_hotkey("banana".into());
     assert!(app.window.get_access().problem.contains("banana"));
@@ -865,6 +877,7 @@ async fn shows_where_to_click(app: &Rc<App>) {
     assert!(app.is_a_pet_now() && app.corner.ring.is_shown(), "it is out, and the ring is there");
     app.come_back();
     assert!(!app.corner.ring.is_shown());
+    app.come_back();
     app.window.invoke_set_shows(true);
     app.settings.borrow_mut().computer = true;
     assert!(app.settings.borrow().access.shows && app.told().contains("their own hands"), "the AI knows it");
