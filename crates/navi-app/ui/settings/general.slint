@@ -26,6 +26,7 @@ export struct PlanView {
 }
 
 export struct SettingsView {
+    version: string,
     plan: PlanView,
     provider: int,
     needs-key: bool,
@@ -166,6 +167,7 @@ export component GeneralPage inherits VerticalLayout {
     callback pick-rice(string);
     callback save-hotkey(string);
     callback quit;
+    callback open-licenses;
     private property <bool> changing-key;
     private property <int> shown-provider: root.view.provider;
     changed shown-provider => {
@@ -355,6 +357,29 @@ export component GeneralPage inherits VerticalLayout {
                 text: "Sair do Navi";
                 clicked => {
                     root.quit();
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Sobre";
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: "Navi " + root.view.version;
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // The notices of the libraries and fonts that go inside the program.
+            Button {
+                text: "Licenças";
+                clicked => {
+                    root.open-licenses();
                 }
             }
         }

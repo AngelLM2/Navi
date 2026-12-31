@@ -43,6 +43,8 @@ jobs:
             lint-
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Every library has its notice in the program
+        run: python scripts/licenses.py --check
       - uses: actions/cache/save@v6
         if: always()
         with:

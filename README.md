@@ -3,7 +3,7 @@
 Um assistente que mora no canto da sua tela. Chame pelo atalho ou pela voz, peça, e volte ao que estava fazendo: ele faz.
 Feito em Rust, com a IA que você escolher, ou com várias.
 
-**Estado: 3.0.0-alpha.1.** Refeito do zero em Rust. O Navi 2, em Python, continua no
+**Estado: 3.0.0-alpha.2.** Refeito do zero em Rust. O Navi 2, em Python, continua no
 [histórico](https://github.com/AngelLM2/Navi/tree/a1a0d58).
 
 ## O que faz
@@ -120,6 +120,6 @@ O que vem de outras pessoas segue a licença delas:
 | [Slint](https://slint.dev), que desenha a janela | Royalty-free 2.0, com o selo abaixo |
 | Fontes Onest, Familjen Grotesk e JetBrains Mono | OFL 1.1, com os textos em [`crates/navi-app/ui/fonts`](crates/navi-app/ui/fonts) |
 | Modelos de voz Cohere Transcribe 2, baixados só quando você pede | Apache 2.0 |
-| Bibliotecas em Rust | MIT, Apache 2.0 e outras livres, dita na página de cada uma |
+| Bibliotecas em Rust | MIT, Apache 2.0 e outras livres. Todas em Ajustes > Geral > Licenças |
 
 <a href="https://madewithslint.com"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Feito com Slint" width="200"></a>

@@ -122,6 +122,7 @@ fn exchange(question: &str, answer: &str) -> Exchange {
 
 fn settings(rice: &str) -> SettingsView {
     SettingsView {
+        version: "3.0.0-alpha.2".into(),
         needs_key: true,
         has_key: true,
         key_place: "Cole a chave de API de Claude".into(),
@@ -369,6 +370,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..settings("tokyo-midnight")
     });
     studio.picture(&folder.join("09-ajustes-sem-chave.png"))?;
+    let position = LogicalPosition::new(300.0, 300.0);
+    studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -400.0 });
+    studio.picture(&folder.join("09-ajustes-sobre.png"))?;
 
     ui.set_settings(SettingsView {
         plan: PlanView {

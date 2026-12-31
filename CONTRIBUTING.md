@@ -8,6 +8,7 @@
    cargo fmt --all
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
+   python scripts/licenses.py     # só se mudou alguma biblioteca
    ```
 
 As mudanças entram pela branch `testes`. Quando a rodada do Windows passa nela, vão para a `main`.

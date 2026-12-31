@@ -1,5 +1,7 @@
 //! Who answers, how it looks, how it is called.
 
+use std::io;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -30,6 +32,17 @@ fn about(provider: Provider, abilities: Abilities) -> String {
     format!("{}{sees}{uses}", provider.terms())
 }
 
+/// The notices of what others made and goes inside the program (`scripts/licenses.py`).
+const LICENSES: &str = include_str!("../../licenses.txt");
+
+/// In a file, for the person's own text editor: it is too long for a small window.
+fn write_licenses(folder: &Path) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    let file = folder.join("licencas.txt");
+    std::fs::write(&file, LICENSES)?;
+    Ok(file)
+}
+
 impl App {
     pub(super) fn listen_to_preferences(self: &Rc<Self>) {
         let window = &self.window;
@@ -55,6 +68,12 @@ impl App {
         }));
         window.on_save_hotkey(self.with(|app, keys: SharedString| app.save_hotkey(&keys)));
         window.on_quit(self.then(App::quit));
+        window.on_open_licenses(self.then(|app| {
+            let opened = write_licenses(&app.folder).and_then(open::that_detached);
+            if let Err(error) = opened {
+                app.window.set_notice(format!("Não consegui abrir as licenças: {error}").into());
+            }
+        }));
         window.on_open_key_page(self.then(|app| {
             let settings = app.settings.borrow();
             let program = Program::of(settings.provider).filter(|_| settings.uses_plan());
@@ -271,6 +290,7 @@ impl App {
         self.window.set_ready(ready);
         self.window.set_started(settings.started);
         self.window.set_settings(SettingsView {
+            version: env!("CARGO_PKG_VERSION").into(),
             provider: Provider::ALL.iter().position(|p| *p == provider).unwrap_or(0) as i32,
             needs_key: provider.needs_key(),
             has_key,
@@ -290,5 +310,20 @@ impl App {
             hotkey: settings.hotkey.as_str().into(),
             problem: self.problem.borrow().as_str().into(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notices_go_with_the_program() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = write_licenses(&folder.path().join("new")).expect("written");
+        let text = std::fs::read_to_string(file).expect("read");
+        for part in ["Slint Royalty-free", "SIL OPEN FONT LICENSE", "Apache License", "Fonte: Onest"] {
+            assert!(text.contains(part), "{part}");
+        }
     }
 }

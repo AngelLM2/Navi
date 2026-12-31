@@ -536,7 +536,19 @@ def continua():
     time.sleep(2)
 
 
-@cena("20. Esquecido, ele dorme no canto dele")
+@cena("20. As licenças do que vai dentro dele, num clique")
+def licencas():
+    aperta("ctrl", ",")
+    clica("Geral", None)
+    espera("Navi 3.")
+    clica("Licenças")
+    assert auto.WindowControl(searchDepth=1, SubName="licencas").Exists(12, 0.3), "o arquivo nao abriu"
+    time.sleep(2)
+    na_frente()
+    aperta("esc")
+
+
+@cena("21. Esquecido, ele dorme no canto dele")
 def dorme():
     aperta("esc")
     anda(700, 200)
