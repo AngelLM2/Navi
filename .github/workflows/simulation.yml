@@ -23,11 +23,20 @@ concurrency:
 
 jobs:
   person:
+    name: person at ${{ matrix.scale }}%
     runs-on: windows-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scale: 100, width: 1440, height: 900, steps: 0 }
+          # As most laptops are.
+          - { scale: 150, width: 1920, height: 1080, steps: 2 }
     env:
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: "1"
+      ESCALA: ${{ matrix.scale }}
     steps:
       - uses: actions/checkout@v7
       - name: Is there a program of this commit still to come?
@@ -61,12 +70,17 @@ jobs:
         if: ${{ steps.wait.outputs.later != 'true' }}
         shell: pwsh
         continue-on-error: true
-        run: Set-DisplayResolution -Width 1440 -Height 900 -Force
+        # The number is what Settings uses when somebody chooses a scale there.
+        run: |
+          Set-DisplayResolution -Width ${{ matrix.width }} -Height ${{ matrix.height }} -Force
+          $screen = Add-Type -PassThru -Name Screen -Namespace Navi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, int steps, IntPtr nothing, uint tells);'
+          "scale: $($screen::SystemParametersInfo(0x009F, ${{ matrix.steps }}, [IntPtr]::Zero, 1))"
+          Start-Sleep 3
       - name: Bia
         if: ${{ steps.wait.outputs.later != 'true' }}
         run: python scripts/simulation/person.py exe/navi.exe
       - uses: actions/upload-artifact@v7
         if: ${{ always() && steps.wait.outputs.later != 'true' }}
         with:
-          name: simulation
+          name: ${{ matrix.scale == 100 && 'simulation' || format('simulation-{0}', matrix.scale) }}
           path: simulation

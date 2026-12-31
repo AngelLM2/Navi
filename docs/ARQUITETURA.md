@@ -93,5 +93,6 @@ Windows. Planilhas vão para `Documentos\Navi`.
   no Edge e no Firefox, a voz e o `navi.exe` aberto.
 - `crates/navi-voice/tests`: a voz e o chamado com áudios de verdade, quando você tem os áudios (o começo de cada arquivo diz
   como).
-- `scripts/simulation`: uma pessoa usando o `navi.exe` com teclado e mouse, em vídeo. Só a IA segue um roteiro.
+- `scripts/simulation`: uma pessoa usando o `navi.exe` com teclado e mouse, em vídeo, numa tela comum e numa a 150%, como
+  a dos notebooks. Só a IA segue um roteiro.
 - `cargo run -p navi-app --example preview -- prints`: desenha as telas em PNG, sem abrir nada.

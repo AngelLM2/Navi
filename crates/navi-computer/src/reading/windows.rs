@@ -27,6 +27,8 @@ const MOST_MENUS: usize = 60;
 /// How far a program may go that does not tell, in pixels.
 const UNKNOWN: i32 = 100_000;
 const WHEEL_ENDS: Duration = Duration::from_millis(420);
+/// How many letters are enough to tell a language.
+const SAMPLE: i32 = 2500;
 pub(super) const CLOSED: &str = "a janela que eu estava lendo fechou ou mudou";
 /// A picture, in the text of a page.
 const PICTURE: char = '\u{FFFC}';
@@ -206,6 +208,15 @@ impl Page for Written {
         Ok(self.picture.clone().unwrap_or(text))
     }
 
+    fn sample(&mut self) -> String {
+        let rest = || {
+            let rest = system::copy_of(&self.here)?;
+            rest.move_endpoint_by_range(Edge::End, &self.whole, Edge::End)?;
+            rest.get_text(SAMPLE)
+        };
+        rest().unwrap_or_default()
+    }
+
     fn go(&mut self, forward: bool) -> Result<bool, String> {
         let mut go = || -> Uia<bool> {
             let next = system::copy_of(&self.here)?;
@@ -370,6 +381,10 @@ impl Things {
 impl Page for Things {
     fn text(&mut self) -> Result<String, String> {
         if system::is_open(self.window) { Ok(self.things[self.at].1.clone()) } else { Err(CLOSED.to_owned()) }
+    }
+
+    fn sample(&mut self) -> String {
+        self.things[self.at..].iter().map(|(_, said)| said.as_str()).collect::<Vec<_>>().join(" ")
     }
 
     fn go(&mut self, forward: bool) -> Result<bool, String> {

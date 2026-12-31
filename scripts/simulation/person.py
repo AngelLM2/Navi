@@ -4,6 +4,7 @@ Cada passo confere o que apareceu na janela; o video e os prints ficam em `simul
 """
 
 import ctypes
+import ctypes.wintypes
 import json
 import math
 import os
@@ -27,6 +28,20 @@ SAIDA.mkdir(exist_ok=True)
 PASTA = pathlib.Path(os.environ["RUNNER_TEMP"]) / "bia"
 AJUSTES = PASTA / "settings.toml"
 auto.SetGlobalSearchTimeout(12)
+ctypes.windll.shcore.SetProcessDpiAwareness(2)  # os pontos de verdade da tela, em qualquer escala
+LARGURA, ALTURA = (ctypes.windll.user32.GetSystemMetrics(lado) for lado in (0, 1))
+
+
+def escala():
+    """Quanto o Windows aumenta tudo nesta tela: 1.5 em muitos notebooks."""
+    perto = ctypes.windll.user32.MonitorFromPoint(ctypes.wintypes.POINT(0, 0), 1)
+    pontos = ctypes.c_uint()
+    ctypes.windll.shcore.GetDpiForMonitor(perto, 0, ctypes.byref(pontos), ctypes.byref(pontos))
+    return pontos.value / 96
+
+
+ESCALA = escala()
+assert os.environ.get("ESCALA", "") in ("", f"{ESCALA:.0%}"[:-1]), f"a tela esta em {ESCALA:.0%}"
 legenda, gravando, notas, falhas = "", True, [], []
 
 
@@ -90,8 +105,8 @@ def mascote():
 def meio(janela):
     """O rosto dele: no canto de baixo da janelinha, que cresce com o balao."""
     caixa = janela.BoundingRectangle
-    na_esquerda = caixa.left < ctypes.windll.user32.GetSystemMetrics(0) // 2
-    return (caixa.left + 50 if na_esquerda else caixa.right - 50), caixa.bottom - 38
+    de_lado, de_baixo = int(50 * ESCALA), int(38 * ESCALA)
+    return (caixa.left + de_lado if caixa.left < LARGURA // 2 else caixa.right - de_lado), caixa.bottom - de_baixo
 
 
 def anda(x, y):
@@ -429,6 +444,15 @@ def conversas():
     time.sleep(1.5)
 
 
+def arrasta_o_mascote(x, y):
+    anda(*meio(mascote()))
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(0.2)
+    anda(x, y)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(1.5)
+
+
 @cena("14. Sem uso, ele vira o mascote. Dá para arrastar para onde quiser")
 def vira_mascote():
     aperta("esc")
@@ -438,13 +462,7 @@ def vira_mascote():
     na_mao = ctypes.windll.user32.GetForegroundWindow()
     assert na_mao != mascote().NativeWindowHandle, "o mascote tomou o teclado"
     time.sleep(2)
-    x, y = meio(mascote())
-    anda(x, y)
-    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
-    time.sleep(0.2)
-    anda(210, 560)
-    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
-    time.sleep(1.5)
+    arrasta_o_mascote(210, 560)
     x, y = meio(mascote())
     assert abs(x - 210) < 60 and abs(y - 560) < 60, f"ele ficou em {x}, {y}"
     print_da_tela("14-arrastado")
@@ -707,7 +725,7 @@ CHROME = pathlib.Path(os.environ["ProgramFiles"]) / "Google" / "Chrome" / "Appli
 @cena("23. Ela pede para ouvir a página. Sem voz em português, ele diz como pôr uma")
 def sem_voz():
     subprocess.Popen([str(CHROME), f"--user-data-dir={PASTA / 'chrome'}", "--no-first-run", "--no-default-browser-check",
-                      "--window-position=60,20", "--window-size=1050,800", endereco.replace("v1beta/", "feira")])
+                      "--window-position=60,20", f"--window-size=1050,{int(800 / ESCALA)}", endereco.replace("v1beta/", "feira")])
     assert pagina().Exists(25, 0.3), "a pagina nao abriu"
     time.sleep(2)
     vira_so_o_mascote()
@@ -739,6 +757,11 @@ def sem_voz():
 def le_comigo():
     vira_so_o_mascote()
     frente(pagina())
+    # O mascote esta em cima do texto. Ele sai da frente quando a leitura chega la, e volta no fim.
+    casa = meio(mascote())
+    folha = pagina().DocumentControl(AutomationId="RootWebArea").BoundingRectangle
+    arrasta_o_mascote(folha.left + int(200 * ESCALA), folha.top + int(300 * ESCALA))
+    frente(pagina())
     aperta("win", "alt", "l")
     ate(lambda: a_vista("Navi, leitura"), 12, lambda: f"a leitura nao comecou: {balao()}")
     ate(lambda: a_vista("Navi, marca-texto"), 8, "nao marcou nada")
@@ -746,6 +769,7 @@ def le_comigo():
     time.sleep(3)
     print_da_tela("24-lendo")
     antes = rolagem()
+    ate(lambda: not a_vista("Navi, mascote"), 30, "o mascote ficou em cima do que ela ouve")
     ate(lambda: rolagem() > antes + 5, 45, lambda: f"a pagina nao desceu: {rolagem()}")
     ate(lambda: a_vista("Navi, marca-texto"), 5, "depois de descer nao marcou")
     time.sleep(0.6)
@@ -770,6 +794,8 @@ def le_comigo():
     assert "(Esc)" not in pagina().Name, "o Esc da leitura chegou na pagina"
     aperta("esc")
     ate(lambda: "(Esc)" in pagina().Name, 4, "o Esc nao voltou para a pagina")
+    ate(lambda: a_vista("Navi, mascote"), 5, "o mascote nao voltou depois da leitura")
+    arrasta_o_mascote(*casa)
     time.sleep(1.6)
 
 
@@ -795,7 +821,7 @@ def aumenta():
     clica("Grande", None)
     ate(lambda: abs(navi().BoundingRectangle.width() - largura * 1.3) < 6, 6, lambda: f"ele nao cresceu: {navi().BoundingRectangle}")
     caixa = navi().BoundingRectangle
-    assert caixa.left >= 0 and caixa.top >= 0 and caixa.right <= 1440 and caixa.bottom <= 900, f"saiu da tela: {caixa}"
+    assert caixa.left >= 0 and caixa.top >= 0 and caixa.right <= LARGURA and caixa.bottom <= ALTURA, f"saiu da tela: {caixa}"
     time.sleep(1.5)
     print_da_tela("25-navi-grande")
     caixa = navi().BoundingRectangle

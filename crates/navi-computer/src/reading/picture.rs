@@ -56,6 +56,10 @@ impl Page for Picture {
         if is_open { Ok(said(&self.paragraphs[self.at])) } else { Err(super::windows::CLOSED.to_owned()) }
     }
 
+    fn sample(&mut self) -> String {
+        self.paragraphs[self.at..].iter().map(|words| said(words)).collect::<Vec<_>>().join(" ")
+    }
+
     fn go(&mut self, forward: bool) -> Result<bool, String> {
         let to = if forward { self.at.checked_add(1) } else { self.at.checked_sub(1) };
         let to = to.filter(|to| *to < self.paragraphs.len());

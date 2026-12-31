@@ -55,6 +55,8 @@ pub(super) struct Corner {
     showing: RefCell<Option<(Area, SharedString)>>,
     /// It came out only for that.
     came_out: Cell<bool>,
+    /// It was over what is read aloud, and is out of the way until that ends.
+    gave_way: Cell<bool>,
     /// How it is when it is not showing anything.
     mood: Cell<Mood>,
     pub ring: Aside<PointWindow>,
@@ -78,6 +80,7 @@ impl Corner {
             flying: Timer::default(),
             showing: RefCell::default(),
             came_out: Cell::default(),
+            gave_way: Cell::default(),
             mood: Cell::default(),
             ring: Aside::new(PointWindow::new, true)?,
         })
@@ -110,6 +113,11 @@ fn opening(face: [i32; 2], size: [i32; 2], screen: desktop::Place) -> Opening {
         let floor = (face[1] + size[1]).max(first + tall).min(last);
         Opening { left, top: floor - tall, floor: Some(floor), room }
     }
+}
+
+fn is_over([left, top]: [i32; 2], [wide, high]: [i32; 2], lines: &[Area]) -> bool {
+    let face = Area { left, top, right: left + wide, bottom: top + high };
+    lines.iter().any(|line| line.inside(&face).is_some())
 }
 
 /// Where the character stands to show something: beside it, without covering it, whole on the screen with
@@ -292,7 +300,7 @@ impl App {
     }
 
     fn show_or_hide_pet(&self) {
-        let shown = self.corner.shown.get();
+        let shown = self.corner.shown.get() && !self.corner.gave_way.get();
         if shown {
             self.place_pet();
         }
@@ -404,6 +412,7 @@ impl App {
     }
 
     pub(super) fn balloon(&self, text: &str, lasts: bool) {
+        self.come_out_again();
         let text = in_short(text);
         self.corner.window.set_balloon(text.as_str().into());
         self.corner.said.replace(text.clone());
@@ -423,6 +432,25 @@ impl App {
     pub(super) fn say_nothing(&self) {
         self.corner.balloon.stop();
         self.corner.window.set_balloon(SharedString::new());
+    }
+
+    /// These lines are being read aloud, and it may be over them. The bar of the reading has its face meanwhile.
+    pub(super) fn give_way_to(&self, lines: &[Area]) {
+        let corner = &self.corner;
+        let is_wanted = corner.visiting.get().is_some() || !corner.window.get_balloon().is_empty();
+        if is_wanted || corner.gave_way.get() || !corner.shown.get() {
+            return;
+        }
+        if self.face().is_some_and(|(place, size, _)| is_over(place, size, lines)) {
+            corner.gave_way.set(true);
+            self.show_or_hide_pet();
+        }
+    }
+
+    pub(super) fn come_out_again(&self) {
+        if self.corner.gave_way.replace(false) {
+            self.show_or_hide_pet();
+        }
     }
 
     /// While it does things in the person's windows, its own is not over them.
@@ -458,6 +486,7 @@ impl App {
     /// A ring around it, and the character beside, with what to do in its balloon.
     pub(super) fn show_there(self: &Rc<Self>, area: Area, say: &str) {
         self.touched();
+        self.come_out_again();
         let ring = &self.corner.ring;
         let point = [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)];
         let screen = self.screen_at(Some(point));
@@ -617,6 +646,14 @@ mod tests {
         assert_eq!(in_short("**Pronto**: salvei em `a.csv`."), "Pronto: salvei em a.csv.");
         let long = in_short(&"palavra, ".repeat(60));
         assert!(long.chars().count() <= LONGEST_BALLOON + 1 && long.ends_with("palavra…"), "{long}");
+    }
+
+    #[test]
+    fn it_knows_when_it_is_over_what_is_read() {
+        let line = |left, top| Area { left, top, right: left + 400, bottom: top + 24 };
+        let over = |lines: &[Area]| is_over([300, 500], [96, 66], lines);
+        assert!(over(&[line(100, 460), line(100, 490)]), "the second line goes under it");
+        assert!(!over(&[line(100, 460), line(100, 570), line(400, 510)]) && !over(&[]));
     }
 
     #[test]

@@ -228,6 +228,8 @@ pub(crate) struct Place {
 pub(crate) trait Page {
     /// The paragraph it is in.
     fn text(&mut self) -> Result<String, String>;
+    /// Some of what comes after it too. A title is too short to tell its language.
+    fn sample(&mut self) -> String;
     /// To the next one, or the one before; false if there is none.
     fn go(&mut self, forward: bool) -> Result<bool, String>;
     /// Where these letters of the paragraph are; nothing when that cannot be known.
@@ -517,6 +519,7 @@ impl Reading {
             waits_until: None,
             told: None,
         };
+        reading.tongue.whole = text::language(&reading.page.sample());
         reading.load()?;
         if reading.sentences.is_empty() && !reading.go_to_words(true)? {
             return Err("não achei texto para ler aqui".to_owned());
@@ -848,6 +851,10 @@ impl Page for Given {
         Ok(self.paragraphs.get(self.at).cloned().unwrap_or_default())
     }
 
+    fn sample(&mut self) -> String {
+        self.paragraphs.join(" ")
+    }
+
     fn go(&mut self, forward: bool) -> Result<bool, String> {
         let to = if forward { self.at.checked_add(1) } else { self.at.checked_sub(1) };
         let to = to.filter(|to| *to < self.paragraphs.len());
@@ -883,6 +890,7 @@ mod tests {
     #[derive(Default)]
     struct Mouth {
         said: RefCell<Vec<String>>,
+        tongue: Cell<Tongue>,
         at: Cell<Option<usize>>,
         paused: Cell<bool>,
         speed: Cell<f32>,
@@ -891,8 +899,9 @@ mod tests {
     struct FakeVoice(Rc<Mouth>);
 
     impl Voice for FakeVoice {
-        fn say(&mut self, text: &str, _tongue: Tongue, _manner: &Manner) -> Result<(), String> {
+        fn say(&mut self, text: &str, tongue: Tongue, _manner: &Manner) -> Result<(), String> {
             self.0.said.borrow_mut().push(text.to_owned());
+            self.0.tongue.set(tongue);
             self.0.at.set(Some(0));
             Ok(())
         }
@@ -936,6 +945,9 @@ mod tests {
     impl Page for Paper {
         fn text(&mut self) -> Result<String, String> {
             Ok(self.paragraphs[self.at].to_owned())
+        }
+        fn sample(&mut self) -> String {
+            self.paragraphs.join(" ")
         }
         fn go(&mut self, forward: bool) -> Result<bool, String> {
             let to = if forward { self.at + 1 } else { self.at.wrapping_sub(1) };
@@ -1287,6 +1299,14 @@ mod tests {
         assert!(of(Some("pt"), Some("pt")).voice(&[&zira], "").is_err_and(|why| why.contains("português")));
         assert_eq!(of(None, None).voice(&[&zira], ""), Ok(0));
         assert!(of(None, None).voice(&[], "").is_err());
+    }
+
+    #[test]
+    fn a_title_is_in_the_language_of_what_comes_after_it() {
+        let after = "Depois de dois anos na rua de trás, a feira voltou, e quem chega cedo encontra o pão quente.";
+        let desk = Desk::new(&["A feira de sábado voltou", after], true);
+        assert_eq!(desk.last_said(), "A feira de sábado voltou");
+        assert_eq!(desk.mouth.tongue.get(), Tongue { own: None, whole: Some("pt") });
     }
 
     #[test]
