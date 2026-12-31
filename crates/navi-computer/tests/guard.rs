@@ -176,15 +176,17 @@ fn firefox() {
     looks_after("firefox");
 }
 
-/// Firefox goes up and down by itself, so it takes longer to see a difference: many measures, one after the other,
-/// and the guard comes in the middle. With `NAVI_GUARDA=nunca` it never comes: that is how much time alone changes.
+/// Browsers go up and down by themselves, so it takes longer to see a small difference: many measures, one after the
+/// other, and the guard comes in the middle. With `NAVI_GUARDA=nunca` it never comes: that is how much time alone
+/// changes. `NAVI_NAVEGADOR` says which one, and `NAVI_PAGINA=conta` is a common page.
 #[test]
 #[ignore = "opens a browser for minutes"]
-fn slowly_firefox() {
+fn slowly() {
+    let name = std::env::var("NAVI_NAVEGADOR").unwrap_or_else(|_| "chrome".to_owned());
     let port = serve();
     let page = std::env::var("NAVI_PAGINA").unwrap_or_else(|_| "muito".to_owned());
     let (guard, _news) = guard();
-    let mut open = browser("firefox", &format!("http://minhaloja.localhost:{port}/{page}"));
+    let mut open = browser(&name, &format!("http://minhaloja.localhost:{port}/{page}"));
     std::thread::sleep(Duration::from_secs(45));
     let mut halves = Vec::new();
     for half in 0..2 {
@@ -194,10 +196,10 @@ fn slowly_firefox() {
         std::thread::sleep(Duration::from_secs(4));
         let mut measures: Vec<(f64, f64)> = (0..7)
             .map(|_| {
-                let (before, _) = cost("firefox");
+                let (before, _) = cost(&name);
                 let began = Instant::now();
                 std::thread::sleep(Duration::from_secs(9));
-                let (after, memory) = cost("firefox");
+                let (after, memory) = cost(&name);
                 (100.0 * (after - before) / began.elapsed().as_secs_f64(), memory)
             })
             .collect();
@@ -209,9 +211,9 @@ fn slowly_firefox() {
         halves.push((middle(&mut measures, |one| one.0), middle(&mut measures, |one| one.1)));
     }
     println!(
-        "  firefox, {page}: {:.1}% to {:.1}% of a core, {:.0} to {:.0} MB",
+        "  {name}, {page}: {:.1}% to {:.1}% of a core, {:.0} to {:.0} MB",
         halves[0].0, halves[1].0, halves[0].1, halves[1].1
     );
-    let _ = Command::new("taskkill").args(["/f", "/im", "firefox.exe"]).status();
+    let _ = Command::new("taskkill").args(["/f", "/im", &format!("{name}.exe")]).status();
     let _ = open.wait();
 }
