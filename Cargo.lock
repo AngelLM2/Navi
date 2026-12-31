@@ -3626,7 +3626,7 @@ checksum = "308d96db8debc727c3fd9744aac51751243420e46edf401010908da7f8d5e57c"
 
 [[package]]
 name = "navi-app"
-version = "3.0.0-alpha.3"
+version = "3.0.0-alpha.4"
 dependencies = [
  "arboard",
  "directories",
@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "navi-browser"
-version = "3.0.0-alpha.3"
+version = "3.0.0-alpha.4"
 dependencies = [
  "futures",
  "navi-core",
@@ -3668,7 +3668,7 @@ dependencies = [
 
 [[package]]
 name = "navi-computer"
-version = "3.0.0-alpha.3"
+version = "3.0.0-alpha.4"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "navi-core"
-version = "3.0.0-alpha.3"
+version = "3.0.0-alpha.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3712,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "navi-voice"
-version = "3.0.0-alpha.3"
+version = "3.0.0-alpha.4"
 dependencies = [
  "cpal",
  "futures",
