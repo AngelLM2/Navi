@@ -458,12 +458,7 @@ impl App {
             self.show_access();
         }
         self.mark(&now);
-        // Paused, they may be about to speak to it.
-        if now.paused {
-            self.come_out_again();
-        } else {
-            self.give_way_to(&now.lines);
-        }
+        self.give_way_to(&now.lines);
         self.aloud.now.replace(Some(now));
         self.place_the_bar();
         self.aloud.bar.show();
@@ -513,7 +508,7 @@ impl App {
         self.hotkeys.borrow_mut().take_the_escape(false);
         self.aloud.marks.hide();
         self.aloud.lines.set_vec(Vec::new());
-        self.come_out_again();
+        self.take_its_place_again();
         let goes = self.then(|app| {
             app.aloud.bar.window.set_seen(false);
             app.aloud.bar.hide();

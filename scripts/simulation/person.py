@@ -759,10 +759,11 @@ def sem_voz():
 def le_comigo():
     vira_so_o_mascote()
     frente(pagina())
-    # O mascote esta em cima do texto. Ele sai da frente quando a leitura chega la, e volta no fim.
+    # O mascote esta em cima do texto. Ele vai para o canto quando a leitura chega la, e volta no fim.
     casa = meio(mascote())
     folha = pagina().DocumentControl(AutomationId="RootWebArea").BoundingRectangle
     arrasta_o_mascote(folha.left + int(200 * ESCALA), folha.top + int(300 * ESCALA))
+    no_texto = meio(mascote())
     frente(pagina())
     aperta("win", "alt", "l")
     ate(lambda: a_vista("Navi, leitura"), 12, lambda: f"a leitura nao comecou: {balao()}")
@@ -771,7 +772,7 @@ def le_comigo():
     time.sleep(3)
     print_da_tela("24-lendo")
     antes = rolagem()
-    ate(lambda: not a_vista("Navi, mascote"), 30, "o mascote ficou em cima do que ela ouve")
+    ate(lambda: meio(mascote())[0] > LARGURA - 140 * ESCALA, 30, lambda: f"o mascote ficou em cima do que ela ouve: {meio(mascote())}")
     ate(lambda: rolagem() > antes + 5, 45, lambda: f"a pagina nao desceu: {rolagem()}")
     ate(lambda: a_vista("Navi, marca-texto"), 5, "depois de descer nao marcou")
     time.sleep(0.6)
@@ -796,7 +797,7 @@ def le_comigo():
     assert "(Esc)" not in pagina().Name, "o Esc da leitura chegou na pagina"
     aperta("esc")
     ate(lambda: "(Esc)" in pagina().Name, 4, "o Esc nao voltou para a pagina")
-    ate(lambda: a_vista("Navi, mascote"), 5, "o mascote nao voltou depois da leitura")
+    ate(lambda: math.dist(meio(mascote()), no_texto) < 6, 5, lambda: f"o mascote nao voltou: {meio(mascote())}, e nao {no_texto}")
     arrasta_o_mascote(*casa)
     time.sleep(1.6)
 
