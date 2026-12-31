@@ -1,0 +1,161 @@
+// How Navi looks, what it is when nobody uses it, and how it is called.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Button, Pressable, Tip } from "../controls.slint";
+import { Middle, Problem, Row, ShownEdit } from "parts.slint";
+import { MascotRows, PetView } from "mascot.slint";
+
+export struct RiceView {
+    id: string,
+    name: string,
+    bg: color,
+    line: color,
+    accent: color,
+}
+
+export struct SettingsView {
+    version: string,
+    rice: string,
+    hotkey: string,
+    problem: string,
+}
+
+// A rice, as the app's face wearing it.
+export component RiceTile inherits Pressable {
+    in property <RiceView> rice;
+    in property <bool> selected;
+    width: 50px;
+    height: 38px;
+    label: root.rice.name;
+    ring-radius: 19px;
+    accessible-item-selected: root.selected;
+
+    Rectangle {
+        border-radius: 19px;
+        border-width: root.selected ? 2.5px : 1px;
+        border-color: root.selected ? Theme.accent : root.has-hover ? Theme.dim : root.rice.line;
+        background: root.rice.bg;
+
+        for i in 2: Rectangle {
+            x: parent.width / 2 + (i == 0 ? -11px : 4px);
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: root.has-hover ? 11px : 15px;
+            border-radius: 3.5px;
+            background: root.rice.accent;
+            animate height { duration: Theme.quick; }
+        }
+    }
+
+    changed has-hover => {
+        Tip.x = root.absolute-position.x + root.width / 2;
+        Tip.top = root.absolute-position.y;
+        Tip.bottom = root.absolute-position.y + root.height;
+        Tip.text = root.has-hover ? root.rice.name : "";
+    }
+}
+
+export component LooksPage inherits VerticalLayout {
+    in property <SettingsView> view;
+    in property <PetView> pet;
+    in property <[RiceView]> rices;
+    callback pick-rice(string);
+    callback save-hotkey(string);
+    callback quit;
+    callback open-licenses;
+    callback pick-rest(int);
+    callback set-on-top(bool);
+    callback pick-size(int);
+    callback pick-sleeps(int);
+    callback set-talks(bool);
+    callback set-starts(bool);
+    padding-top: 20px;
+    spacing: 16px;
+
+    Row {
+        label: "Cores";
+        HorizontalLayout {
+            height: Metrics.control;
+            spacing: 7px;
+            alignment: start;
+            for rice in root.rices: Middle {
+                RiceTile {
+                    rice: rice;
+                    selected: rice.id == root.view.rice;
+                    clicked => {
+                        root.pick-rice(rice.id);
+                    }
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Atalho";
+        HorizontalLayout {
+            spacing: 8px;
+            hotkey := ShownEdit {
+                shown: root.view.hotkey;
+                mono: true;
+                icon: Icons.keys;
+                accessible-label: "Atalho para abrir o Navi";
+                accepted(text) => {
+                    root.save-hotkey(text);
+                }
+            }
+
+            Button {
+                text: "Usar";
+                enabled: hotkey.text != root.view.hotkey;
+                clicked => {
+                    root.save-hotkey(hotkey.text);
+                }
+            }
+        }
+
+        // Beside the field it is about.
+        if root.view.problem != "": Problem {
+            text: root.view.problem;
+        }
+    }
+
+    MascotRows {
+        view: root.pet;
+        pick-rest(index) => { root.pick-rest(index); }
+        set-on-top(on) => { root.set-on-top(on); }
+        pick-size(index) => { root.pick-size(index); }
+        pick-sleeps(index) => { root.pick-sleeps(index); }
+        set-talks(on) => { root.set-talks(on); }
+        set-starts(on) => { root.set-starts(on); }
+    }
+
+    Row {
+        label: "Sobre";
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: "Navi " + root.view.version;
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // The notices of the libraries and fonts that go inside the program.
+            Button {
+                text: "Licenças";
+                clicked => {
+                    root.open-licenses();
+                }
+            }
+
+            Button {
+                text: "Sair do Navi";
+                clicked => {
+                    root.quit();
+                }
+            }
+        }
+    }
+}

@@ -1,8 +1,9 @@
 // What the window shows before the first conversation, and the conversations from before.
 import { Theme, Metrics } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Button, IconButton, LineEdit, Pressable, Segmented } from "controls.slint";
-import { PlanCard, PlanView } from "settings/general.slint";
+import { Button, IconButton, LineEdit, Pressable } from "controls.slint";
+import { MemberCard, MindsView, PasteKey } from "settings/minds.slint";
+import { Tiles } from "settings/parts.slint";
 
 component Title inherits Text {
     color: Theme.ink;
@@ -71,18 +72,16 @@ component Way inherits Rectangle {
 }
 
 export component Welcome inherits VerticalLayout {
-    in property <string> key-place;     // "Cole a chave de API de Gemini"
-    in property <string> terms;         // what using this provider means
-    in property <string> problem;
-    in property <int> provider;         // as in the settings: 0 Claude, 1 OpenAI, 2 Gemini, 3 Ollama
-    in property <PlanView> plan;
-    // 0: choosing; 1: a free key; 2: a paid one; 3: the person's plan
+    in property <MindsView> minds;
+    in-out property <string> pasted-key;
+    // 0: choosing; 1: a free key; 2: the key of anyone; 3: the person's plan
     in-out property <int> step;
-    callback pick-provider(int);
-    callback open-key-page;
-    callback save-key(string);
-    callback use-ollama;
-    callback pick-way(int);
+    callback paste-key(string);
+    callback choose-company(string);
+    callback use-member(string);
+    callback take-offer(string);
+    callback open-member-page(string);
+    callback sign-in-member(string);
     callback look-again;
     callback copy(string);
     padding: 24px;
@@ -109,7 +108,6 @@ export component Welcome inherits VerticalLayout {
             button: "Começar grátis";
             best: true;
             chosen => {
-                root.pick-provider(2);
                 root.step = 1;
             }
         }
@@ -120,8 +118,7 @@ export component Welcome inherits VerticalLayout {
             about: "Já assina um deles? Usa o limite do seu plano, sem chave, pelo Claude Code ou pelo Codex.";
             button: "Usar meu plano";
             chosen => {
-                root.pick-provider(0);
-                root.pick-way(1);
+                root.look-again();
                 root.step = 3;
             }
         }
@@ -131,12 +128,10 @@ export component Welcome inherits VerticalLayout {
         spacing: 10px;
         Way {
             title: "Sua chave";
-            who: "Claude ou OpenAI";
-            about: "Paga pelo uso, direto para eles. As perguntas simples vão para um modelo barato.";
-            button: "Usar chave";
+            who: "De qualquer empresa";
+            about: "Claude, OpenAI, Groq, DeepSeek e muitas outras. Você cola, e o Navi descobre de quem ela é.";
+            button: "Colar chave";
             chosen => {
-                root.pick-provider(0);
-                root.pick-way(0);
                 root.step = 2;
             }
         }
@@ -147,7 +142,8 @@ export component Welcome inherits VerticalLayout {
             about: "Privado e sem limite. Precisa instalar o Ollama e de um computador com bastante memória.";
             button: "Usar o Ollama";
             chosen => {
-                root.use-ollama();
+                root.step = 4;
+                root.take-offer("ollama");
             }
         }
     }
@@ -166,90 +162,121 @@ export component Welcome inherits VerticalLayout {
         }
 
         Title {
-            text: root.step == 1 ? "Sua chave grátis do Gemini" : root.step == 2 ? "Sua chave" : "Seu plano";
+            text: root.step == 1 ? "Sua chave grátis do Gemini" : root.step == 2 ? "Sua chave" : root.step == 3 ? "Seu plano" : "No seu PC";
             vertical-alignment: center;
         }
     }
 
-    if root.step >= 2: Segmented {
-        model: root.step == 2 ? ["Claude", "OpenAI"] : ["Claude", "ChatGPT"];
-        current-index: root.provider == 1 ? 1 : 0;
-        selected => {
-            root.pick-provider(self.current-index);
-            root.pick-way(root.step == 3 ? 1 : 0);
+    if root.step == 3: VerticalLayout {
+        spacing: 10px;
+        for plan in root.minds.plans: MemberCard {
+            member: plan;
+            view: root.minds;
+            removable: false;
+            use => { root.use-member(plan.id); }
+            open-page => { root.open-member-page(plan.id); }
+            look-again => { root.look-again(); }
+            sign-in => { root.sign-in-member(plan.id); }
+            copy(text) => { root.copy(text); }
         }
     }
 
-    if root.step == 3: PlanCard {
-        plan: root.plan;
-        open-page => { root.open-key-page(); }
-        look-again => { root.look-again(); }
-        copy(text) => { root.copy(text); }
-    }
+    if root.step == 1: HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 5px;
+            for what[i] in ["Abra a página do Google e entre com a sua conta.", "Aperte o botão de criar uma chave de API e copie.", "Volte e cole aqui embaixo."]: HorizontalLayout {
+                Text {
+                    width: 24px;
+                    text: (i + 1) + ".";
+                    color: Theme.accent;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
 
-    if root.step == 1 || root.step == 2: VerticalLayout {
-        spacing: 5px;
-        for what[i] in ["Abra a página e entre com a sua conta.", "Crie uma chave de API e copie.", "Volte e cole aqui embaixo."]: HorizontalLayout {
-            Text {
-                width: 24px;
-                text: (i + 1) + ".";
-                color: Theme.accent;
-                font-size: 15px;
-                font-weight: 700;
-            }
-
-            Text {
-                horizontal-stretch: 1;
-                text: what;
-                color: Theme.ink;
-                font-size: 15px;
-                wrap: word-wrap;
-            }
-        }
-    }
-
-    if root.step == 1 || root.step == 2: HorizontalLayout {
-        spacing: 8px;
-        Button {
-            text: "Abrir a página";
-            icon: Icons.web;
-            primary: key.text == "";
-            clicked => {
-                root.open-key-page();
+                Text {
+                    horizontal-stretch: 1;
+                    text: what;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                }
             }
         }
 
-        key := LineEdit {
-            input-type: InputType.password;
-            placeholder-text: root.key-place;
-            accessible-label: root.key-place;
-            accepted => {
-                save.clicked();
-            }
-        }
-
-        save := Button {
-            text: "Guardar";
-            primary: key.text != "";
-            enabled: key.text != "";
-            clicked => {
-                root.save-key(key.text);
-                key.text = "";
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Abrir a página";
+                icon: Icons.web;
+                primary: field.pasted == "";
+                clicked => {
+                    root.open-member-page("gemini");
+                }
             }
         }
     }
 
-    if root.step > 0 && root.problem != "": Text {
-        text: root.problem;
-        color: Theme.alert;
+    field := PasteKey {
+        visible: root.step == 1 || root.step == 2;
+        height: self.visible ? self.preferred-height : 0px;
+        view: root.minds;
+        pasted <=> root.pasted-key;
+        paste(text) => { root.paste-key(text); }
+        choose(id) => { root.choose-company(id); }
+    }
+
+    if root.step == 2 && root.minds.said == "": VerticalLayout {
+        spacing: 9px;
+        Quiet {
+            text: "Ainda não tem? Crie numa destas e volte aqui. O Groq e o OpenRouter têm uso grátis.";
+        }
+
+        Tiles {
+            offers: [
+                { id: "claude", name: "Claude" }, { id: "openai", name: "OpenAI" }, { id: "groq", name: "Groq" }, { id: "openrouter", name: "OpenRouter" },
+            ];
+            chosen(id) => {
+                root.open-member-page(id);
+            }
+        }
+    }
+
+    // Of the one on this computer, what is missing.
+    if root.step == 4 && root.minds.said != "": Text {
+        text: root.minds.said;
+        color: root.minds.trouble ? Theme.alert : Theme.ink;
         font-size: Metrics.body-text;
         font-weight: 600;
         wrap: word-wrap;
     }
 
+    if root.step == 4 && root.minds.trouble: HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Button {
+            text: "Página do Ollama";
+            icon: Icons.web;
+            clicked => {
+                root.open-member-page("ollama");
+            }
+        }
+
+        Button {
+            text: "Tentar de novo";
+            primary: true;
+            clicked => {
+                root.take-offer("ollama");
+            }
+        }
+    }
+
     if root.step > 0: Quiet {
-        text: root.step == 3 ? root.terms + " Você entra na sua conta no programa deles: o Navi não vê a sua senha."
-            : root.terms + " A chave fica guardada só neste computador.";
+        text: root.step == 1 ? root.minds.free-terms + " A chave fica guardada só neste computador."
+            : root.step == 2 ? "A chave fica guardada só neste computador, e só vai para a empresa que é dona dela."
+            : root.step == 3 ? "Usa o limite do seu plano, sem cobrar por uso. Você entra na sua conta no programa deles: o Navi não vê a sua senha."
+            : "Grátis e privado: nada sai do seu computador. Pede bastante memória e responde mais devagar.";
     }
 }
 

@@ -1,5 +1,6 @@
 //! Draws the window without a screen, in the states that matter, into pictures:
-//! `cargo run -p navi-app --example preview -- <folder>`. The colors, texts and sizes are the real ones.
+//! `cargo run -p navi-app --example preview -- <folder> [part of a name]`. The colors, texts and sizes are the
+//! real ones; with a part of a name, only the pictures that have it are drawn.
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -8,12 +9,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AppWindow, ChipView, Exchange, FactView, MemberState, MemberView, MemoryView, MeterView, Mood, PastView,
-    PermissionView, PetView, PetWindow, Phase, PlaceView, PlanView, Remedy, RoutineView, RoutinesView, ServerState,
-    ServerView, SettingsView, Speech, TeamView, ToolsView, VoiceModelView, VoiceView,
+    AppWindow, ChipView, Exchange, FactView, MemberState, MemberView, MemoryView, MeterView, MindsView, Mood,
+    OfferView, PastView, PermissionView, PetView, PetWindow, Phase, PlaceView, ProjectView, ProjectsView, Remedy,
+    RoutineView, RoutinesView, ServerState, ServerView, SettingsView, Speech, ToolsView, VoiceModelView, VoiceView,
+    WorkState, WorkView,
 };
 use navi_app::view;
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
+use navi_core::code::snapshot::{Changes, Snapshot};
 use navi_core::theme::Rice;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -89,6 +92,12 @@ impl<W> Studio<W> {
     }
 
     fn picture(&self, file: &Path) -> Result<(), Box<dyn Error>> {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if std::env::args().nth(2).is_some_and(|wanted| !name.contains(&wanted)) {
+            // Where the mouse and the time are still matters for the next ones.
+            self.wait(40);
+            return Ok(());
+        }
         self.wait(600);
         let size = self.screen.size();
         let pixels = self.draw();
@@ -122,16 +131,32 @@ fn exchange(question: &str, answer: &str) -> Exchange {
 
 fn settings(rice: &str) -> SettingsView {
     SettingsView {
-        version: "3.0.0-alpha.2".into(),
-        needs_key: true,
-        has_key: true,
-        key_place: "Cole a chave de API de Claude".into(),
-        models: ModelRc::new(VecModel::from_iter([SharedString::from("Automático")])),
-        models_note: "claude-haiku-5-5 responde no dia a dia e chama o claude-sonnet-5-6 no que é difícil. Ctrl+Enter vai direto para ele.".into(),
-        about: "Paga pelo uso, direto na sua conta deles. Vê imagens.".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         rice: rice.into(),
         hotkey: "Ctrl+Shift+Space".into(),
         ..SettingsView::default()
+    }
+}
+
+fn offers(names: &[(&str, &str)]) -> ModelRc<OfferView> {
+    let offers = names.iter().map(|(id, name)| OfferView { id: (*id).into(), name: (*name).into() });
+    ModelRc::new(VecModel::from_iter(offers))
+}
+
+/// Who answers, and the others that are on.
+fn minds(members: Vec<MemberView>) -> MindsView {
+    MindsView {
+        members: ModelRc::new(VecModel::from(members)),
+        plans: ModelRc::new(VecModel::from(vec![
+            member("claude-code", "Claude", "seu plano", "O Claude Code está aqui. Falta entrar na sua conta.", MemberState::NeedsLogin),
+            member("codex", "ChatGPT", "seu plano", "Precisa do Codex, o programa deles. Não achei ele aqui.", MemberState::NeedsProgram),
+        ])),
+        signs_in: true,
+        free_terms: navi_core::ai::provider::Provider::Gemini.terms().into(),
+        models: ModelRc::new(VecModel::from_iter([SharedString::from("Automático")])),
+        models_note: "claude-haiku-5-5 responde no dia a dia e chama o claude-sonnet-5-6 no que é difícil. Ctrl+Enter vai direto para ele.".into(),
+        about: "Paga pelo uso, direto na sua conta deles. Vê imagens.".into(),
+        ..MindsView::default()
     }
 }
 
@@ -175,16 +200,8 @@ fn pets(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn member(id: &str, name: &str, how: &str, note: &str, state: MemberState, on: bool) -> MemberView {
-    MemberView {
-        id: id.into(),
-        name: name.into(),
-        how: how.into(),
-        note: note.into(),
-        state,
-        on,
-        ..MemberView::default()
-    }
+fn member(id: &str, name: &str, how: &str, note: &str, state: MemberState) -> MemberView {
+    MemberView { id: id.into(), name: name.into(), how: how.into(), note: note.into(), state, ..MemberView::default() }
 }
 
 fn meters() -> ModelRc<MeterView> {
@@ -193,6 +210,141 @@ fn meters() -> ModelRc<MeterView> {
         meter("5 horas", 0.42, "42% usado, volta às 18:00"),
         meter("Semana", 0.91, "91% usado, volta sexta às 09:00"),
     ]))
+}
+
+/// Working in a project, from choosing it to what changed.
+fn projects(
+    studio: &Studio<AppWindow>,
+    folder: &Path,
+    show: &dyn Fn(Vec<Exchange>, Phase),
+) -> Result<(), Box<dyn Error>> {
+    let ui = &studio.ui;
+    show(Vec::new(), Phase::Rest);
+    ui.set_in_projects(true);
+    studio.picture(&folder.join("24-projetos-vazio.png"))?;
+    let project = |name: &str, place: &str, check: &str, here| ProjectView {
+        name: name.into(),
+        folder: place.into(),
+        check: check.into(),
+        here,
+    };
+    let names = |names: &[&str]| ModelRc::new(VecModel::from_iter(names.iter().map(|name| SharedString::from(*name))));
+    ui.set_projects(ProjectsView {
+        projects: ModelRc::new(VecModel::from(vec![
+            project("loja-da-bia", "C:\\Users\\Bia\\Projetos\\loja-da-bia", "npm test", true),
+            project("tcc", "C:\\Users\\Bia\\Documents\\Faculdade\\tcc", "", false),
+        ])),
+        makers: names(&["Automático", "Claude Code", "Codex", "Gemini"]),
+        reviewers: names(&["Automático: outra IA, se houver", "Ninguém", "Claude Code", "Codex"]),
+        plan_first: true,
+        who: "Claude Code faz, Codex revisa".into(),
+        ..ProjectsView::default()
+    });
+    ui.set_project("loja-da-bia".into());
+    studio.picture(&folder.join("24-projetos.png"))?;
+    ui.set_in_projects(false);
+    studio.picture(&folder.join("25-projeto-aberto.png"))?;
+
+    let line = |id, title: &str, server: &str, state| {
+        Part::Tool(ToolUse { id, title: title.into(), server: server.into(), ..ToolUse::new(state) })
+    };
+    let text = |text: &str| Part::Text(text.into());
+    let plan = "1. O menu ganha um botão de lua e sol, no canto direito\n2. A escolha fica guardada no navegador da pessoa\n3. Mudam `index.html`, `css/tema.css` e um `js/tema.js` novo\n4. Para conferir: abrir o site, trocar o tema e recarregar";
+    let drawn = |parts: &[Part]| {
+        let blocks = Rc::new(VecModel::default());
+        view::show_answer(parts, &blocks);
+        Exchange {
+            question: "Coloca um tema escuro no site".into(),
+            blocks: ModelRc::from(blocks),
+            ..Exchange::default()
+        }
+    };
+    let planned = [line(1, "Ler o projeto e planejar", "Claude Code", UseState::Done), text(plan)];
+    show(vec![drawn(&planned)], Phase::Writing);
+    ui.set_permission(PermissionView {
+        title: "Fazer este plano?".into(),
+        server: "loja-da-bia".into(),
+        yes: "Fazer".into(),
+        ..PermissionView::default()
+    });
+    ui.set_asking_permission(true);
+    studio.picture(&folder.join("25-plano.png"))?;
+    ui.set_asking_permission(false);
+
+    // Real changes, of a real folder.
+    let room = std::env::temp_dir().join(format!("navi-preview-{}", std::process::id()));
+    let shop = room.join("loja-da-bia");
+    std::fs::create_dir_all(shop.join("css"))?;
+    std::fs::write(
+        shop.join("index.html"),
+        "<nav>\n  <a href=\"/\">Loja da Bia</a>\n  <a href=\"/novidades\">Novidades</a>\n</nav>\n",
+    )?;
+    std::fs::write(shop.join("css/tema.css"), "body {\n  background: white;\n  color: #222;\n}\n")?;
+    let before = Snapshot::take(&shop, &room.join("antes.pack"))?;
+    std::fs::create_dir_all(shop.join("js"))?;
+    std::fs::write(
+        shop.join("index.html"),
+        "<nav>\n  <a href=\"/\">Loja da Bia</a>\n  <a href=\"/novidades\">Novidades</a>\n  <button id=\"tema\" aria-label=\"Trocar o tema\"></button>\n</nav>\n<script src=\"js/tema.js\"></script>\n",
+    )?;
+    std::fs::write(
+        shop.join("css/tema.css"),
+        "body {\n  background: var(--fundo, white);\n  color: var(--texto, #222);\n}\n",
+    )?;
+    std::fs::write(
+        shop.join("js/tema.js"),
+        "const botao = document.querySelector('#tema')\nbotao.onclick = () => trocar()\n",
+    )?;
+    let mut changes = before.finish(&room.join("mudancas"))?;
+    let mut parts = planned.to_vec();
+    parts.extend([
+        line(2, "Fazer", "Claude Code", UseState::Done),
+        line(3, "Conferir com npm test", "loja-da-bia", UseState::Done),
+        line(4, "Revisar", "Codex", UseState::Done),
+        Part::Said {
+            who: "Codex".into(),
+            text: "O tema volta ao claro quando a página recarrega: falta ler a escolha guardada em `js/tema.js`."
+                .into(),
+        },
+        line(5, "Consertar", "Claude Code", UseState::Running),
+    ]);
+    if let Some(Part::Tool(last)) = parts.last_mut() {
+        last.doing = "Mudar js/tema.js".into();
+    }
+    show(vec![drawn(&parts[2..])], Phase::Writing);
+    studio.picture(&folder.join("25-trabalhando.png"))?;
+
+    let kept = changes.clone();
+    ui.on_changed_lines(move |_, _, file| view::lines(&kept.lines(file as usize)));
+    let finished = |changes: &Changes| {
+        drawn(&[
+            text("O site tem tema claro e escuro, e lembra da escolha da pessoa. O botão fica no menu, à direita."),
+            Part::Changed(changes.clone()),
+        ])
+    };
+    show(vec![finished(&changes)], Phase::Done);
+    studio.wait(300);
+    studio.click(200.0, 363.0);
+    studio.picture(&folder.join("26-o-que-mudou.png"))?;
+    let _ = changes.undo(None);
+    show(vec![finished(&changes)], Phase::Done);
+    studio.picture(&folder.join("26-desfeito.png"))?;
+    changes.waits = true;
+    show(vec![finished(&changes)], Phase::Done);
+    studio.picture(&folder.join("26-numa-copia.png"))?;
+    std::fs::remove_dir_all(&room)?;
+
+    ui.set_project("".into());
+    let work = |name: &str, state| WorkView { name: name.into(), state };
+    ui.set_works(ModelRc::new(VecModel::from(vec![
+        work("loja-da-bia", WorkState::Goes),
+        work("tcc", WorkState::Asks),
+        work("api", WorkState::Done),
+    ])));
+    show(vec![exchange("Que horas abre o mercado hoje?", "Hoje é feriado: abre das **8h às 14h**.")], Phase::Done);
+    studio.picture(&folder.join("27-ao-lado.png"))?;
+    ui.set_works(ModelRc::default());
+    show(Vec::new(), Phase::Rest);
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -206,10 +358,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui = AppWindow::new()?;
     let screen = last.take().ok_or("no screen")?;
     screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
-    ui.set_providers(view::providers());
     ui.set_rices(view::rices());
     ui.set_look(view::look(Rice::find("blink")));
     ui.set_settings(settings("blink"));
+    ui.set_minds(minds(Vec::new()));
     ui.show()?;
     screen.dispatch_event(WindowEvent::WindowActiveChanged(true));
     let studio = Studio { screen, ui, size: |ui: &AppWindow| (680.0, ui.get_wanted_height()) };
@@ -218,30 +370,32 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_ready(false);
     studio.picture(&folder.join("01-boas-vindas.png"))?;
     ui.set_welcome_step(1);
-    ui.set_settings(SettingsView {
-        has_key: false,
-        provider: 2,
-        key_place: "Cole a chave de API de Gemini".into(),
-        about: "Tem uso grátis, com limite por dia. No grátis, o Google pode usar o que você envia para melhorar os produtos dele: não mande nada sigiloso. Vê imagens.".into(),
-        problem: "Gemini recusou a chave. Confira se ela foi copiada inteira.".into(),
-        ..settings("blink")
-    });
     studio.picture(&folder.join("01-chave-gratis.png"))?;
-    let plan = PlanView {
-        can: true,
-        on: true,
-        name: "Claude Code".into(),
-        what: "plano do Claude".into(),
-        note: "Falta entrar na sua conta: abra um terminal, rode “claude auth login” e volte aqui.".into(),
-        state: MemberState::NeedsLogin,
-        command: "claude auth login".into(),
-        ..PlanView::default()
-    };
+    ui.set_welcome_step(2);
+    studio.picture(&folder.join("01-qualquer-chave.png"))?;
+    ui.set_minds(MindsView {
+        said: "De quem é essa chave? Mais de uma empresa usa chaves assim, e eu só mostro a sua para a dona dela."
+            .into(),
+        candidates: offers(&[
+            ("openai", "OpenAI"),
+            ("deepseek", "DeepSeek"),
+            ("kimi", "Kimi"),
+            ("minimax", "MiniMax"),
+            ("outra", "Outra"),
+        ]),
+        ..minds(Vec::new())
+    });
+    studio.picture(&folder.join("01-de-quem-e.png"))?;
+    ui.set_minds(minds(Vec::new()));
     ui.set_welcome_step(3);
-    let about = "Usa o limite do seu plano do Claude, sem cobrar por uso. Vê imagens.";
-    ui.set_settings(SettingsView { plan: plan.clone(), about: about.into(), ..settings("blink") });
     studio.picture(&folder.join("01-meu-plano.png"))?;
-    ui.set_settings(settings("blink"));
+    ui.set_welcome_step(4);
+    ui.set_minds(MindsView {
+        said: "O Ollama não está rodando aqui. Instale pela página dele, abra, e tente de novo.".into(),
+        trouble: true,
+        ..minds(Vec::new())
+    });
+    studio.picture(&folder.join("01-no-meu-pc.png"))?;
     ui.set_ready(true);
     studio.picture(&folder.join("02-experimente.png"))?;
     ui.set_started(true);
@@ -346,6 +500,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         arguments: "repo: AngelLM2/Navi\ntitle: Botão de login não funciona no Windows".into(),
         danger: "".into(),
         always: "Sempre permitir".into(),
+        yes: "Permitir".into(),
     });
     ui.set_asking_permission(true);
     studio.picture(&folder.join("13-permissao.png"))?;
@@ -355,84 +510,81 @@ fn main() -> Result<(), Box<dyn Error>> {
         arguments: "element: 14".into(),
         danger: "Vai apertar “Enviar”.".into(),
         always: "".into(),
+        yes: "Permitir".into(),
     });
     studio.picture(&folder.join("14-permissao-perigo.png"))?;
     ui.set_asking_permission(false);
+    projects(&studio, folder, &show)?;
 
     show(Vec::new(), Phase::Rest);
     ui.set_in_settings(true);
     ui.set_settings(settings("tokyo-midnight"));
-    studio.picture(&folder.join("08-ajustes.png"))?;
-    ui.set_settings(SettingsView {
-        has_key: false,
-        models: ModelRc::default(),
-        problem: "Ctrl+Shift+Space já é o atalho de outro programa. Escolha outro nos ajustes.".into(),
-        ..settings("tokyo-midnight")
-    });
-    studio.picture(&folder.join("09-ajustes-sem-chave.png"))?;
-    let position = LogicalPosition::new(300.0, 300.0);
-    studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -400.0 });
-    studio.picture(&folder.join("09-ajustes-sobre.png"))?;
-
-    ui.set_settings(SettingsView {
-        plan: PlanView {
-            state: MemberState::Ready,
-            note: "Pronto. Usa o seu plano do Claude.".into(),
-            meters: meters(),
-            ..plan
-        },
-        about: about.into(),
-        models_note: "".into(),
-        ..settings("tokyo-midnight")
-    });
-    studio.picture(&folder.join("09-ajustes-plano.png"))?;
-
-    ui.set_settings_tab(1);
-    let mut claude = member(
-        "claude-code",
-        "Claude Code",
-        "plano do Claude",
-        "Pronto. Usa o seu plano do Claude.",
-        MemberState::Ready,
-        true,
-    );
-    claude.meters = meters();
+    let mut claude = member("claude", "Claude", "chave", "Hoje: 31 pedidos, 212 mil tokens.", MemberState::Ready);
     claude.answers = true;
-    ui.set_team(TeamView {
-        members: ModelRc::new(VecModel::from(vec![
-            claude,
+    let left = offers(&[
+        ("claude-code", "Meu plano do Claude"),
+        ("codex", "Meu plano do ChatGPT"),
+        ("groq", "Groq (achei a chave)"),
+        ("gemini", "Gemini, grátis"),
+        ("ollama", "Ollama, no meu PC"),
+    ]);
+    ui.set_minds(MindsView { offers: left.clone(), ..minds(vec![claude.clone()]) });
+    studio.picture(&folder.join("08-ajustes.png"))?;
+    ui.set_minds(MindsView {
+        offers: left,
+        said: "É da Groq. Testando só com ela…".into(),
+        testing: true,
+        ..minds(vec![claude])
+    });
+    studio.picture(&folder.join("08-ajustes-testando.png"))?;
+
+    let mut plan = member("claude-code", "Claude", "seu plano", "Pronto, pelo Claude Code.", MemberState::Ready);
+    plan.meters = meters();
+    plan.answers = true;
+    ui.set_minds(MindsView {
+        about: "Usa o limite do seu plano do Claude, sem cobrar por uso. Vê imagens.".into(),
+        models: ModelRc::new(VecModel::from_iter([SharedString::from("O padrão do plano")])),
+        models_note: "".into(),
+        offers: offers(&[("ollama", "Ollama, no meu PC")]),
+        said: "Groq: ligada. Toque em “Usar esta” para ela responder.".into(),
+        relay: true,
+        ..minds(vec![
+            plan,
             member(
                 "codex",
-                "Codex",
-                "plano do ChatGPT",
-                "Não achei o Codex aqui. Instale e entre na sua conta nele.",
-                MemberState::NeedsProgram,
-                false,
+                "ChatGPT",
+                "seu plano",
+                "O Codex está aqui. Falta entrar na sua conta.",
+                MemberState::NeedsLogin,
             ),
-            member("claude", "Claude", "chave de API", "", MemberState::NeedsKey, false),
-            member("gemini", "Gemini", "chave de API", "Hoje: 12 pedidos, 84 mil tokens.", MemberState::Ready, true),
-        ])),
-        relay: true,
-        ..TeamView::default()
+            member("gemini", "Gemini", "chave", "Hoje: 12 pedidos, 84 mil tokens.", MemberState::Ready),
+            member("groq", "Groq", "chave", "Sem uso hoje.", MemberState::Ready),
+        ])
     });
-    studio.picture(&folder.join("22-ajustes-equipe.png"))?;
+    studio.picture(&folder.join("22-ias.png"))?;
     // The wheel, over a box to write in and over a card.
     for y in [430.0, 230.0] {
         let position = LogicalPosition::new(300.0, y);
-        studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -120.0 });
+        studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -160.0 });
         studio.wait(300);
     }
-    studio.picture(&folder.join("22-ajustes-equipe-rolada.png"))?;
+    studio.picture(&folder.join("22-ias-rolada.png"))?;
     ui.set_in_settings(false);
     studio.wait(100);
     ui.set_in_settings(true);
-    studio.picture(&folder.join("22-ajustes-equipe-reaberta.png"))?;
+    studio.picture(&folder.join("22-ias-reaberta.png"))?;
+
+    ui.set_settings_tab(1);
+    ui.set_pet(PetView { on_top: true, size: 1, sleeps: 1, talks: true, can_start: true, ..PetView::default() });
+    studio.picture(&folder.join("23-aparencia.png"))?;
+    ui.set_settings(SettingsView {
+        problem: "Ctrl+Shift+Space já é o atalho de outro programa. Escolha outro.".into(),
+        ..settings("tokyo-midnight")
+    });
+    studio.picture(&folder.join("23-aparencia-atalho.png"))?;
+    ui.set_settings(settings("tokyo-midnight"));
 
     ui.set_settings_tab(2);
-    ui.set_pet(PetView { on_top: true, size: 1, sleeps: 1, talks: true, can_start: true, ..PetView::default() });
-    studio.picture(&folder.join("23-ajustes-mascote.png"))?;
-
-    ui.set_settings_tab(3);
     let model = |name: &str, about: &str, here, coming| VoiceModelView {
         name: name.into(),
         about: about.into(),
@@ -455,7 +607,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     studio.picture(&folder.join("15-ajustes-voz.png"))?;
 
-    ui.set_settings_tab(4);
+    ui.set_settings_tab(3);
     let server = |name: &str, summary: &str, state, note: &str| ServerView {
         name: name.into(),
         summary: summary.into(),
@@ -487,7 +639,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.click(540.0, 183.0);
     studio.picture(&folder.join("16-sem-perguntas.png"))?;
 
-    ui.set_settings_tab(5);
+    ui.set_settings_tab(4);
     let fact = |id, text: &str| FactView { id, text: text.into() };
     let place = |name: &str, notes: &str| PlaceView { name: name.into(), notes: notes.into() };
     ui.set_memory(MemoryView {
@@ -508,7 +660,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     studio.picture(&folder.join("17-ajustes-memoria.png"))?;
 
-    ui.set_settings_tab(6);
+    ui.set_settings_tab(5);
     let routine = |name: &str, does: &str| RoutineView { name: name.into(), does: does.into() };
     ui.set_routines(RoutinesView {
         routines: ModelRc::new(VecModel::from(vec![

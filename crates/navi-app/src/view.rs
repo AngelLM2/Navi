@@ -3,11 +3,12 @@
 use navi_core::ai::blocks::{Block, blocks};
 use navi_core::ai::chat::{ChatError, Ending};
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
-use navi_core::ai::provider::Provider;
+use navi_core::code::diff::{Kind, Line};
+use navi_core::code::snapshot::{Changes, How};
 use navi_core::theme::{Color, RICES, Rice};
-use slint::{Model, ModelRc, SharedString, StyledText, VecModel};
+use slint::{Model, ModelRc, StyledText, VecModel};
 
-use crate::ui::{BlockKind, BlockView, Look, Remedy, RiceView, ToolState};
+use crate::ui::{BlockKind, BlockView, FileView, LineKind, LineView, Look, Remedy, RiceView, ToolState};
 
 /// Code inside a text is drawn in the system's monospace font, which may be a typewriter's: from here on
 /// it is the one the code blocks use.
@@ -97,10 +98,6 @@ pub fn rices() -> ModelRc<RiceView> {
     ModelRc::new(VecModel::from_iter(views))
 }
 
-pub fn providers() -> ModelRc<SharedString> {
-    ModelRc::new(VecModel::from_iter(Provider::ALL.iter().map(|provider| provider.name().into())))
-}
-
 /// Without the marks, for who hears the answer instead of seeing it.
 pub fn spoken(text: &str) -> String {
     let mut said = String::new();
@@ -184,15 +181,68 @@ fn said(who: &str, text: &str) -> BlockView {
     }
 }
 
+/// What some work changed; `at` is where it is in the answer.
+fn changed(changes: &Changes, at: usize) -> BlockView {
+    let files = changes.files.iter().map(|file| FileView {
+        path: file.path.as_str().into(),
+        how: match file.how {
+            How::New => "novo",
+            How::Edited => "",
+            How::Deleted => "apagado",
+        }
+        .into(),
+        added: file.added as i32,
+        removed: file.removed as i32,
+        undone: file.undone,
+        kept: file.kept,
+        readable: file.kept && !file.binary,
+    });
+    let count = changes.files.len();
+    BlockView {
+        kind: BlockKind::Changes,
+        plain: if count == 1 { "1 arquivo mudou".to_owned() } else { format!("{count} arquivos mudaram") }.into(),
+        files: ModelRc::new(VecModel::from_iter(files)),
+        part: at as i32,
+        undone: changes.is_out(),
+        waits: changes.waits,
+        ..BlockView::default()
+    }
+}
+
+/// Past this, a file is better read in the person's own editor.
+const MOST_LINES: usize = 300;
+
+pub fn lines(all: &[Line]) -> ModelRc<LineView> {
+    let line = |line: &Line| LineView {
+        kind: match line.kind {
+            Kind::Same => LineKind::Same,
+            Kind::Added => LineKind::Added,
+            Kind::Removed => LineKind::Removed,
+            Kind::Gap => LineKind::Gap,
+        },
+        number: if line.number == 0 { String::new() } else { line.number.to_string() }.into(),
+        // A tab is as wide as each font wants.
+        text: line.text.replace('\t', "    ").into(),
+    };
+    let mut views: Vec<LineView> = all.iter().take(MOST_LINES).map(line).collect();
+    if all.len() > MOST_LINES {
+        let text = format!("e mais {} linhas", all.len() - MOST_LINES).into();
+        views.push(LineView { kind: LineKind::Gap, number: "".into(), text });
+    }
+    ModelRc::new(VecModel::from(views))
+}
+
 /// Shows `answer` in `shown`, touching only the blocks that changed: while an answer grows, that is
 /// the last one.
 pub fn show_answer(answer: &[Part], shown: &VecModel<BlockView>) {
     let new: Vec<BlockView> = answer
         .iter()
-        .flat_map(|part| match part {
+        .enumerate()
+        .flat_map(|(at, part)| match part {
             Part::Text(text) => blocks(text).into_iter().map(block).collect(),
             Part::Tool(used) => vec![tool(used)],
             Part::Said { who, text } => vec![said(who, text)],
+            Part::Changed(changes) => vec![changed(changes, at)],
         })
         .collect();
     while shown.row_count() > new.len() {
@@ -211,6 +261,7 @@ pub fn remedy(error: &ChatError) -> Remedy {
     match error {
         ChatError::NoKey(_)
         | ChatError::NoModel
+        | ChatError::NoPlace
         | ChatError::BadKey(_)
         | ChatError::UnknownModel(_)
         | ChatError::FreeDayOver

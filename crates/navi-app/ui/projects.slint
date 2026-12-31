@@ -1,0 +1,343 @@
+// The person's projects, who works in them and how; and the works that go on beside a conversation.
+import { Theme, Metrics } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Busy, Button, IconButton, LineEdit, Pressable, Switch } from "controls.slint";
+import { Card, Middle, ModelBox, Problem, Quiet, Row, ShownEdit } from "settings/parts.slint";
+
+export enum WorkState { goes, asks, done, failed }
+
+// Work in a project that is not the conversation in the window.
+export struct WorkView {
+    name: string,
+    state: WorkState,
+}
+
+export struct ProjectView {
+    name: string,
+    folder: string,
+    check: string,
+    here: bool,             // it is the one open
+}
+
+export struct ProjectsView {
+    projects: [ProjectView],
+    makers: [string],       // who may do the work; the first lets Navi choose
+    maker: int,
+    reviewers: [string],
+    reviewer: int,
+    plan-first: bool,
+    who: string,            // "Claude Code faz, Codex revisa"
+    problem: string,
+}
+
+export component WorkChip inherits Pressable {
+    in property <WorkView> view;
+    private property <string> what: root.view.state == WorkState.goes ? "trabalhando" : root.view.state == WorkState.asks ? "espera por você"
+        : root.view.state == WorkState.failed ? "parou" : "pronto";
+    label: root.view.name + ": " + root.what;
+    height: 30px;
+    width: chip-row.preferred-width;
+    border-radius: 15px;
+    ring-radius: 15px;
+    border-width: root.view.state == WorkState.asks ? 2px : 1px;
+    border-color: root.view.state == WorkState.asks ? Theme.accent : root.view.state == WorkState.failed ? Theme.alert : root.has-hover ? Theme.dim : Theme.line;
+    background: root.has-hover ? Theme.panel : transparent;
+    chip-row := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 13px;
+        spacing: 7px;
+        if root.view.state == WorkState.goes: VerticalLayout {
+            alignment: center;
+            Busy {
+                width: 10px;
+                height: 10px;
+            }
+        }
+
+        if root.view.state != WorkState.goes: VerticalLayout {
+            alignment: center;
+            Icon {
+                size: 15px;
+                source: root.view.state == WorkState.asks ? Icons.shield : root.view.state == WorkState.failed ? Icons.close : Icons.check;
+                color: root.view.state == WorkState.failed ? Theme.alert : Theme.accent;
+            }
+        }
+
+        Text {
+            text: root.view.name;
+            max-width: 170px;
+            color: Theme.ink;
+            font-size: Metrics.small-text;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: AccessibleRole.none;
+        }
+
+        Text {
+            text: root.what;
+            color: Theme.dim;
+            font-size: Metrics.small-text;
+            vertical-alignment: center;
+            accessible-role: AccessibleRole.none;
+        }
+    }
+}
+
+// The project this conversation is about, over the question.
+export component ProjectBar inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> who;
+    callback open;
+    callback leave;
+    spacing: 8px;
+    Pressable {
+        width: name-row.preferred-width;
+        height: 30px;
+        border-radius: 15px;
+        ring-radius: 15px;
+        background: self.has-hover ? Theme.accent.mix(Theme.ink, 86%) : Theme.accent;
+        label: "Projeto " + root.name + ". Abrir os projetos";
+        clicked => {
+            root.open();
+        }
+        name-row := HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 13px;
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    size: 15px;
+                    source: Icons.folder;
+                    color: Theme.on;
+                }
+            }
+
+            Text {
+                text: root.name;
+                max-width: 200px;
+                color: Theme.on;
+                font-size: Metrics.small-text;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: AccessibleRole.none;
+            }
+        }
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.who;
+        color: Theme.dim;
+        font-size: Metrics.small-text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            size: 30px;
+            icon: Icons.close;
+            label: "Sair do projeto";
+            clicked => {
+                root.leave();
+            }
+        }
+    }
+}
+
+component ProjectCard inherits Card {
+    in property <ProjectView> project;
+    callback open;
+    callback remove;
+    callback show-folder;
+    callback save-check(string);
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                Text {
+                    text: root.project.name;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.project.folder;
+                    color: Theme.dim;
+                    font-family: Theme.mono-font;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+
+            if root.project.here: Middle {
+                Text {
+                    text: "aberto";
+                    color: Theme.accent;
+                    font-size: Metrics.small-text;
+                    font-weight: 700;
+                }
+            }
+
+            if !root.project.here: Middle {
+                Button {
+                    text: "Abrir";
+                    clicked => {
+                        root.open();
+                    }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.folder;
+                    label: "Ver a pasta";
+                    clicked => {
+                        root.show-folder();
+                    }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Tirar da lista (a pasta fica como está)";
+                    clicked => {
+                        root.remove();
+                    }
+                }
+            }
+        }
+
+        if root.project.here: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: "Conferir com";
+                color: Theme.dim;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            ShownEdit {
+                shown: root.project.check;
+                mono: true;
+                background: Theme.bg;
+                placeholder-text: "npm test";
+                accessible-label: "Comando que confere o projeto";
+                edited(text) => {
+                    root.save-check(text);
+                }
+            }
+        }
+
+        if root.project.here: Quiet {
+            text: "O Navi roda este comando depois de cada mudança. Se falhar, a IA conserta antes de te mostrar. Vazio, ele não confere.";
+        }
+    }
+}
+
+export component ProjectsPage inherits VerticalLayout {
+    in property <ProjectsView> view;
+    callback add;
+    callback open(string);
+    callback remove(string);
+    callback show-folder(string);
+    callback save-check(string, string);
+    callback pick-maker(int);
+    callback pick-reviewer(int);
+    callback set-plan-first(bool);
+    padding: 24px;
+    padding-top: 18px;
+    spacing: 12px;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.view.projects.length == 0 ? "Trabalhe numa pasta sua" : "Seus projetos";
+            color: Theme.ink;
+            font-family: Theme.title-font;
+            font-size: Metrics.section-text;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Escolher pasta";
+            icon: Icons.plus;
+            primary: root.view.projects.length == 0;
+            clicked => {
+                root.add();
+            }
+        }
+    }
+
+    if root.view.projects.length == 0: Quiet {
+        text: "Um site, um programa, um trabalho da faculdade. Abra o projeto e peça: a IA lê, mostra o plano, faz, outra IA revisa, e você vê o que mudou. Tudo tem botão de desfazer.";
+        font-size: Metrics.body-text;
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+
+    for project in root.view.projects: ProjectCard {
+        project: project;
+        open => { root.open(project.name); }
+        remove => { root.remove(project.name); }
+        show-folder => { root.show-folder(project.name); }
+        save-check(text) => { root.save-check(project.name, text); }
+    }
+
+    if root.view.projects.length > 0: VerticalLayout {
+        padding-top: 8px;
+        spacing: 12px;
+        Row {
+            label: "Quem faz";
+            ModelBox {
+                horizontal-stretch: 1;
+                model: root.view.makers;
+                shown: root.view.maker;
+                accessible-label: "Quem faz o trabalho";
+                selected => {
+                    root.pick-maker(self.current-index);
+                }
+            }
+        }
+
+        Row {
+            label: "Quem revisa";
+            ModelBox {
+                horizontal-stretch: 1;
+                model: root.view.reviewers;
+                shown: root.view.reviewer;
+                accessible-label: "Quem revisa o trabalho";
+                selected => {
+                    root.pick-reviewer(self.current-index);
+                }
+            }
+        }
+
+        Switch {
+            text: "Mostrar o plano antes de mexer";
+            checked: root.view.plan-first;
+            toggled => {
+                root.set-plan-first(self.checked);
+            }
+        }
+    }
+}

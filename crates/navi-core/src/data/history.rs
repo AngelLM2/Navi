@@ -25,6 +25,9 @@ pub struct Saved {
     pub id: String,
     /// Seconds since 1970, of the last answer.
     pub when: u64,
+    /// The project it was about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     pub exchanges: Vec<Said>,
 }
 
@@ -121,7 +124,7 @@ mod tests {
 
     fn saved(id: &str, when: u64, question: &str, answer: &str) -> Saved {
         let said = Said { question: question.into(), answer: vec![Part::Text(answer.into())] };
-        Saved { id: id.into(), when, exchanges: vec![said] }
+        Saved { id: id.into(), when, exchanges: vec![said], ..Saved::default() }
     }
 
     #[test]

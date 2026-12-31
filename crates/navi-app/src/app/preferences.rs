@@ -6,13 +6,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_core::ai::chat::{Abilities, ChatError, Target};
-use navi_core::ai::program::Program;
 use navi_core::ai::provider::Provider;
 use navi_core::data::secrets;
 use slint::{ModelRc, SharedString, TimerMode, VecModel};
 
 use super::App;
-use crate::ui::SettingsView;
+use crate::ui::{MindsView, SettingsView};
 use crate::view;
 
 /// The first of the list of models: Navi chooses by what is asked.
@@ -46,15 +45,13 @@ fn write_licenses(folder: &Path) -> io::Result<PathBuf> {
 impl App {
     pub(super) fn listen_to_preferences(self: &Rc<Self>) {
         let window = &self.window;
-        window.set_providers(view::providers());
         window.set_rices(view::rices());
         window.on_settings_opened(self.then(|app| {
+            app.forget_pasted();
             app.load_models();
             app.look_at_plans(true);
             app.show_pet_settings();
         }));
-        window.on_pick_provider(self.with(|app, index: i32| app.pick_provider(index)));
-        window.on_save_key(self.with(|app, key: SharedString| app.save_key(&key)));
         window.on_pick_model(self.with(|app, model: SharedString| {
             let model = if model == AUTOMATIC || model == OF_THE_PLAN { "" } else { model.as_str() };
             app.settings.borrow_mut().set_model(model);
@@ -74,17 +71,6 @@ impl App {
                 app.window.set_notice(format!("Não consegui abrir as licenças: {error}").into());
             }
         }));
-        window.on_open_key_page(self.then(|app| {
-            let settings = app.settings.borrow();
-            let program = Program::of(settings.provider).filter(|_| settings.uses_plan());
-            if let Some(page) = program.map(Program::page).or_else(|| settings.provider.key_page()) {
-                super::open_link(page);
-            }
-        }));
-        window.on_use_ollama(self.then(|app| {
-            app.pick_provider(Provider::ALL.iter().position(|one| *one == Provider::Ollama).unwrap_or(0) as i32);
-            app.window.set_in_settings(true);
-        }));
     }
 
     pub(super) fn target(&self) -> Target {
@@ -97,7 +83,7 @@ impl App {
                 ..Target::default()
             };
         }
-        let (model, strong) = match (settings.model(), settings.provider.pair(&self.models.borrow())) {
+        let (model, strong) = match (settings.model(), settings.pair(settings.provider, &self.models.borrow())) {
             (Some(model), _) => (model.to_owned(), None),
             (None, Some(pair)) if pair.light == pair.strong => (pair.light, None),
             (None, Some(pair)) => (pair.light, Some(pair.strong)),
@@ -115,33 +101,15 @@ impl App {
 
     pub(super) fn load_key(&self) {
         let provider = self.settings.borrow().provider;
-        self.problem.borrow_mut().clear();
         self.key_refused.set(false);
-        self.key.replace(if provider.needs_key() {
+        self.key.replace(if provider == Provider::Ollama {
+            None
+        } else {
             secrets::key_of(provider).unwrap_or_else(|error| {
-                self.problem.replace(format!("Não consegui ler a chave: {error}"));
+                self.window.set_notice(format!("Não consegui ler a chave: {error}").into());
                 None
             })
-        } else {
-            None
         });
-    }
-
-    fn save_key(self: &Rc<Self>, key: &str) {
-        let provider = self.settings.borrow().provider;
-        let saved = secrets::save_key(provider, key);
-        self.teams.key_changed(provider);
-        self.load_key();
-        if let Err(error) = saved {
-            self.problem.replace(format!("Não consegui guardar a chave: {error}"));
-        }
-        self.load_models();
-    }
-
-    fn pick_provider(self: &Rc<Self>, index: i32) {
-        let Some(provider) = usize::try_from(index).ok().and_then(|index| Provider::ALL.get(index)) else { return };
-        self.settings.borrow_mut().provider = *provider;
-        self.answers_changed();
     }
 
     /// Another one answers from here on, or by another way.
@@ -201,6 +169,13 @@ impl App {
             self.show_settings();
             return;
         }
+        let listed = self.minds.listed.take().filter(|(of, _)| *of == target.provider);
+        if let Some((_, models)) = listed {
+            self.models.replace(models);
+            self.models_note.replace(String::new());
+            self.learn_abilities();
+            return self.show_settings();
+        }
         self.models_note.replace("Buscando os modelos…".to_owned());
         self.show_settings();
         self.later(async move { target.models().await }, move |app, answer| {
@@ -211,6 +186,10 @@ impl App {
                 Ok(models) => {
                     let note = if models.is_empty() { "Nenhum modelo instalado." } else { "" };
                     let first = models.first().cloned();
+                    let provider = app.settings.borrow().provider;
+                    if let Some(pair) = provider.pair(&models).filter(|_| !models.is_empty()) {
+                        app.settings.borrow_mut().pairs.insert(provider, pair);
+                    }
                     app.models.replace(models);
                     // Of the ones installed here, any is better than none.
                     if let Some(first) = first.filter(|_| app.target().model.is_empty()) {
@@ -223,8 +202,6 @@ impl App {
                 Err(error) => {
                     if matches!(error, ChatError::BadKey(_)) {
                         app.key_refused.set(true);
-                        let provider = app.settings.borrow().provider.name();
-                        app.problem.replace(format!("{provider} recusou a chave. Confira se ela foi copiada inteira."));
                         String::new()
                     } else {
                         error.to_string()
@@ -238,8 +215,7 @@ impl App {
 
     pub(super) fn settings_changed(self: &Rc<Self>) {
         self.show_settings();
-        // Once, after the last of a burst of changes (a model's name being typed).
-        self.show_team();
+        // Once, after the last of a burst of changes.
         self.save_later.start(TimerMode::SingleShot, Duration::from_millis(500), self.then(|app| app.save_now()));
     }
 
@@ -253,6 +229,32 @@ impl App {
     }
 
     pub(super) fn show_settings(&self) {
+        let ready = {
+            let settings = self.settings.borrow();
+            let (provider, target) = (settings.provider, self.target());
+            let may_ask = self.key.borrow().is_some() || !provider.needs_key() || settings.endpoint().is_some();
+            if target.plan.is_some() {
+                self.plan_is_ready(provider)
+            } else {
+                !target.model.is_empty() && may_ask && !self.key_refused.get()
+            }
+        };
+        self.window.set_ready(ready);
+        {
+            let settings = self.settings.borrow();
+            self.window.set_started(settings.started);
+            self.window.set_settings(SettingsView {
+                version: env!("CARGO_PKG_VERSION").into(),
+                rice: settings.rice.as_str().into(),
+                hotkey: settings.hotkey.as_str().into(),
+                problem: self.problem.borrow().as_str().into(),
+            });
+        }
+        self.show_minds();
+    }
+
+    /// The models of the one that answers, and what the person should know of it.
+    pub(super) fn models_view(&self) -> MindsView {
         let settings = self.settings.borrow();
         let provider = settings.provider;
         let target = self.target();
@@ -267,7 +269,7 @@ impl App {
         }
         if target.plan.is_some() {
             models.insert(0, OF_THE_PLAN.to_owned());
-        } else if provider.pair(&models).is_some() {
+        } else if !models.is_empty() && provider.pair(&models).is_some() {
             models.insert(0, AUTOMATIC.to_owned());
         }
         let index = models.iter().position(|name| name == chosen).unwrap_or(0);
@@ -280,36 +282,19 @@ impl App {
                 target.model
             );
         }
-        let has_key = self.key.borrow().is_some();
-        let may_ask = has_key || !provider.needs_key() || settings.endpoint().is_some();
-        let ready = if target.plan.is_some() {
-            self.plan_is_ready(provider)
-        } else {
-            !target.model.is_empty() && may_ask && !self.key_refused.get()
+        let about = match &target.plan {
+            Some(plan) => format!("Usa o limite do seu {}, sem cobrar por uso. Vê imagens.", plan.program.plan()),
+            None => about(provider, self.abilities.get()),
         };
-        self.window.set_ready(ready);
-        self.window.set_started(settings.started);
-        self.window.set_settings(SettingsView {
-            version: env!("CARGO_PKG_VERSION").into(),
-            provider: Provider::ALL.iter().position(|p| *p == provider).unwrap_or(0) as i32,
-            needs_key: provider.needs_key(),
-            has_key,
-            key_place: format!("Cole a chave de API de {}", provider.name()).into(),
+        MindsView {
             model: chosen.into(),
             model_index: index as i32,
             models: ModelRc::new(VecModel::from_iter(models.into_iter().map(SharedString::from))),
             models_note: note.into(),
-            about: match &target.plan {
-                Some(plan) => {
-                    format!("Usa o limite do seu {}, sem cobrar por uso. Vê imagens.", plan.program.plan()).into()
-                }
-                None => about(provider, self.abilities.get()).into(),
-            },
-            plan: self.plan_view(),
-            rice: settings.rice.as_str().into(),
-            hotkey: settings.hotkey.as_str().into(),
-            problem: self.problem.borrow().as_str().into(),
-        });
+            about: about.into(),
+            turn: provider as i32 * 2 + i32::from(target.plan.is_some()),
+            ..MindsView::default()
+        }
     }
 }
 

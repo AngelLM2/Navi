@@ -56,9 +56,11 @@ mod system {
         window.set_visible(shown);
     }
 
-    pub type Front = ();
+    pub type Front = Option<()>;
 
-    pub fn front() -> Front {}
+    pub fn front() -> Front {
+        None
+    }
 
     pub fn give_front(_front: Front) {}
 

@@ -14,6 +14,7 @@ use slint::{ModelRc, SharedString, VecModel};
 use tokio::task::AbortHandle;
 
 use super::App;
+use super::talk::Talk;
 use crate::ui::{PermissionView, ServerState, ServerView, ToolsView};
 
 pub(super) enum ServerStatus {
@@ -70,7 +71,7 @@ impl App {
 
     /// The answer being made has its own copy of what it may use: taking something away stops it.
     pub(super) fn brake(self: &Rc<Self>, taken_away: bool) {
-        if taken_away && self.running.borrow().is_some() {
+        if taken_away && self.talk().is_running() {
             self.stop();
         }
     }
@@ -231,7 +232,7 @@ impl App {
     }
 
     /// Every tool that is on now.
-    pub(super) fn toolbox(&self) -> Toolbox {
+    pub(super) fn toolbox(&self, talk: &Rc<Talk>) -> Toolbox {
         let settings = self.settings.borrow();
         let abilities = self.abilities.get();
         if !abilities.tools {
@@ -254,7 +255,10 @@ impl App {
         if let Some(computer) = self.computer.as_ref().filter(|_| settings.computer) {
             own.push(computer.clone());
         }
-        if let Some(team) = self.team() {
+        if let Some(projects) = self.projects_tool() {
+            own.push(projects);
+        }
+        if let Some(team) = self.team(talk) {
             own.push(Arc::new(team));
         }
         let others: Vec<Arc<dyn ToolSource>> = self
@@ -266,47 +270,69 @@ impl App {
                 _ => None,
             })
             .collect();
-        let toolbox = Toolbox::new(&own, &others, self.conversation.borrow().found.clone());
+        let toolbox = Toolbox::new(&own, &others, talk.conversation.borrow().found.clone());
         if abilities.pictures { toolbox } else { toolbox.blind() }
     }
 
     /// Between one tool and the next too: the model is only thinking of what to do then.
     pub(super) fn is_doing_things(&self) -> bool {
         let ran = |part: &Part| matches!(part, Part::Tool(tool) if tool.id > 0 && tool.state != UseState::Refused);
-        self.running.borrow().is_some()
-            && self.question.borrow().is_none()
-            && self.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(ran))
+        let talk = self.talk();
+        talk.is_running()
+            && talk.question.borrow().is_none()
+            && talk.conversation.borrow().last().is_some_and(|exchange| exchange.answer.iter().any(ran))
     }
 
     // ---- what the person allows ----
 
-    pub(super) fn show_question(self: &Rc<Self>, question: Question) {
-        let more = (question.more > 0).then(|| format!("Permitir nas outras {}", question.more));
-        let always = match question.permission {
-            _ if more.is_some() => more.as_deref().unwrap_or_default(),
-            // Allowed for good, it would still be asked about this: the button would promise what is not so.
-            _ if question.danger.is_some() => "",
-            Permission::Ask => "Sempre permitir",
-            Permission::AskEachConversation => "Permitir nesta conversa",
-            Permission::Free | Permission::EachTime => "",
-        };
-        self.window.set_permission(PermissionView {
-            title: question.title.as_str().into(),
-            server: question.server.as_str().into(),
-            arguments: question.arguments.as_str().into(),
-            danger: question.danger.as_deref().unwrap_or_default().into(),
-            always: always.into(),
-        });
-        self.question.replace(Some(question));
-        self.window.set_asking_permission(true);
+    pub(super) fn show_question(self: &Rc<Self>, talk: &Rc<Talk>, question: Question) {
+        let title = question.title.clone();
+        talk.question.replace(Some(question));
+        if !self.is_here(talk) {
+            // The person is in the middle of something else: it calls, and waits.
+            if self.talk().is_running() || self.is_in_front() {
+                self.show_works();
+                let project = talk.project.borrow().clone().unwrap_or_default();
+                return self.say(&format!("{project} espera por você: {title}"), false);
+            }
+            self.open_talk(talk);
+        }
+        self.show_permission();
         // Navi may be hidden, or behind the window it is using.
         if !self.is_in_front() {
             self.come_to_front();
         }
     }
 
+    /// What the conversation in the window waits for, if it waits.
+    pub(super) fn show_permission(&self) {
+        let talk = self.talk();
+        let question = talk.question.borrow();
+        if let Some(question) = question.as_ref() {
+            let more = (question.more > 0).then(|| format!("Permitir nas outras {}", question.more));
+            let always = match question.permission {
+                _ if more.is_some() => more.as_deref().unwrap_or_default(),
+                // Allowed for good, it would still be asked about this: the button would promise what is not so.
+                _ if question.danger.is_some() => "",
+                Permission::Ask => "Sempre permitir",
+                Permission::AskEachConversation => "Permitir nesta conversa",
+                Permission::Free | Permission::EachTime => "",
+            };
+            self.window.set_permission(PermissionView {
+                title: question.title.as_str().into(),
+                server: question.server.as_str().into(),
+                arguments: question.arguments.as_str().into(),
+                danger: question.danger.as_deref().unwrap_or_default().into(),
+                always: always.into(),
+                yes: if question.yes.is_empty() { "Permitir" } else { question.yes }.into(),
+            });
+        }
+        self.window.set_asking_permission(question.is_some());
+    }
+
     pub(super) fn decide(self: &Rc<Self>, decision: Decision) {
-        let Some(question) = self.question.take() else { return };
+        let talk = self.talk();
+        let Some(question) = talk.question.take() else { return };
         self.window.set_asking_permission(false);
         // A “sim” still being written down was for this one, not for the next.
         self.forget_speech();
@@ -319,7 +345,7 @@ impl App {
                     self.show_tools();
                 }
                 Permission::AskEachConversation => {
-                    self.conversation.borrow_mut().granted.insert(question.grant);
+                    talk.conversation.borrow_mut().granted.insert(question.grant);
                 }
                 Permission::Free | Permission::EachTime => {}
             }
@@ -329,10 +355,13 @@ impl App {
     }
 
     /// Without an answer, it is a no.
-    pub(super) fn close_question(&self) {
-        if self.question.take().is_some() {
-            self.forget_speech();
+    pub(super) fn close_question(&self, talk: &Rc<Talk>) {
+        let asked = talk.question.take().is_some();
+        if self.is_here(talk) {
+            if asked {
+                self.forget_speech();
+            }
+            self.window.set_asking_permission(false);
         }
-        self.window.set_asking_permission(false);
     }
 }

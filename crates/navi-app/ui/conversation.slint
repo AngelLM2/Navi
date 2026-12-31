@@ -1,9 +1,28 @@
 // What was said: each question and, under it, its answer.
 import { Theme, Metrics } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Button, IconButton, ScrollView } from "controls.slint";
+import { Busy, Button, IconButton, Pressable, ScrollView } from "controls.slint";
 
-export enum BlockKind { text, heading, code, tool, said }
+export enum BlockKind { text, heading, code, tool, said, changes }
+
+export enum LineKind { same, added, removed, gap }
+
+export struct LineView {
+    kind: LineKind,
+    number: string,
+    text: string,
+}
+
+// A file that some work in a project changed.
+export struct FileView {
+    path: string,
+    how: string,            // "novo", "apagado"
+    added: int,
+    removed: int,
+    undone: bool,
+    kept: bool,             // it can be put back
+    readable: bool,         // it has lines to show
+}
 
 export enum ToolState { running, done, failed, refused }
 
@@ -14,6 +33,10 @@ export struct BlockView {
     language: string,       // code; the tool's server; who said it
     doing: string,          // tool: how far it has gone
     state: ToolState,       // tool
+    files: [FileView],      // changes
+    part: int,              // changes: which of the answer's parts it is
+    undone: bool,           // changes: none of it is in the project now
+    waits: bool,            // changes: made in a copy, and not taken to the project yet
 }
 
 // Something the model wants to do, and only the person can allow.
@@ -23,6 +46,7 @@ export struct PermissionView {
     arguments: string,
     danger: string,         // why it is asked although it was allowed
     always: string,         // the button that allows it from now on; none when it cannot be
+    yes: string,            // the button that says yes
 }
 
 // What the button beside a problem does.
@@ -101,7 +125,6 @@ component ToolLine inherits HorizontalLayout {
     in property <string> server;
     in property <string> doing;
     in property <ToolState> state;
-    private property <bool> dim-dot;
     spacing: 10px;
     height: 24px;
     accessible-role: AccessibleRole.text;
@@ -110,14 +133,7 @@ component ToolLine inherits HorizontalLayout {
 
     Rectangle {
         width: 18px;
-        if root.state == ToolState.running: Rectangle {
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-            background: Theme.accent;
-            opacity: root.dim-dot ? 0.25 : 1;
-            animate opacity { duration: Theme.calm; }
-        }
+        if root.state == ToolState.running: Busy { }
 
         if root.state != ToolState.running: Icon {
             size: 16px;
@@ -145,14 +161,6 @@ component ToolLine inherits HorizontalLayout {
         overflow: elide;
         accessible-role: AccessibleRole.none;
     }
-
-    Timer {
-        interval: 420ms;
-        running: Theme.motion && root.state == ToolState.running;
-        triggered => {
-            root.dim-dot = !root.dim-dot;
-        }
-    }
 }
 
 export component PermissionCard inherits Rectangle {
@@ -173,6 +181,17 @@ export component PermissionCard inherits Rectangle {
         border-width: 2px;
         border-color: root.view.danger != "" ? Theme.alert : Theme.accent;
         background: Theme.panel;
+    }
+
+    // How tall all of it would be.
+    arguments-size := Text {
+        visible: false;
+        height: 0px;
+        width: root.width - 100px;
+        text: root.view.arguments;
+        font-family: Theme.mono-font;
+        font-size: 12.5px;
+        wrap: word-wrap;
     }
 
     inside := VerticalLayout {
@@ -244,16 +263,6 @@ export component PermissionCard inherits Rectangle {
             font-weight: 600;
         }
 
-        arguments-size := Text {
-            visible: false;
-            height: 0px;
-            width: root.width - 100px;
-            text: root.view.arguments;
-            font-family: Theme.mono-font;
-            font-size: 12.5px;
-            wrap: word-wrap;
-        }
-
         HorizontalLayout {
             spacing: 8px;
             alignment: end;
@@ -272,7 +281,7 @@ export component PermissionCard inherits Rectangle {
             }
 
             Button {
-                text: "Permitir";
+                text: root.view.yes;
                 primary: true;
                 clicked => {
                     root.allow();
@@ -319,6 +328,208 @@ component Said inherits Rectangle {
     }
 }
 
+component Count inherits Text {
+    in property <int> count;
+    in property <string> sign;
+    text: root.count > 0 ? root.sign + root.count : "";
+    min-width: 34px;
+    horizontal-alignment: right;
+    font-family: Theme.mono-font;
+    font-size: 12.5px;
+    font-weight: 700;
+    vertical-alignment: center;
+    accessible-role: AccessibleRole.none;
+}
+
+// One file that changed: a click shows its lines.
+component ChangedFile inherits VerticalLayout {
+    in property <FileView> file;
+    in property <[LineView]> lines;
+    out property <bool> open;
+    callback put-back;
+    callback put-again;
+    row := Pressable {
+        height: 36px;
+        ring-radius: 12px;
+        border-radius: 12px;
+        enabled: root.file.readable;
+        background: row.has-hover && root.file.readable ? Theme.line : transparent;
+        label: root.file.path + (root.file.how != "" ? ", " + root.file.how : "") + ", " + root.file.added + " linhas a mais, " + root.file.removed + " a menos"
+            + (root.file.undone ? ", fora do projeto" : "");
+        clicked => {
+            root.open = !root.open;
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 2px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    size: 14px;
+                    source: root.open ? Icons.down : Icons.right;
+                    color: root.file.readable ? Theme.dim : transparent;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.file.path;
+                color: root.file.undone ? Theme.dim : Theme.ink;
+                font-family: Theme.mono-font;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: AccessibleRole.none;
+            }
+
+            if root.file.how != "" || !root.file.kept: Text {
+                text: !root.file.kept ? "mudou, sem desfazer" : root.file.how;
+                color: Theme.dim;
+                font-size: Metrics.small-text;
+                vertical-alignment: center;
+                accessible-role: AccessibleRole.none;
+            }
+
+            Count {
+                sign: "+";
+                count: root.file.added;
+                color: Theme.accent;
+            }
+
+            Count {
+                sign: "−";
+                count: root.file.removed;
+                color: Theme.alert;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 30px;
+                    enabled: root.file.kept;
+                    icon: root.file.undone ? Icons.refresh : Icons.undo;
+                    label: root.file.undone ? "Pôr de novo" : "Desfazer neste arquivo";
+                    clicked => {
+                        if (root.file.undone) {
+                            root.put-again();
+                        } else {
+                            root.put-back();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.open: Rectangle {
+        border-radius: 14px;
+        background: Theme.bg;
+        clip: true;
+        VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            for line in root.lines: Rectangle {
+                background: line.kind == LineKind.added ? Theme.accent.with-alpha(0.17)
+                    : line.kind == LineKind.removed ? Theme.alert.with-alpha(0.15) : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Text {
+                        width: 38px;
+                        text: line.number;
+                        color: Theme.dim;
+                        font-family: Theme.mono-font;
+                        font-size: 11.5px;
+                        horizontal-alignment: right;
+                        accessible-role: AccessibleRole.none;
+                    }
+
+                    Text {
+                        width: 8px;
+                        text: line.kind == LineKind.added ? "+" : line.kind == LineKind.removed ? "−" : "";
+                        color: line.kind == LineKind.added ? Theme.accent : Theme.alert;
+                        font-family: Theme.mono-font;
+                        font-size: 12px;
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: line.kind == LineKind.gap && line.text == "" ? "⋯" : line.text;
+                        color: line.kind == LineKind.gap ? Theme.dim : Theme.ink;
+                        font-family: Theme.mono-font;
+                        font-size: 12px;
+                        wrap: char-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What some work changed in a project, and the way back.
+component ChangesCard inherits Rectangle {
+    in property <BlockView> view;
+    callback put-back(int);         // which file; -1 is all
+    callback put-again(int);
+    pure callback lines(int) -> [LineView];
+    border-radius: Metrics.card-radius;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.view.plain;
+                    color: Theme.ink;
+                    font-size: Metrics.body-text;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                if root.view.waits || root.view.undone: Text {
+                    text: root.view.waits ? "Feito numa cópia: o projeto ainda não tem isto." : "Desfeito: o projeto está como era antes.";
+                    color: Theme.dim;
+                    font-size: Metrics.small-text;
+                    wrap: word-wrap;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: root.view.waits ? "Trazer para o projeto" : root.view.undone ? "Pôr de novo" : "Desfazer";
+                    icon: root.view.waits ? Icons.down : root.view.undone ? Icons.refresh : Icons.undo;
+                    primary: root.view.waits;
+                    clicked => {
+                        if (root.view.undone) {
+                            root.put-again(-1);
+                        } else {
+                            root.put-back(-1);
+                        }
+                    }
+                }
+            }
+        }
+
+        for file[i] in root.view.files: ChangedFile {
+            file: file;
+            lines: self.open ? root.lines(i) : [];
+            put-back => { root.put-back(i); }
+            put-again => { root.put-again(i); }
+        }
+    }
+}
+
 // Three dots while nothing came yet.
 component Waiting inherits Rectangle {
     private property <int> step;
@@ -352,6 +563,9 @@ export component ExchangeView inherits VerticalLayout {
     callback copy(string);
     callback open-link(string);
     callback remedy(Remedy);
+    callback put-back(int, int);            // which part of the answer, which file of it
+    callback put-again(int, int);
+    pure callback lines(int, int) -> [LineView];
     spacing: 14px;
 
     HorizontalLayout {
@@ -416,6 +630,13 @@ export component ExchangeView inherits VerticalLayout {
             open-link(link) => {
                 root.open-link(link);
             }
+        }
+
+        if block.kind == BlockKind.changes: ChangesCard {
+            view: block;
+            put-back(file) => { root.put-back(block.part, file); }
+            put-again(file) => { root.put-again(block.part, file); }
+            lines(file) => { root.lines(block.part, file) }
         }
 
         if block.kind == BlockKind.code: Code {

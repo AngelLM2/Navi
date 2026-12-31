@@ -843,3 +843,26 @@ export component Waves inherits Rectangle {
         animate height { duration: Theme.motion ? 90ms : 0ms; }
     }
 }
+
+// A dot that comes and goes while something is being done.
+export component Busy inherits Rectangle {
+    private property <bool> dim;
+    width: 18px;
+    accessible-role: AccessibleRole.none;
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
+        opacity: root.dim ? 0.25 : 1;
+        animate opacity { duration: Theme.calm; }
+    }
+
+    Timer {
+        interval: 420ms;
+        running: Theme.motion;
+        triggered => {
+            root.dim = !root.dim;
+        }
+    }
+}

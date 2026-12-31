@@ -52,7 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("\n  ? {}: refused", question.title);
                 question.answer.send(Decision::No).map_err(|_| "nobody waits for it")?;
             }
-            Event::ToolEnded(..) | Event::Outside | Event::ToolDoing(..) => {}
+            Event::ToolEnded(..) | Event::Outside | Event::ToolDoing(..) | Event::Changed(_) => {}
             Event::Said { who, text } => println!("\n[{who}] {text}"),
         }
     }

@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::ai::chat::Target;
 use crate::ai::conversation::{ToolUse, UseState};
+use crate::code::snapshot::Changes;
 use crate::data::places::Places;
 use crate::data::store::{lock, plain};
 use crate::tools::{
@@ -67,6 +68,8 @@ pub struct Question {
     pub grant: String,
     /// In something that repeats: how many more like this one there are, which `Always` allows.
     pub more: usize,
+    /// What the button that says yes is called, when it is not only to allow.
+    pub yes: &'static str,
     pub answer: oneshot::Sender<Decision>,
 }
 
@@ -90,6 +93,8 @@ pub enum Event {
         who: String,
         text: String,
     },
+    /// The work in a folder is done: what is different there.
+    Changed(Changes),
 }
 
 pub(crate) type Events = mpsc::UnboundedSender<Event>;
@@ -282,6 +287,7 @@ impl Bench {
                 permission: info.permission,
                 grant: info.grant.clone(),
                 more: cleared.as_ref().map_or(0, |cleared| cleared.more),
+                yes: "",
                 answer: oneshot::channel().0,
             })
             .await;

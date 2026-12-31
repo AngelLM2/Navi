@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ai::provider::Provider;
+use crate::ai::provider::{Pair, Provider};
 use crate::data::store;
 use crate::theme::RICES;
 use crate::tools::Trust;
@@ -27,12 +27,16 @@ pub struct Settings {
     pub by_plan: BTreeSet<Provider>,
     /// The model picked for each of those; without one, the plan's own.
     pub plan_models: BTreeMap<Provider, String>,
-    /// The other AIs Navi may talk to: "gemini", "codex".
+    /// The two of each provider that its list had the last time, to begin with before the list comes.
+    pub pairs: BTreeMap<Provider, Pair>,
+    /// The AIs that are on: "gemini", "codex". One of them answers, and may talk to the others.
     pub team: BTreeSet<String>,
     /// When one is over its limit, another of the team goes on.
     pub relay: bool,
-    /// Where the AIs that work with files may do it.
+    /// From before there were projects: it becomes one.
+    #[serde(skip_serializing)]
     pub work_folder: Option<PathBuf>,
+    pub code: Code,
     /// Another address for a provider: LM Studio, OpenRouter, a proxy, Ollama on another computer.
     pub endpoints: BTreeMap<Provider, String>,
     /// The MCP servers, by name.
@@ -55,6 +59,28 @@ pub struct Settings {
     pub started: bool,
     pub voice: Voice,
     pub pet: Pet,
+}
+
+/// Who works in the person's projects, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Code {
+    /// Who does it, by its id; empty lets Navi choose.
+    pub maker: String,
+    /// Who reads what was done: empty is another AI, if there is one; [`Code::NOBODY`] is nobody.
+    pub reviewer: String,
+    /// The plan is shown, and nothing changes before the person says yes.
+    pub plan_first: bool,
+}
+
+impl Code {
+    pub const NOBODY: &str = "nobody";
+}
+
+impl Default for Code {
+    fn default() -> Self {
+        Self { maker: String::new(), reviewer: String::new(), plan_first: true }
+    }
 }
 
 /// What Navi is when nobody is using it.
@@ -134,9 +160,11 @@ impl Default for Settings {
             models: BTreeMap::new(),
             by_plan: BTreeSet::new(),
             plan_models: BTreeMap::new(),
+            pairs: BTreeMap::new(),
             team: BTreeSet::new(),
             relay: false,
             work_folder: None,
+            code: Code::default(),
             endpoints: BTreeMap::new(),
             servers: BTreeMap::new(),
             trust: Trust::Ask,
@@ -184,6 +212,12 @@ impl Settings {
         let text = toml::to_string_pretty(self).map_err(io::Error::other);
         text.and_then(|text| store::write(path, &text))
             .map_err(|cause| SettingsError::Write { path: path.to_owned(), cause })
+    }
+
+    /// Who answers for most things and who for what is hard, among `models` when there is a list.
+    pub fn pair(&self, provider: Provider, models: &[String]) -> Option<Pair> {
+        let known = if models.is_empty() { self.pairs.get(&provider).cloned() } else { None };
+        known.or_else(|| provider.pair(models))
     }
 
     pub fn uses_plan(&self) -> bool {

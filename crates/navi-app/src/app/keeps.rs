@@ -8,12 +8,13 @@ use std::time::Duration;
 use navi_core::ai::agent;
 use navi_core::ai::conversation::{Attachment, Conversation, ToolUse, UseState};
 use navi_core::ai::prompt::{self, Told};
-use navi_core::data::history;
+use navi_core::data::history::{self, Saved};
 use navi_core::data::routines::{Routine, Routines};
 use navi_core::data::skills;
 use navi_core::tools::{ToolOutput, Trust};
 use slint::{ModelRc, SharedString, VecModel};
 
+use super::talk::Talk;
 use super::{App, News};
 use crate::ui::{Exchange, FactView, MemoryView, PastView, Phase, PlaceView, RoutineView, RoutinesView};
 use crate::view;
@@ -64,7 +65,9 @@ impl App {
         }));
         window.on_clear_history(self.then(|app| {
             let cleared = history::clear(&app.past_folder());
-            app.conversation.borrow_mut().file_deleted();
+            for talk in app.beside.borrow().iter().chain([&app.talk()]) {
+                talk.conversation.borrow_mut().file_deleted();
+            }
             app.tell_kept(cleared.err());
         }));
         window.on_history_opened(self.then(|app| app.show_past("")));
@@ -74,8 +77,10 @@ impl App {
             if let Err(error) = history::remove(&app.past_folder(), &id) {
                 app.window.set_notice(format!("Não consegui apagar: {error}").into());
             }
-            if app.conversation.borrow().id() == Some(id.as_str()) {
-                app.conversation.borrow_mut().file_deleted();
+            for talk in app.beside.borrow().iter().chain([&app.talk()]) {
+                if talk.conversation.borrow().id() == Some(id.as_str()) {
+                    talk.conversation.borrow_mut().file_deleted();
+                }
             }
             app.show_past("");
         }));
@@ -124,7 +129,7 @@ impl App {
 
     /// What was forgotten is not told any more, not even in the conversation that is open.
     pub(super) fn tell_again(&self) {
-        self.conversation.borrow_mut().system = None;
+        self.talk().conversation.borrow_mut().system = None;
     }
 
     fn tell_kept(&self, error: Option<std::io::Error>) {
@@ -185,11 +190,12 @@ impl App {
     // ---- the conversations ----
 
     /// After each answer.
-    pub(super) fn keep_conversation(&self) {
+    pub(super) fn keep_conversation(&self, talk: &Rc<Talk>) {
         if !self.settings.borrow().history {
             return;
         }
-        let saved = self.conversation.borrow_mut().saved();
+        let saved = talk.conversation.borrow_mut().saved();
+        let saved = saved.map(|saved| Saved { project: talk.project.borrow().clone(), ..saved });
         if let Some(saved) = saved
             && let Err(error) = history::save(&self.past_folder(), &saved)
         {
@@ -229,7 +235,6 @@ impl App {
             self.window.set_notice("Não consegui abrir essa conversa.".into());
             return;
         };
-        self.new_conversation();
         let exchanges: Vec<Exchange> = saved
             .exchanges
             .iter()
@@ -243,20 +248,21 @@ impl App {
                 }
             })
             .collect();
-        self.exchanges.set_vec(exchanges);
-        self.conversation.replace(Conversation::from_saved(saved));
-        self.window.set_in_history(false);
-        self.window.invoke_follow();
+        let talk = Rc::new(Talk::default());
+        talk.exchanges.set_vec(exchanges);
+        talk.project.replace(saved.project.clone().filter(|name| self.projects.borrow().named(name).is_some()));
+        talk.conversation.replace(Conversation::from_saved(saved));
+        self.open_talk(&talk);
         self.window.invoke_focus_question();
     }
 
     // ---- the routines ----
 
     /// Opens each thing, with no AI in it; and then asks, if there is something to ask.
-    pub(super) fn run_routine(self: &Rc<Self>, said: &str, routine: Routine) {
-        self.begin_exchange(said, Vec::new());
-        let id = self.asked.get() + 1;
-        self.asked.set(id);
+    pub(super) fn run_routine(self: &Rc<Self>, talk: &Rc<Talk>, said: &str, routine: Routine) {
+        self.begin_exchange(talk, said, Vec::new());
+        let id = talk.asked.get() + 1;
+        talk.asked.set(id);
         let computer = self.computer.clone();
         let opens = routine.open.clone();
         let work = async move {
@@ -270,14 +276,16 @@ impl App {
             }
             done
         };
+        let of = talk.clone();
         let opening = self.later(work, move |app, done| {
-            if app.asked.get() != id {
+            let talk = of;
+            if talk.asked.get() != id {
                 return;
             }
-            app.running.take();
+            talk.running.take();
             let mut failures = Vec::new();
             {
-                let mut conversation = app.conversation.borrow_mut();
+                let mut conversation = talk.conversation.borrow_mut();
                 for (number, (what, output)) in done.into_iter().enumerate() {
                     let state = if output.failed { UseState::Failed } else { UseState::Done };
                     if output.failed {
@@ -297,38 +305,39 @@ impl App {
                         .answer(&format!("Não consegui abrir: {names}. Confira o nome em Ajustes, na aba Rotinas."));
                 }
             }
-            app.show_answer();
-            app.after_opening(routine);
+            app.show_answer(&talk);
+            app.after_opening(&talk, routine);
         });
-        self.running.replace(Some(opening));
+        talk.running.replace(Some(opening));
     }
 
     /// Everything is open: now the steps, and then the question.
-    fn after_opening(self: &Rc<Self>, routine: Routine) {
+    fn after_opening(self: &Rc<Self>, talk: &Rc<Talk>, routine: Routine) {
         if !routine.steps.is_empty() {
-            let work = self.work();
+            let work = self.work(talk);
             let (name, steps) = (routine.name.clone(), routine.clone());
-            self.following.replace(Some(routine));
-            return self
-                .go(move |events| async move { News::Followed(agent::follow(work, &name, &steps, events).await) });
+            talk.following.replace(Some(routine));
+            return self.go(talk, move |events| async move {
+                News::Followed(agent::follow(work, &name, &steps, events).await)
+            });
         }
-        self.routine_is_done(&routine, "Pronto.");
+        self.routine_is_done(talk, &routine, "Pronto.");
     }
 
     /// The steps ended. Where they could not go on, an AI can: things move from one day to the next.
-    pub(super) fn followed(self: &Rc<Self>, output: &ToolOutput) {
-        self.running.take();
-        self.close_question();
-        let Some(routine) = self.following.take() else { return };
+    pub(super) fn followed(self: &Rc<Self>, talk: &Rc<Talk>, output: &ToolOutput) {
+        talk.running.take();
+        self.close_question(talk);
+        let Some(routine) = talk.following.take() else { return };
         if output.stopped {
-            self.conversation.borrow_mut().stop();
-            return self.routine_is_done(&Routine::default(), "Parei: você apertou Esc.");
+            talk.conversation.borrow_mut().stop();
+            return self.routine_is_done(talk, &Routine::default(), "Parei: você apertou Esc.");
         }
         if output.refused {
-            return self.routine_is_done(&Routine::default(), "Tudo bem, não fiz.");
+            return self.routine_is_done(talk, &Routine::default(), "Tudo bem, não fiz.");
         }
         if output.failed && self.window.get_ready() {
-            self.routine_is_done(&Routine::default(), "Um passo não deu certo. Vou ver o que mudou.");
+            self.routine_is_done(talk, &Routine::default(), "Um passo não deu certo. Vou ver o que mudou.");
             let steps = serde_json::to_string(&routine.steps).unwrap_or_default();
             let items = serde_json::to_string(&routine.items).unwrap_or_default();
             let ask = format!("Continue a rotina “{}” de onde ela parou.", routine.name);
@@ -336,26 +345,26 @@ impl App {
                 "Its steps: {steps}\nIts items: {items}\nWhat happened: {}\nThen: {}",
                 output.text, routine.ask
             );
-            return self.ask_with(&ask, vec![Attachment::Text { title: "routine".to_owned(), text }]);
+            return self.ask_with(talk, &ask, vec![Attachment::Text { title: "routine".to_owned(), text }]);
         }
         let said = if output.failed { output.text.as_str() } else { "Pronto." };
-        self.routine_is_done(&routine, said);
+        self.routine_is_done(talk, &routine, said);
     }
 
-    fn routine_is_done(self: &Rc<Self>, routine: &Routine, said: &str) {
-        if !routine.ask.is_empty() || self.conversation.borrow().last().is_some_and(|last| last.text().is_empty()) {
+    fn routine_is_done(self: &Rc<Self>, talk: &Rc<Talk>, routine: &Routine, said: &str) {
+        if !routine.ask.is_empty() || talk.conversation.borrow().last().is_some_and(|last| last.text().is_empty()) {
             // The opened things speak for themselves; only what had steps says that it ended.
             if !routine.steps.is_empty() || routine.name.is_empty() {
-                self.conversation.borrow_mut().answer(said);
+                talk.conversation.borrow_mut().answer(said);
             }
         }
-        self.show_answer();
-        self.window.set_phase(Phase::Done);
-        self.change_last(|exchange| exchange.waiting = false);
-        self.keep_conversation();
+        self.show_answer(talk);
+        self.set_phase(talk, Phase::Done);
+        talk.change_last(|exchange| exchange.waiting = false);
+        self.keep_conversation(talk);
         self.say(if routine.name.is_empty() { said } else { &routine.name }, false);
         if !routine.ask.is_empty() {
-            self.ask_with(&routine.ask, Vec::new());
+            self.ask_with(talk, &routine.ask, Vec::new());
         }
     }
 }

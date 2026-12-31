@@ -124,7 +124,8 @@ fn broken(name: &str) -> SecretError {
     SecretError(format!("o que estava guardado em {name} está incompleto"))
 }
 
-fn from_environment(provider: Provider) -> Option<String> {
+/// The one a developer left for every program to use.
+pub fn from_environment(provider: Provider) -> Option<String> {
     let key = std::env::var(provider.key_variable()?).ok()?;
     let key = key.trim();
     (!key.is_empty()).then(|| key.to_owned())

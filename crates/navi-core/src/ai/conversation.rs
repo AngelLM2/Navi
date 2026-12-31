@@ -6,6 +6,7 @@ use genai::chat::{ChatMessage, ContentPart, MessageContent};
 use serde::{Deserialize, Serialize};
 
 use crate::ai::chat::without_thoughts;
+use crate::code::snapshot::Changes;
 use crate::data::history::{Said, Saved};
 use crate::tools::Picture;
 
@@ -57,6 +58,8 @@ pub enum Part {
         who: String,
         text: String,
     },
+    /// What some work in a project changed there.
+    Changed(Changes),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -78,7 +81,7 @@ impl Exchange {
             .iter()
             .filter_map(|part| match part {
                 Part::Text(text) => Some(text.trim()),
-                Part::Tool(_) | Part::Said { .. } => None,
+                Part::Tool(_) | Part::Said { .. } | Part::Changed(_) => None,
             })
             .filter(|text| !text.is_empty())
             .collect();
@@ -186,6 +189,20 @@ impl Conversation {
         }
     }
 
+    pub fn changed(&mut self, changes: Changes) {
+        if let Some(exchange) = self.exchanges.last_mut() {
+            exchange.answer.push(Part::Changed(changes));
+        }
+    }
+
+    /// The changes at that place of the conversation, to be seen or put back.
+    pub fn changes_at(&mut self, exchange: usize, part: usize) -> Option<&mut Changes> {
+        match self.exchanges.get_mut(exchange)?.answer.get_mut(part)? {
+            Part::Changed(changes) => Some(changes),
+            _ => None,
+        }
+    }
+
     pub fn tool_ended(&mut self, ended: u64, how: UseState) {
         for part in self.exchanges.last_mut().into_iter().flat_map(|exchange| &mut exchange.answer) {
             if let Part::Tool(tool) = part
@@ -229,7 +246,7 @@ impl Conversation {
             return None;
         }
         let id = self.id.get_or_insert_with(crate::data::history::new_id).clone();
-        Some(Saved { id, when: crate::data::history::now(), exchanges })
+        Some(Saved { id, when: crate::data::history::now(), project: None, exchanges })
     }
 
     /// One from before, to go on with. The provider gets the words of it, without what the tools said.
@@ -255,6 +272,19 @@ impl Conversation {
     pub fn file_deleted(&mut self) {
         self.id = None;
         self.kept_from = self.exchanges.len();
+    }
+
+    /// What was said until now, for one that was not there: the last of it, if it is long.
+    pub fn transcript(&self) -> String {
+        const MOST: usize = 12_000;
+        let said = self.exchanges.iter().map(|exchange| {
+            let answer = exchange.text();
+            let answer = if answer.is_empty() { String::new() } else { format!("AI: {answer}\n\n") };
+            format!("Person: {}\n\n{answer}", exchange.question)
+        });
+        let said: String = said.collect();
+        let skip = said.chars().count().saturating_sub(MOST);
+        said.chars().skip(skip).collect()
     }
 
     /// Takes the last question out, to ask it again.
@@ -335,7 +365,7 @@ mod tests {
             .iter()
             .filter_map(|part| match part {
                 Part::Tool(tool) => Some(tool.state),
-                Part::Text(_) | Part::Said { .. } => None,
+                Part::Text(_) | Part::Said { .. } | Part::Changed(_) => None,
             })
             .collect();
         assert_eq!(states, [UseState::Done, UseState::Failed]);

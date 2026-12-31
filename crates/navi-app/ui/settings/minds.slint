@@ -1,0 +1,324 @@
+// The person's AIs: the one that answers, the others that are on, and one place to paste the key of any.
+import { Theme, Metrics } from "../theme.slint";
+import { Icons, Icon } from "../icons.slint";
+import { Busy, Button, IconButton, LineEdit, Switch } from "../controls.slint";
+import { Card, Meters, MeterView, Middle, ModelBox, OfferView, Quiet, Tiles } from "parts.slint";
+
+export enum MemberState {
+    ready,
+    needs-program,          // it is to be installed
+    needs-login,            // it is to be signed in
+    looking,
+    refused,                // its key is not accepted any more
+}
+
+export struct MemberView {
+    id: string,
+    name: string,
+    how: string,            // "chave", "seu plano"
+    note: string,           // what it was used for today, or what is missing
+    state: MemberState,
+    answers: bool,          // it is the one that answers in the window
+    meters: [MeterView],
+    command: string,        // to sign in, where Navi cannot open it
+}
+
+export struct MindsView {
+    members: [MemberView],
+    plans: [MemberView],        // the programs of the plans, on or not
+    offers: [OfferView],        // what else may be used, and is not on
+    said: string,               // about what was pasted
+    trouble: bool,
+    testing: bool,
+    candidates: [OfferView],    // whose the key may be
+    relay: bool,
+    signs-in: bool,             // Navi can open a program's sign-in
+    free-terms: string,
+    // Of the one that answers:
+    models: [string],
+    model: string,
+    model-index: int,
+    models-note: string,        // loading, who answers, or why there is no list
+    about: string,              // what it costs, and what the model can take
+    turn: int,                  // another number whenever another one answers
+}
+
+// One field for the key of any company, or an address: whose it is, Navi finds out.
+export component PasteKey inherits VerticalLayout {
+    in property <MindsView> view;
+    in-out property <string> pasted <=> field.text;
+    callback paste(string);
+    callback choose(string);
+    private property <int> before;
+    spacing: 9px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        field := LineEdit {
+            icon: Icons.key;
+            input-type: InputType.password;
+            placeholder-text: "Cole a chave de qualquer IA, ou um endereço";
+            accessible-label: "Chave de qualquer IA, ou um endereço";
+            edited(text) => {
+                // Pasted, and not typed: there is nothing more to wait for.
+                if (text.character-count > root.before + 14) {
+                    root.before = 0;
+                    root.paste(text);
+                } else {
+                    root.before = text.character-count;
+                }
+            }
+            accepted(text) => {
+                if (text != "") {
+                    root.before = 0;
+                    root.paste(text);
+                }
+            }
+        }
+
+        if field.text != "": Button {
+            text: "Ligar";
+            primary: true;
+            clicked => {
+                root.before = 0;
+                root.paste(field.text);
+            }
+        }
+    }
+
+    if root.view.said != "": HorizontalLayout {
+        spacing: 12px;
+        if root.view.testing: Busy { }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.view.said;
+            color: root.view.trouble ? Theme.alert : Theme.ink;
+            font-size: Metrics.body-text;
+            font-weight: root.view.trouble ? 600 : 400;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.view.candidates.length > 0: Tiles {
+        offers: root.view.candidates;
+        across: root.view.candidates.length < 5 ? 4 : 5;
+        chosen(id) => {
+            root.choose(id);
+        }
+    }
+}
+
+export component MemberCard inherits Card {
+    in property <MemberView> member;
+    in property <MindsView> view;
+    in property <bool> removable: true;
+    callback use;
+    callback take-away;
+    callback open-page;
+    callback look-again;
+    callback sign-in;
+    callback copy(string);
+    callback pick-model(string);
+    private property <bool> usable: root.member.state == MemberState.ready;
+
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: root.member.name;
+                        color: Theme.ink;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: root.member.how;
+                        color: Theme.dim;
+                        font-size: Metrics.small-text;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.member.note != "": Quiet {
+                    text: root.member.note;
+                    color: root.member.state == MemberState.refused ? Theme.alert : Theme.dim;
+                }
+            }
+
+            if root.member.state == MemberState.needs-program: Middle {
+                Button {
+                    text: "Como instalar";
+                    icon: Icons.web;
+                    clicked => {
+                        root.open-page();
+                    }
+                }
+            }
+
+            if root.member.state == MemberState.needs-login: Middle {
+                Button {
+                    text: root.view.signs-in ? "Entrar" : "Copiar comando";
+                    icon: root.view.signs-in ? Icons.user : Icons.copy;
+                    primary: root.view.signs-in;
+                    clicked => {
+                        if (root.view.signs-in) {
+                            root.sign-in();
+                        } else {
+                            root.copy(root.member.command);
+                        }
+                    }
+                }
+            }
+
+            if root.member.state == MemberState.needs-login || root.member.state == MemberState.needs-program: Middle {
+                Button {
+                    text: "Verificar";
+                    clicked => {
+                        root.look-again();
+                    }
+                }
+            }
+
+            if root.member.answers && root.usable: Middle {
+                Text {
+                    text: "responde aqui";
+                    color: Theme.accent;
+                    font-size: Metrics.small-text;
+                    font-weight: 700;
+                }
+            }
+
+            if root.usable && !root.member.answers: Middle {
+                Button {
+                    text: "Usar esta";
+                    clicked => {
+                        root.use();
+                    }
+                }
+            }
+
+            if root.removable: Middle {
+                IconButton {
+                    icon: Icons.trash;
+                    label: "Tirar " + root.member.name + " (" + root.member.how + ")";
+                    clicked => {
+                        root.take-away();
+                    }
+                }
+            }
+        }
+
+        if root.member.meters.length > 0: Meters {
+            meters: root.member.meters;
+        }
+
+        if root.removable && root.member.answers && root.usable && root.view.models.length > 0: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: "Modelo";
+                color: Theme.dim;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            ModelBox {
+                horizontal-stretch: 1;
+                background: Theme.bg;
+                model: root.view.models;
+                shown: root.view.model-index;
+                provider: root.view.turn;
+                accessible-label: "Modelo";
+                selected(name) => {
+                    root.pick-model(name);
+                }
+            }
+        }
+
+        if root.removable && root.member.answers && root.usable: Quiet {
+            text: (root.view.models-note != "" ? root.view.models-note + " " : "") + root.view.about;
+        }
+    }
+}
+
+export component MindsPage inherits VerticalLayout {
+    in property <MindsView> view;
+    in-out property <string> pasted <=> field.pasted;
+    callback paste(string);
+    callback choose(string);
+    callback use(string);
+    callback take-away(string);
+    callback offer(string);
+    callback open-page(string);
+    callback sign-in(string);
+    callback look-again;
+    callback copy(string);
+    callback pick-model(string);
+    callback set-relay(bool);
+    padding-top: 20px;
+    spacing: 12px;
+
+    for member in root.view.members: MemberCard {
+        member: member;
+        view: root.view;
+        use => { root.use(member.id); }
+        take-away => { root.take-away(member.id); }
+        open-page => { root.open-page(member.id); }
+        look-again => { root.look-again(); }
+        sign-in => { root.sign-in(member.id); }
+        copy(text) => { root.copy(text); }
+        pick-model(name) => { root.pick-model(name); }
+    }
+
+    VerticalLayout {
+        padding-top: 4px;
+        field := PasteKey {
+            view: root.view;
+            paste(text) => { root.paste(text); }
+            choose(id) => { root.choose(id); }
+        }
+    }
+
+    if root.view.offers.length > 0: VerticalLayout {
+        spacing: 9px;
+        Quiet {
+            text: "Ou ligue sem colar nada:";
+        }
+
+        Tiles {
+            offers: root.view.offers;
+            across: 3;
+            chosen(id) => {
+                root.offer(id);
+            }
+        }
+    }
+
+    if root.view.members.length > 1: VerticalLayout {
+        padding-top: 6px;
+        spacing: 4px;
+        Switch {
+            text: "Se uma chegar no limite, continuar com outra";
+            checked: root.view.relay;
+            toggled => {
+                root.set-relay(self.checked);
+            }
+        }
+
+        Quiet {
+            text: "As que estão ligadas também conversam entre si. Peça “o que o Gemini acha disso?” ou “faça o Claude e o GPT discutirem este plano”.";
+        }
+    }
+}

@@ -1,16 +1,17 @@
 // The settings: a page for each subject, in `settings/`.
 import { Segmented } from "controls.slint";
-import { GeneralPage, PlanView, RiceView, SettingsView } from "settings/general.slint";
+import { LooksPage, RiceView, SettingsView } from "settings/looks.slint";
+import { MemberState, MemberView, MindsPage, MindsView } from "settings/minds.slint";
+import { MeterView, OfferView } from "settings/parts.slint";
 import { VoiceModelView, VoiceView, VoicePage } from "settings/voice.slint";
 import { ServerState, ServerView, ToolsView, ToolsPage } from "settings/tools.slint";
 import { FactView, MemoryView, MemoryPage, PlaceView } from "settings/memory.slint";
-import { MemberState, MemberView, MeterView, TeamPage, TeamView } from "settings/team.slint";
-import { MascotPage, PetView } from "settings/mascot.slint";
+import { PetView } from "settings/mascot.slint";
 import { RoutineView, RoutinesView, RoutinesPage } from "settings/routines.slint";
 
 export {
     RiceView, SettingsView, VoiceModelView, VoiceView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
-    RoutinesView, MemberState, MemberView, MeterView, TeamView, PetView, PlaceView, PlanView,
+    RoutinesView, MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PlaceView,
 }
 
 export component SettingsPage inherits VerticalLayout {
@@ -19,25 +20,28 @@ export component SettingsPage inherits VerticalLayout {
     in property <ToolsView> tools;
     in property <MemoryView> memory;
     in property <RoutinesView> routines;
-    in property <TeamView> team;
+    in property <MindsView> minds;
     in property <PetView> pet;
-    in property <[string]> providers;
     in property <[RiceView]> rices;
     in-out property <int> tab;
     in-out property <string> pasted;
+    in-out property <string> pasted-key;
     in-out property <string> routine-name;
     in-out property <string> routine-opens;
     in-out property <string> routine-asks;
     in-out property <string> routine-when;
-    callback pick-provider <=> general.pick-provider;
-    callback pick-way <=> general.pick-way;
-    callback save-key <=> general.save-key;
-    callback open-key-page <=> general.open-key-page;
-    callback pick-model <=> general.pick-model;
-    callback pick-rice <=> general.pick-rice;
-    callback save-hotkey <=> general.save-hotkey;
-    callback quit <=> general.quit;
-    callback open-licenses <=> general.open-licenses;
+    callback paste-key(string);
+    callback choose-company(string);
+    callback use-member(string);
+    callback take-away-member(string);
+    callback take-offer(string);
+    callback open-member-page(string);
+    callback sign-in-member(string);
+    callback pick-model(string);
+    callback pick-rice(string);
+    callback save-hotkey(string);
+    callback quit;
+    callback open-licenses;
     callback download-voice(string);
     callback cancel-download;
     callback choose-voice(string);
@@ -47,11 +51,7 @@ export component SettingsPage inherits VerticalLayout {
     callback look-again;
     callback copy(string);
     callback pick-trust(int);
-    callback set-member(string, bool);
-    callback save-member-key(string, string);
-    callback open-member-page(string);
     callback set-relay(bool);
-    callback save-folder(string);
     callback pick-rest(int);
     callback set-on-top(bool);
     callback pick-size(int);
@@ -81,36 +81,37 @@ export component SettingsPage inherits VerticalLayout {
     alignment: start;
 
     Segmented {
-        model: ["Geral", "Equipe", "Mascote", "Voz", "Ferramentas", "Memória", "Rotinas"];
+        model: ["IAs", "Aparência", "Voz", "Ferramentas", "Memória", "Rotinas"];
         current-index: root.tab;
         selected => {
             root.tab = self.current-index;
         }
     }
 
-    general := GeneralPage {
-        visible: root.tab == 0;
-        height: root.tab == 0 ? self.preferred-height : 0px;
-        view: root.view;
-        providers: root.providers;
-        rices: root.rices;
-        look-again => { root.look-again(); }
-        copy(text) => { root.copy(text); }
-    }
-
-    if root.tab == 1: TeamPage {
-        view: root.team;
-        set-on(id, on) => { root.set-member(id, on); }
-        save-key(id, key) => { root.save-member-key(id, key); }
+    if root.tab == 0: MindsPage {
+        view: root.minds;
+        pasted <=> root.pasted-key;
+        paste(text) => { root.paste-key(text); }
+        choose(id) => { root.choose-company(id); }
+        use(id) => { root.use-member(id); }
+        take-away(id) => { root.take-away-member(id); }
+        offer(id) => { root.take-offer(id); }
         open-page(id) => { root.open-member-page(id); }
+        sign-in(id) => { root.sign-in-member(id); }
         look-again => { root.look-again(); }
         copy(text) => { root.copy(text); }
+        pick-model(name) => { root.pick-model(name); }
         set-relay(on) => { root.set-relay(on); }
-        save-folder(folder) => { root.save-folder(folder); }
     }
 
-    if root.tab == 2: MascotPage {
-        view: root.pet;
+    if root.tab == 1: LooksPage {
+        view: root.view;
+        pet: root.pet;
+        rices: root.rices;
+        pick-rice(id) => { root.pick-rice(id); }
+        save-hotkey(keys) => { root.save-hotkey(keys); }
+        quit => { root.quit(); }
+        open-licenses => { root.open-licenses(); }
         pick-rest(index) => { root.pick-rest(index); }
         set-on-top(on) => { root.set-on-top(on); }
         pick-size(index) => { root.pick-size(index); }
@@ -119,7 +120,7 @@ export component SettingsPage inherits VerticalLayout {
         set-starts(on) => { root.set-starts(on); }
     }
 
-    if root.tab == 3: VoicePage {
+    if root.tab == 2: VoicePage {
         view: root.voice;
         hotkey: root.view.hotkey;
         download(id) => { root.download-voice(id); }
@@ -130,7 +131,7 @@ export component SettingsPage inherits VerticalLayout {
         set-ask-at-once(on) => { root.set-ask-at-once(on); }
     }
 
-    if root.tab == 4: ToolsPage {
+    if root.tab == 3: ToolsPage {
         view: root.tools;
         pasted <=> root.pasted;
         pick-trust(index) => { root.pick-trust(index); }
@@ -144,7 +145,7 @@ export component SettingsPage inherits VerticalLayout {
         remove(name) => { root.remove-server(name); }
         forget-allowed => { root.forget-allowed(); }
     }
-    if root.tab == 5: MemoryPage {
+    if root.tab == 4: MemoryPage {
         view: root.memory;
         set-memory(on) => { root.set-memory(on); }
         forget(id) => { root.forget(id); }
@@ -154,7 +155,7 @@ export component SettingsPage inherits VerticalLayout {
         forget-place(name) => { root.forget-place(name); }
     }
 
-    if root.tab == 6: RoutinesPage {
+    if root.tab == 5: RoutinesPage {
         view: root.routines;
         name <=> root.routine-name;
         opens <=> root.routine-opens;

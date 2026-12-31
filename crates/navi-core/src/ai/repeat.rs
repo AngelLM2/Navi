@@ -156,6 +156,7 @@ impl Bench {
             permission: Permission::EachTime,
             grant: String::new(),
             more: 0,
+            yes: "",
             answer: oneshot::channel().0,
         };
         self.ask(question).await != Decision::No

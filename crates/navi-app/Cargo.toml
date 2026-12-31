@@ -20,6 +20,7 @@ default = ["voice"]
 voice = ["dep:navi-voice"]
 
 [dependencies]
+futures = "0.3"
 navi-browser = { path = "../navi-browser" }
 navi-computer = { path = "../navi-computer" }
 navi-core = { path = "../navi-core" }
@@ -31,6 +32,7 @@ directories = "6"
 jiff = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+rfd = "0.18"
 
 # The software renderer, as in Ricing Manager: a small window that costs no GPU.
 # Pinned to 1.19.x: the `unstable-` parts may change in the next one.
@@ -55,6 +57,8 @@ slint-build = "1.19"
 winresource = "0.1"
 
 [dev-dependencies]
+keyring = "4.2"
+keyring-core = "1"
 i-slint-backend-testing = "~1.19.1"
 png = "0.18"
 tempfile = "3"

@@ -2,7 +2,6 @@
 //! their lines of JSON and uses Navi's tools over MCP as they would.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
@@ -12,6 +11,9 @@ use navi_core::ai::limits;
 use navi_core::ai::program::{Plan, Program};
 use navi_core::ai::provider::Provider;
 use navi_core::ai::team::{Member, Team};
+use navi_core::code::job::{self, Before, Order};
+use navi_core::code::projects::Project;
+use navi_core::code::worker::Worker;
 use navi_core::data::usage::Usage;
 use navi_core::tools::{Note, Progress, ToolInfo, ToolOutput, ToolSource, Toolbox, Trust};
 use rmcp::ServiceExt;
@@ -46,6 +48,25 @@ async fn use_navi(address: &str, password: &str, name: &str, arguments: Value) -
     let texts: Vec<&str> = json.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
     let pictures = json.as_array().into_iter().flatten().filter(|part| part["type"] == "image").count();
     format!("{} +{pictures}", texts.join(" "))
+}
+
+/// In the folder it was started in: to plan it may only read, and then change and run the check.
+fn works_in_a_project(prompt: &str, after: &dyn Fn(&str) -> Option<String>) -> Option<&'static str> {
+    if prompt.contains("reply with a plan") {
+        assert_eq!(after("--tools").as_deref(), Some("Read,Grep,Glob"));
+        assert_eq!(after("--permission-mode").as_deref(), Some("dontAsk"));
+        let rules = std::fs::read_to_string(after("--append-system-prompt-file").expect("the rules")).expect("read");
+        assert!(rules.contains("contas") && rules.contains("Fale pouco"), "{rules}");
+        return Some("PLAN\n1. Escrever feito.txt");
+    }
+    if prompt.contains("said yes to your plan") {
+        assert_eq!(after("--resume").as_deref(), Some("s1"), "it goes on with what it planned");
+        assert_eq!(after("--permission-mode").as_deref(), Some("acceptEdits"));
+        assert_eq!(after("--allowedTools").as_deref(), Some("Bash(echo certo)"));
+        std::fs::write("feito.txt", "feito\n").expect("written where it was started");
+        return Some("Escrevi o arquivo.");
+    }
+    None
 }
 
 async fn as_claude(args: &[String]) {
@@ -86,6 +107,15 @@ async fn as_claude(args: &[String]) {
         say(
             &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "WebSearch", "input": {"query": "x"}}]}}),
         );
+    }
+    if let Some(said) = works_in_a_project(&prompt, &after) {
+        say(
+            &json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Vou olhar. "}, {"type": "tool_use", "name": "Edit", "input": {"file_path": "feito.txt"}}]}}),
+        );
+        say(
+            &json!({"type": "result", "is_error": false, "result": said, "session_id": "s1", "usage": {"input_tokens": 10, "output_tokens": 1}}),
+        );
+        return;
     }
     let mut answer = format!("[{}] ", thread.as_deref().unwrap_or("nova"));
     if let Some(config) = after("--mcp-config") {
@@ -144,6 +174,16 @@ async fn as_codex(args: &[String]) {
     tokio::io::stdin().read_to_string(&mut prompt).await.expect("the question");
     assert_eq!(args.last().map(String::as_str), Some("-"));
     say(&json!({"type": "thread.started", "thread_id": "t9"}));
+    if prompt.contains("You read the work of another AI") {
+        let after = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).cloned();
+        assert_eq!(after("--sandbox").as_deref(), Some("read-only"));
+        assert!(after("-C").is_some_and(|folder| folder.ends_with("contas")) && prompt.contains("+feito"), "{prompt}");
+        say(
+            &json!({"type": "item.completed", "item": {"type": "agent_message", "text": "VERDICT: ok\nLi feito.txt."}}),
+        );
+        say(&json!({"type": "turn.completed", "usage": {"input_tokens": 5, "output_tokens": 1}}));
+        return;
+    }
     say(&json!({"type": "turn.started"}));
     let setting = |name: &str| {
         args.iter().find_map(|arg| arg.strip_prefix(&format!("mcp_servers.navi.{name}=")).map(str::to_owned))
@@ -319,8 +359,6 @@ async fn they_talk_to_each_other(folder: &std::path::Path) {
     let member =
         |id: &str, name: &str, program| Member { id: id.into(), name: name.into(), target: target(program, folder) };
     let usage = Arc::new(Mutex::new(Usage::default()));
-    let work: PathBuf = folder.join("projeto");
-    std::fs::create_dir_all(&work).expect("a folder");
     let team = Team {
         members: vec![
             member("claude-code", "Claude Code", Program::ClaudeCode),
@@ -328,12 +366,10 @@ async fn they_talk_to_each_other(folder: &std::path::Path) {
         ],
         talks: Arc::default(),
         usage: usage.clone(),
-        work: Some(work),
-        trust: Trust::Ask,
         searches: true,
     };
     let names: Vec<String> = team.tools().into_iter().map(|tool| tool.name).collect();
-    assert_eq!(names, ["ask_teammate", "discuss", "give_work"]);
+    assert_eq!(names, ["ask_teammate", "discuss"]);
     let notes = Arc::new(Mutex::new(Vec::new()));
     let kept = notes.clone();
     let progress = Progress::new(move |note| kept.lock().expect("notes").push(note));
@@ -350,11 +386,62 @@ async fn they_talk_to_each_other(folder: &std::path::Path) {
     assert_eq!(said, 4, "the person reads each of them");
     let again = call("ask_teammate", json!({"who": "codex", "message": "por quê?"})).await;
     assert!(again.text.contains("[t9]"), "it remembers: {}", again.text);
-    let done = call("give_work", json!({"who": "codex", "task": "arrume"})).await;
-    assert!(done.text.contains("[nova]"), "work is another conversation: {}", done.text);
     assert!(call("ask_teammate", json!({"who": "outro", "message": "oi"})).await.failed);
-    assert_eq!(usage.lock().expect("usage").today("codex").asks, 4);
+    assert_eq!(usage.lock().expect("usage").today("codex").asks, 3);
     println!("ok: they talk to each other");
+}
+
+async fn they_work_in_a_project(folder: &std::path::Path) {
+    let there = folder.join("contas");
+    std::fs::create_dir_all(&there).expect("a folder");
+    let worker = |id: &str, name: &str, program| {
+        Worker::new(Member { id: id.into(), name: name.into(), target: target(program, folder) })
+    };
+    let order = Order {
+        project: Project { name: "contas".into(), folder: there.clone(), check: "echo certo".into(), used: 0 },
+        task: "escreva o arquivo".into(),
+        until_now: String::new(),
+        maker: worker("claude-code", "Claude Code", Program::ClaudeCode),
+        reviewer: Some(worker("codex", "Codex", Program::Codex)),
+        plan_first: true,
+        trust: Trust::Serious,
+        granted: BTreeSet::new(),
+        lessons: "- Fale pouco.".into(),
+        searches: true,
+        tools: Vec::new(),
+        store: folder.join("navi/1"),
+        copy: None,
+        before: Before::default(),
+    };
+    let (events, mut news) = mpsc::unbounded_channel();
+    let working = tokio::spawn(job::run(order, events));
+    let (mut lines, mut doing, mut text, mut changed, mut questions) = (Vec::new(), Vec::new(), String::new(), 0, 0);
+    while let Some(event) = news.recv().await {
+        match event {
+            Event::ToolStarted(line) => lines.push(format!("{} ({})", line.title, line.server)),
+            Event::ToolDoing(_, what) => doing.push(what),
+            Event::Piece(piece) => text.push_str(&piece),
+            Event::Said { who, text } => assert_eq!((who.as_str(), text.as_str()), ("Codex", "Li feito.txt.")),
+            Event::Changed(changes) => changed = changes.files.len(),
+            Event::Question(question) => {
+                questions += 1;
+                question.answer.send(Decision::Once).expect("it waits");
+            }
+            _ => {}
+        }
+    }
+    let done = working.await.expect("no panic").expect("done");
+    let wanted = [
+        "Ler o projeto e planejar (Claude Code)",
+        "Fazer (Claude Code)",
+        "Conferir com echo certo (contas)",
+        "Revisar (Codex)",
+    ];
+    assert_eq!(lines, wanted);
+    assert_eq!((text.as_str(), changed, questions), ("1. Escrever feito.txt\n\nEscrevi o arquivo.\n\n", 1, 1));
+    assert!(doing.contains(&"Mudar feito.txt".to_owned()), "{doing:?}");
+    assert_eq!((done.tokens["claude-code"], done.tokens["codex"]), ([20, 2], [5, 1]));
+    println!("ok: they work in a project");
 }
 
 async fn says_how_much_is_left(folder: &std::path::Path) {
@@ -375,6 +462,6 @@ async fn main() {
     }
     let folder = tempfile::tempdir().expect("a folder");
     let folder = folder.path();
-    tokio::join!(answers_with_the_plan(folder), says_how_much_is_left(folder));
+    tokio::join!(answers_with_the_plan(folder), says_how_much_is_left(folder), they_work_in_a_project(folder));
     tokio::join!(says_what_is_wrong(folder), stops(folder), they_talk_to_each_other(folder));
 }

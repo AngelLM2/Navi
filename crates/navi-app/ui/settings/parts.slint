@@ -1,6 +1,18 @@
 // What the pages of the settings are made of.
 import { Theme, Metrics } from "../theme.slint";
-import { ComboBox, LineEdit } from "../controls.slint";
+import { Button, ComboBox, LineEdit } from "../controls.slint";
+
+export struct MeterView {
+    name: string,
+    used: float,            // 0..1
+    note: string,           // "42%, volta às 18:00"
+}
+
+// Something to choose, by its name.
+export struct OfferView {
+    id: string,
+    name: string,
+}
 
 export component Middle inherits VerticalLayout {
     alignment: center;
@@ -71,4 +83,61 @@ export component Quiet inherits Text {
 export component Card inherits Rectangle {
     border-radius: Metrics.card-radius;
     background: Theme.panel;
+}
+
+export component Meters inherits VerticalLayout {
+    in property <[MeterView]> meters;
+    spacing: 7px;
+    for meter in root.meters: VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            Text {
+                horizontal-stretch: 1;
+                text: meter.name;
+                color: Theme.ink;
+                font-size: Metrics.small-text;
+                font-weight: 600;
+            }
+
+            Quiet {
+                text: meter.note;
+                wrap: no-wrap;
+            }
+        }
+
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.line;
+            accessible-role: AccessibleRole.progress-indicator;
+            accessible-label: meter.name;
+            accessible-value: meter.note;
+            Rectangle {
+                x: 0;
+                width: max(6px, parent.width * clamp(meter.used, 0, 1));
+                border-radius: 3px;
+                background: meter.used >= 0.85 ? Theme.alert : Theme.accent;
+            }
+        }
+    }
+}
+
+// Buttons side by side, going on to other lines when they are many.
+export component Tiles inherits Rectangle {
+    in property <[OfferView]> offers;
+    in property <int> across: 4;
+    callback chosen(string);
+    private property <length> gap: 8px;
+    private property <length> each: (root.width - root.gap * (root.across - 1)) / root.across;
+    private property <int> lines: ceil(root.offers.length / root.across);
+    height: root.lines * Metrics.control + max(0, root.lines - 1) * root.gap;
+    for offer[i] in root.offers: Button {
+        x: mod(i, root.across) * (root.each + root.gap);
+        y: floor(i / root.across) * (Metrics.control + root.gap);
+        width: root.each;
+        text: offer.name;
+        clicked => {
+            root.chosen(offer.id);
+        }
+    }
 }

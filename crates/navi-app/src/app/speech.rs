@@ -101,7 +101,8 @@ impl App {
     pub(super) fn listen(self: &Rc<Self>) {
         let Some(model) = self.voice_file() else { return self.show_voice() };
         // While it waits for a yes or a no, that is what is listened to.
-        let busy = self.running.borrow().is_some() && self.question.borrow().is_none();
+        let talk = self.talk();
+        let busy = talk.is_running() && talk.question.borrow().is_none();
         if self.window.get_speech() != Speech::None || busy {
             return;
         }
@@ -173,7 +174,7 @@ impl App {
     pub(super) fn heard(self: &Rc<Self>, said: &str) {
         self.window.set_speech(Speech::None);
         self.window.set_notice(SharedString::new());
-        if self.question.borrow().is_some() {
+        if self.talk().question.borrow().is_some() {
             return match Decision::spoken(said) {
                 Some(decision) => self.decide(decision),
                 None => self.window.set_notice(format!("Ouvi “{said}”. Diga sim ou não.").into()),

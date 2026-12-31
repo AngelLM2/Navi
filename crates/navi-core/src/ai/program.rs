@@ -35,7 +35,7 @@ impl Program {
         match provider {
             Provider::Claude => Some(Self::ClaudeCode),
             Provider::OpenAi => Some(Self::Codex),
-            Provider::Gemini | Provider::Ollama => None,
+            _ => None,
         }
     }
 
@@ -74,6 +74,20 @@ impl Program {
             Self::ClaudeCode => "claude auth login",
             Self::Codex => "codex login",
         }
+    }
+
+    /// Opens the program's own sign-in in a window of its own: it is between the person and the program, and
+    /// Navi sees nothing of it. The window closes by itself when it went well.
+    #[cfg(windows)]
+    pub fn open_sign_in(self, path: &Path) -> std::io::Result<()> {
+        use std::os::windows::process::CommandExt;
+        const NEW_CONSOLE: u32 = 0x10;
+        let arguments = self.sign_in().split_once(' ').map_or("", |(_, arguments)| arguments);
+        std::process::Command::new("cmd")
+            .raw_arg(format!("/D /S /C \"\"{}\" {arguments} || pause\"", path.display()))
+            .creation_flags(NEW_CONSOLE)
+            .spawn()
+            .map(drop)
     }
 
     pub fn page(self) -> &'static str {
@@ -163,9 +177,11 @@ pub struct Plan {
 pub(crate) enum Reach {
     /// Only talk.
     Talk,
-    /// Change the files of this folder. Codex runs commands there too, shut in; Claude Code only when the
-    /// person wants nothing asked (`alone`).
-    Files { folder: PathBuf, alone: bool },
+    /// Read the files of this folder.
+    Look { folder: PathBuf },
+    /// Change them too. Codex runs commands there, shut in; Claude Code only `check`, which the person
+    /// allowed, unless they want nothing asked (`alone`).
+    Files { folder: PathBuf, alone: bool, check: String },
 }
 
 pub(crate) struct Asking<'a> {
@@ -194,6 +210,8 @@ pub(crate) enum Heard {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Answered {
     pub text: String,
+    /// What it said at the very end, without what it said on the way.
+    pub last: String,
     pub thread: Option<String>,
     pub tokens: [u64; 2],
 }
@@ -249,7 +267,7 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
     }
     let folder = match &asking.reach {
         Reach::Talk => &asking.plan.folder,
-        Reach::Files { folder, .. } => folder,
+        Reach::Look { folder } | Reach::Files { folder, .. } => folder,
     };
     command.current_dir(folder);
     let mut prompt = String::new();
@@ -287,8 +305,15 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
                     }
                     command.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
                 }
-                Reach::Files { alone, .. } => {
+                Reach::Look { .. } => {
+                    command.args(["--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob"]);
+                    command.args(["--permission-mode", "dontAsk", "--strict-mcp-config"]);
+                }
+                Reach::Files { alone, check, .. } => {
                     command.args(["--permission-mode", if *alone { "bypassPermissions" } else { "acceptEdits" }]);
+                    if !check.is_empty() && !*alone {
+                        command.args(["--allowedTools", &format!("Bash({check})")]);
+                    }
                 }
             }
             if let Some(bridge) = asking.bridge {
@@ -317,7 +342,8 @@ pub(crate) async fn ask(asking: &Asking<'_>, heard: &mut (dyn FnMut(Heard) + Sen
                 command.arg("-i").arg(picture);
             }
             command.args(["--json", "--skip-git-repo-check", "--sandbox"]);
-            command.arg(if asking.reach == Reach::Talk { "read-only" } else { "workspace-write" });
+            let changes = matches!(asking.reach, Reach::Files { .. });
+            command.arg(if changes { "workspace-write" } else { "read-only" });
             command.arg("-C").arg(folder);
             let search = if asking.searches { "web_search=live" } else { "web_search=disabled" };
             command.args(["-c", "approval_policy=never", "-c", search]);
@@ -468,6 +494,7 @@ impl Reader {
                 let of = |name: &str| line["usage"][name].as_u64().unwrap_or(0);
                 let read = of("input_tokens") + of("cache_read_input_tokens") + of("cache_creation_input_tokens");
                 self.answered.tokens = [read, of("output_tokens")];
+                said.clone_into(&mut self.answered.last);
                 if line["is_error"] == true {
                     let errors = line["errors"]
                         .as_array()
@@ -500,7 +527,9 @@ impl Reader {
             },
             "item.completed" if item["type"] == "agent_message" => {
                 self.breathe(heard);
-                self.say(item["text"].as_str().unwrap_or_default(), heard);
+                let said = item["text"].as_str().unwrap_or_default();
+                said.clone_into(&mut self.answered.last);
+                self.say(said, heard);
             }
             "turn.completed" => {
                 self.whole = true;

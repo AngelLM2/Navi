@@ -6,18 +6,20 @@ import { IconButton, Pressable, ScrollView, Tip, TipLayer, Waves } from "control
 import { PetWindow } from "pet.slint";
 import { Mascot, Mood } from "mascot.slint";
 import {
-    BlockKind, BlockView, Exchange, ExchangeView, PermissionCard, PermissionView, Remedy, ToolState,
+    BlockKind, BlockView, Exchange, ExchangeView, FileView, LineKind, LineView, PermissionCard, PermissionView, Remedy, ToolState,
 } from "conversation.slint";
 import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
+import { ProjectBar, ProjectsPage, ProjectsView, ProjectView, WorkChip, WorkState, WorkView } from "projects.slint";
 import {
-    FactView, MemberState, MemberView, MemoryView, MeterView, PetView, PlaceView, PlanView, RiceView, RoutinesView, RoutineView, ServerState, ServerView,
-    SettingsPage, SettingsView, TeamView, ToolsView, VoiceModelView, VoiceView,
+    FactView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
+    ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView,
 } from "settings.slint";
 
 export {
+    FileView, LineKind, LineView, ProjectsView, ProjectView, WorkState, WorkView,
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
     ToolState, ToolsView, VoiceModelView, VoiceView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
-    MemberState, MemberView, MeterView, TeamView, PetView, PetWindow, PlaceView, PlanView, Mood,
+    MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PetWindow, PlaceView, Mood,
 }
 
 // Speaking: not now, being heard, being written down.
@@ -94,7 +96,6 @@ export component AppWindow inherits Window {
     in property <bool> ready;               // someone can answer: a provider, its key, a model
     in property <[Exchange]> exchanges;
     in property <SettingsView> settings;
-    in property <[string]> providers;
     in property <[RiceView]> rices;
     in property <string> notice;            // something about Navi itself (the hotkey is taken)
     in property <PermissionView> permission;
@@ -107,11 +108,12 @@ export component AppWindow inherits Window {
     in property <ToolsView> tools;
     in-out property <int> settings-tab <=> settings-page.tab;
     in-out property <string> pasted <=> settings-page.pasted;
+    in-out property <string> pasted-key;
     in property <length> room: 640px;       // the most this screen has for the window
     in property <MemoryView> memory;
     in property <RoutinesView> routines;
     in property <[PastView]> past;
-    in property <TeamView> team;
+    in property <MindsView> minds;
     in property <PetView> pet;
     in property <bool> on-top: true;
     in property <bool> tucks: true;         // it has somewhere to go while it works
@@ -119,6 +121,10 @@ export component AppWindow inherits Window {
     in property <bool> started;             // something was asked already, some day
     in-out property <bool> in-settings;
     in-out property <bool> in-history;
+    in-out property <bool> in-projects;
+    in property <ProjectsView> projects;
+    in property <string> project;           // the one this conversation is about
+    in property <[WorkView]> works;         // what goes on beside it
     in-out property <int> welcome-step <=> welcome.step;
     in-out property <string> routine-name <=> settings-page.routine-name;
     in-out property <string> routine-opens <=> settings-page.routine-opens;
@@ -129,10 +135,23 @@ export component AppWindow inherits Window {
     callback ask(string);
     callback ask-harder(string);            // straight to the strong model
     callback history-opened;
+    callback projects-opened;
+    callback open-work(int);
+    callback leave-project;
+    callback put-back(int, int, int);       // which exchange, which part of it, which file (-1: all)
+    callback put-again(int, int, int);
+    pure callback changed-lines(int, int, int) -> [LineView];
+    callback add-project <=> projects-page.add;
+    callback open-project <=> projects-page.open;
+    callback remove-project <=> projects-page.remove;
+    callback show-project-folder <=> projects-page.show-folder;
+    callback save-check <=> projects-page.save-check;
+    callback pick-maker <=> projects-page.pick-maker;
+    callback pick-reviewer <=> projects-page.pick-reviewer;
+    callback set-plan-first <=> projects-page.set-plan-first;
     callback look-in-history <=> history-page.look;
     callback open-past <=> history-page.open;
     callback remove-past <=> history-page.remove;
-    callback use-ollama <=> welcome.use-ollama;
     callback stop;
     callback new-conversation;
     callback hide-window;
@@ -143,14 +162,16 @@ export component AppWindow inherits Window {
     callback go-on-with-other;              // the one in `other`
     callback tuck;                          // out of the way, still working
     callback mood-changed(Mood);
-    callback pick-way(int);                 // 0 by key, 1 by the person's plan
     callback look-again <=> settings-page.look-again;
     callback pick-trust <=> settings-page.pick-trust;
-    callback set-member <=> settings-page.set-member;
-    callback save-member-key <=> settings-page.save-member-key;
-    callback open-member-page <=> settings-page.open-member-page;
+    callback paste-key(string);             // a key of any company, or an address
+    callback choose-company(string);        // whose it is, when it could not be told
+    callback use-member(string);            // it answers from now on
+    callback take-away-member <=> settings-page.take-away-member;
+    callback take-offer(string);
+    callback open-member-page(string);
+    callback sign-in-member(string);
     callback set-relay <=> settings-page.set-relay;
-    callback save-folder <=> settings-page.save-folder;
     callback pick-rest <=> settings-page.pick-rest;
     callback set-on-top <=> settings-page.set-on-top;
     callback pick-size <=> settings-page.pick-size;
@@ -166,9 +187,6 @@ export component AppWindow inherits Window {
     callback speak;                         // the microphone's button: starts, and then ends
     callback forget-speech;                 // Esc: what was said is thrown away
     callback settings-opened;
-    callback pick-provider <=> settings-page.pick-provider;
-    callback save-key <=> settings-page.save-key;
-    callback open-key-page <=> settings-page.open-key-page;
     callback set-internet <=> settings-page.set-internet;
     callback set-browser <=> settings-page.set-browser;
     callback open-skills <=> settings-page.open-skills;
@@ -202,17 +220,23 @@ export component AppWindow inherits Window {
     private property <bool> glad;           // for a moment, when an answer is whole
     private property <bool> fresh;          // for a moment, in a new conversation
     private property <length> header-height: max(76px, min(input.preferred-height, 120px) + 46px);
-    private property <bool> in-page: root.in-settings || root.in-history;
+    private property <bool> in-page: root.in-settings || root.in-history || root.in-projects;
     private property <bool> welcoming: !root.ready && !root.in-page && root.exchanges.length == 0;
     private property <bool> trying: root.ready && !root.started && !root.in-page && root.exchanges.length == 0
-        && input.text == "" && root.speech == Speech.none;
+        && input.text == "" && root.speech == Speech.none && root.project == "";
     private property <length> body-height: root.in-settings ? settings-page.preferred-height
         : root.in-history ? history-page.preferred-height
+        : root.in-projects ? projects-page.preferred-height
         : root.exchanges.length > 0 ? talk.preferred-height
         : root.welcoming ? welcome.preferred-height
         : root.trying ? examples.preferred-height : 0px;
     private property <bool> show-chips: root.chips.length > 0 && !root.in-page && !root.welcoming && !root.busy && !root.asking-permission;
-    private property <length> chips-height: root.show-chips ? 42px : 0px;
+    private property <bool> show-project: root.project != "" && !root.in-page && !root.welcoming;
+    private property <bool> show-works: root.works.length > 0 && !root.in-page && !root.welcoming;
+    private property <length> project-height: root.show-project ? 42px : 0px;
+    private property <length> works-height: root.show-works ? 42px : 0px;
+    private property <length> own-chips-height: root.show-chips ? 42px : 0px;
+    private property <length> chips-height: root.project-height + root.works-height + root.own-chips-height;
     private property <length> permission-height: root.asking-permission ? permission-card.preferred-height : 0px;
     private property <length> top-height: root.header-height + root.chips-height + root.notice-height + root.permission-height;
     private property <length> notice-height: root.notice != "" ? notice-text.preferred-height + 24px : 0px;
@@ -233,6 +257,7 @@ export component AppWindow inherits Window {
         if (!root.busy && root.speech == Speech.none && input.text != "") {
             root.in-settings = false;
             root.in-history = false;
+            root.in-projects = false;
             if (harder) {
                 root.ask-harder(input.text);
             } else {
@@ -244,6 +269,7 @@ export component AppWindow inherits Window {
     function toggle-settings() {
         root.in-settings = !root.in-settings;
         root.in-history = false;
+        root.in-projects = false;
         if (root.in-settings) {
             root.settings-opened();
         } else {
@@ -254,6 +280,7 @@ export component AppWindow inherits Window {
     function toggle-history() {
         root.in-history = !root.in-history;
         root.in-settings = false;
+        root.in-projects = false;
         if (root.in-history) {
             history-page.looking-for = "";
             root.history-opened();
@@ -262,9 +289,21 @@ export component AppWindow inherits Window {
         }
     }
 
+    function toggle-projects() {
+        root.in-projects = !root.in-projects;
+        root.in-settings = false;
+        root.in-history = false;
+        if (root.in-projects) {
+            root.projects-opened();
+        } else {
+            input.focus();
+        }
+    }
+
     function start-over() {
         root.in-settings = false;
         root.in-history = false;
+        root.in-projects = false;
         root.new-conversation();
         root.fresh = true;
         input.focus();
@@ -320,6 +359,8 @@ export component AppWindow inherits Window {
                     root.toggle-settings();
                 } else if (root.in-history) {
                     root.toggle-history();
+                } else if (root.in-projects) {
+                    root.toggle-projects();
                 } else {
                     root.hide-window();
                 }
@@ -331,6 +372,10 @@ export component AppWindow inherits Window {
             }
             if (event.modifiers.control && event.text == "h") {
                 root.toggle-history();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "p") {
+                root.toggle-projects();
                 return accept;
             }
             if (event.modifiers.control && event.text == ",") {
@@ -399,7 +444,8 @@ export component AppWindow inherits Window {
                 if input.text == "" && root.speech != Speech.listening: Text {
                     x: 0;
                     height: 30px;
-                    text: root.speech == Speech.writing ? "Escrevendo o que você disse" : root.ready ? "Pergunte ou peça ao Navi" : "Olá! Eu sou o Navi";
+                    text: root.speech == Speech.writing ? "Escrevendo o que você disse" : !root.ready ? "Olá! Eu sou o Navi"
+                        : root.project != "" ? "O que fazer neste projeto?" : "Pergunte ou peça ao Navi";
                     color: Theme.dim;
                     font-size: 19px;
                     vertical-alignment: center;
@@ -457,6 +503,18 @@ export component AppWindow inherits Window {
                         label: "Nova conversa (Ctrl+N)";
                         clicked => {
                             root.start-over();
+                        }
+                    }
+                }
+
+                if root.ready && root.speech == Speech.none: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.in-projects ? Icons.close : Icons.code;
+                        tone: root.project != "" ? Theme.accent : Theme.dim;
+                        label: root.in-projects ? "Fechar os projetos" : "Projetos (Ctrl+P)";
+                        clicked => {
+                            root.toggle-projects();
                         }
                     }
                 }
@@ -550,10 +608,42 @@ export component AppWindow inherits Window {
             }
         }
 
+        // ---- the project, and what goes on in others ----
+        if root.show-project: ProjectBar {
+            x: 24px;
+            y: root.header-height - 12px;
+            width: root.width - 48px;
+            height: 30px;
+            name: root.project;
+            who: root.projects.who;
+            open => {
+                root.toggle-projects();
+            }
+            leave => {
+                root.leave-project();
+                input.focus();
+            }
+        }
+
+        if root.show-works: HorizontalLayout {
+            x: 24px;
+            y: root.header-height - 12px + root.project-height;
+            width: root.width - 48px;
+            height: 30px;
+            spacing: 8px;
+            alignment: start;
+            for work[i] in root.works: WorkChip {
+                view: work;
+                clicked => {
+                    root.open-work(i);
+                }
+            }
+        }
+
         // ---- what may go with the question ----
         if root.show-chips: HorizontalLayout {
             x: 92px;
-            y: root.header-height - 12px;
+            y: root.header-height - 12px + root.project-height + root.works-height;
             width: root.width - 108px;
             height: 30px;
             spacing: 8px;
@@ -665,6 +755,9 @@ export component AppWindow inherits Window {
                         open-link(link) => {
                             root.open-link(link);
                         }
+                        put-back(part, file) => { root.put-back(i, part, file); }
+                        put-again(part, file) => { root.put-again(i, part, file); }
+                        lines(part, file) => { root.changed-lines(i, part, file) }
                         other: root.other;
                         remedy(what) => {
                             if (what == Remedy.other) {
@@ -701,18 +794,19 @@ export component AppWindow inherits Window {
                     view: root.settings;
                     voice: root.voice;
                     tools: root.tools;
-                    providers: root.providers;
                     rices: root.rices;
                     memory: root.memory;
                     routines: root.routines;
-                    team: root.team;
+                    minds: root.minds;
                     pet: root.pet;
-                    pick-way(index) => {
-                        root.pick-way(index);
-                    }
-                    copy(text) => {
-                        root.copy(text);
-                    }
+                    pasted-key <=> root.pasted-key;
+                    paste-key(text) => { root.paste-key(text); }
+                    choose-company(id) => { root.choose-company(id); }
+                    use-member(id) => { root.use-member(id); }
+                    take-offer(id) => { root.take-offer(id); }
+                    open-member-page(id) => { root.open-member-page(id); }
+                    sign-in-member(id) => { root.sign-in-member(id); }
+                    copy(text) => { root.copy(text); }
                 }
             }
 
@@ -734,34 +828,34 @@ export component AppWindow inherits Window {
                 y: 1px;
                 width: parent.width;
                 height: parent.height - 1px;
+                visible: root.in-projects;
+                page-height: projects-page.preferred-height;
+                bar-end: 26px;
+                projects-page := ProjectsPage {
+                    width: parent.width;
+                    view: root.projects;
+                }
+            }
+
+            ScrollView {
+                y: 1px;
+                width: parent.width;
+                height: parent.height - 1px;
                 visible: root.welcoming;
                 page-height: welcome.preferred-height;
                 bar-end: 26px;
                 welcome := Welcome {
                     width: parent.width;
-                    key-place: root.settings.key-place;
-                    terms: root.settings.about;
-                    problem: root.settings.problem;
-                    provider: root.settings.provider;
-                    plan: root.settings.plan;
-                    pick-way(index) => {
-                        root.pick-way(index);
-                    }
-                    look-again => {
-                        root.look-again();
-                    }
-                    copy(text) => {
-                        root.copy(text);
-                    }
-                    pick-provider(index) => {
-                        root.pick-provider(index);
-                    }
-                    open-key-page => {
-                        root.open-key-page();
-                    }
-                    save-key(key) => {
-                        root.save-key(key);
-                    }
+                    minds: root.minds;
+                    pasted-key <=> root.pasted-key;
+                    paste-key(text) => { root.paste-key(text); }
+                    choose-company(id) => { root.choose-company(id); }
+                    use-member(id) => { root.use-member(id); }
+                    take-offer(id) => { root.take-offer(id); }
+                    open-member-page(id) => { root.open-member-page(id); }
+                    sign-in-member(id) => { root.sign-in-member(id); }
+                    look-again => { root.look-again(); }
+                    copy(text) => { root.copy(text); }
                 }
             }
 

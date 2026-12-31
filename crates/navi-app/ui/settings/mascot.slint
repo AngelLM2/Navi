@@ -14,7 +14,7 @@ export struct PetView {
     can-start: bool,
 }
 
-export component MascotPage inherits VerticalLayout {
+export component MascotRows inherits VerticalLayout {
     in property <PetView> view;
     callback pick-rest(int);
     callback set-on-top(bool);
@@ -22,7 +22,6 @@ export component MascotPage inherits VerticalLayout {
     callback pick-sleeps(int);
     callback set-talks(bool);
     callback set-starts(bool);
-    padding-top: 20px;
     spacing: 16px;
 
     Card {

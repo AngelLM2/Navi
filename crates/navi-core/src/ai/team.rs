@@ -2,7 +2,6 @@
 //! with the person's own key or plan, and only those they turned on.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +13,7 @@ use crate::ai::chat::{ChatError, Target};
 use crate::ai::program::{self, Asking, Heard, Reach};
 use crate::data::store::lock;
 use crate::data::usage::Usage;
-use crate::tools::{Permission, Progress, ToolInfo, ToolOutput, ToolSource, Trust};
+use crate::tools::{Permission, Progress, ToolInfo, ToolOutput, ToolSource};
 
 const SERVER: &str = "Equipe";
 const LONGEST: Duration = Duration::from_secs(45 * 60);
@@ -43,9 +42,6 @@ pub struct Team {
     pub members: Vec<Member>,
     pub talks: Arc<Mutex<Talks>>,
     pub usage: Arc<Mutex<Usage>>,
-    /// Where the ones that work with files may do it; nothing until the person says where.
-    pub work: Option<PathBuf>,
-    pub trust: Trust,
     /// The person lets them search the web.
     pub searches: bool,
 }
@@ -69,16 +65,8 @@ impl Team {
         self.members.iter().find(|member| member.id == id).ok_or_else(|| format!("“who” is one of: {}", ids()))
     }
 
-    async fn say(
-        &self,
-        member: &Member,
-        message: &str,
-        reach: Reach,
-        progress: &Progress,
-    ) -> Result<String, ChatError> {
-        // Work with files is another conversation: it is in another folder.
-        let key = if reach == Reach::Talk { member.id.clone() } else { format!("{} work", member.id) };
-        let mut talk = lock(&self.talks).0.get(&key).cloned().unwrap_or_default();
+    async fn say(&self, member: &Member, message: &str, progress: &Progress) -> Result<String, ChatError> {
+        let mut talk = lock(&self.talks).0.get(&member.id).cloned().unwrap_or_default();
         let system = who_you_are(&member.name);
         let (text, tokens) = if let Some(plan) = &member.target.plan {
             let asking = Asking {
@@ -87,7 +75,7 @@ impl Team {
                 system: &system,
                 model: &member.target.model,
                 thread: talk.thread.as_deref(),
-                reach,
+                reach: Reach::Talk,
                 bridge: None,
                 searches: self.searches,
                 pictures: Vec::new(),
@@ -110,7 +98,7 @@ impl Team {
             (text, step.tokens)
         };
         lock(&self.usage).add(&member.id, tokens);
-        lock(&self.talks).0.insert(key, talk);
+        lock(&self.talks).0.insert(member.id.clone(), talk);
         Ok(text.trim().to_owned())
     }
 
@@ -146,7 +134,7 @@ impl Team {
                 } else {
                     format!("{others}\nAnswer them in 120 words at most: what is wrong or missing in what they said, and what you would change in yours.")
                 };
-                async move { (member, self.say(member, &message, Reach::Talk, progress).await) }
+                async move { (member, self.say(member, &message, progress).await) }
             });
             let answers = join_all(asked).await;
             said.clear();
@@ -175,23 +163,12 @@ impl Team {
         match name {
             "ask_teammate" => {
                 let member = self.member(arguments)?;
-                let said = self.say(member, text("message"), Reach::Talk, progress).await;
+                let said = self.say(member, text("message"), progress).await;
                 let said = said.map_err(|error| error.to_string())?;
                 progress.said(&member.name, &said);
                 Ok(said)
             }
             "discuss" => self.discuss(arguments, progress).await,
-            "give_work" => {
-                let member = self.member(arguments)?;
-                let folder = self.work.clone().ok_or("the person has not chosen a folder for it")?;
-                if member.target.plan.is_none() {
-                    return Err("only the ones that are programs (Claude Code, Codex) work with files".to_owned());
-                }
-                let reach = Reach::Files { folder, alone: self.trust == Trust::Full };
-                let said = self.say(member, text("task"), reach, progress).await.map_err(|error| error.to_string())?;
-                progress.said(&member.name, &said);
-                Ok(said)
-            }
             _ => Err("there is no such tool".to_owned()),
         }
     }
@@ -203,12 +180,6 @@ impl ToolSource for Team {
             return Vec::new();
         }
         let ids: Vec<&str> = self.members.iter().map(|member| member.id.as_str()).collect();
-        let workers: Vec<&str> = self
-            .members
-            .iter()
-            .filter(|member| member.target.plan.is_some())
-            .map(|member| member.id.as_str())
-            .collect();
         let tool = |name: &str, title: &str, permission, description: &str, properties: Value, required: &[&str]| {
             ToolInfo {
                 title: title.to_owned(),
@@ -251,23 +222,6 @@ impl ToolSource for Team {
                 &["topic", "who"],
             ));
         }
-        if let Some(folder) = self.work.as_ref().filter(|_| !workers.is_empty()) {
-            tools.push(tool(
-                "give_work",
-                "Dar um trabalho a outra IA",
-                Permission::Ask,
-                &format!(
-                    "Gives work with files or code to one of the AIs that can do it, in the folder {}. It works by itself and says what it did. \
-                     To have one review what the other did, give the review to the other one.",
-                    folder.display()
-                ),
-                json!({
-                    "who": {"type": "string", "enum": workers},
-                    "task": {"type": "string", "description": "What to do and how to know it is done"},
-                }),
-                &["who", "task"],
-            ));
-        }
         tools
     }
 
@@ -279,7 +233,6 @@ impl ToolSource for Team {
         let who = arguments.get("who")?;
         match name {
             "ask_teammate" => Some(format!("Perguntar ao {}", names(vec![who.as_str()?]))),
-            "give_work" => Some(format!("Trabalho para o {}", names(vec![who.as_str()?]))),
             "discuss" => {
                 Some(format!("Conversa entre {}", names(who.as_array()?.iter().filter_map(Value::as_str).collect())))
             }

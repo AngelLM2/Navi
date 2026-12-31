@@ -6,6 +6,14 @@ use std::time::Instant;
 use navi_core::ai::provider::Provider;
 
 use super::*;
+use crate::ui::{BlockKind, Exchange, WorkState};
+
+/// The keys of these tests do not go to the system's safe.
+fn pretend_there_is_a_safe() {
+    // The real one is found first: it would take the place of this one later.
+    let _ = keyring::Entry::store_status();
+    keyring_core::set_default_store(keyring_core::mock::Store::new().expect("a safe"));
+}
 
 /// A provider on this computer. The test hands it each piece of an answer, when it wants.
 struct FakeProvider {
@@ -89,12 +97,13 @@ async fn until(what: &str, done: impl Fn() -> bool) {
 }
 
 fn last(app: &App) -> Exchange {
-    app.exchanges.row_data(app.exchanges.row_count() - 1).expect("an exchange")
+    app.talk().exchanges.row_data(app.talk().exchanges.row_count() - 1).expect("an exchange")
 }
 
 #[test]
 fn a_conversation_from_the_window_to_the_provider_and_back() {
     i_slint_backend_testing::init_integration_test_with_system_time();
+    pretend_there_is_a_safe();
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("settings.toml");
     let provider = FakeProvider::new();
@@ -117,7 +126,7 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         assert_eq!(window.get_phase(), Phase::Waiting);
         assert!(last(&app).waiting);
         window.invoke_ask("outra".into());
-        assert_eq!(app.exchanges.row_count(), 1, "one question at a time");
+        assert_eq!(app.talk().exchanges.row_count(), 1, "one question at a time");
         let (asked, mut socket) = provider.next();
         assert!(asked.contains("oi") && !asked.contains("outra"), "{asked}");
         begin(&mut socket);
@@ -127,7 +136,7 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         piece(&mut socket, "tudo?", false);
         piece(&mut socket, "", true);
         until("the end", || window.get_phase() == Phase::Done).await;
-        assert_eq!(app.conversation.borrow().exchanges()[0].text(), "Olá, tudo?");
+        assert_eq!(app.talk().conversation.borrow().exchanges()[0].text(), "Olá, tudo?");
         assert_eq!(last(&app).blocks.row_count(), 1);
         assert_eq!(last(&app).problem, "");
 
@@ -151,11 +160,11 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
             .expect("an error");
         drop(socket);
         until("the failure", || window.get_phase() == Phase::Failed).await;
-        assert_eq!(app.conversation.borrow().exchanges()[1].text(), "Era uma vez", "the late piece was dropped");
+        assert_eq!(app.talk().conversation.borrow().exchanges()[1].text(), "Era uma vez", "the late piece was dropped");
         assert_eq!(last(&app).remedy, Remedy::Retry);
         assert_ne!(last(&app).problem, "");
         window.invoke_retry();
-        assert_eq!(app.exchanges.row_count(), 3, "in the place of the one that failed");
+        assert_eq!(app.talk().exchanges.row_count(), 3, "in the place of the one that failed");
         let (_, mut socket) = provider.next();
         begin(&mut socket);
         piece(&mut socket, "Agora sim", true);
@@ -166,9 +175,9 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         window.invoke_ask("some".into());
         let (_, _socket) = provider.next();
         window.invoke_new_conversation();
-        assert_eq!(app.exchanges.row_count(), 0);
+        assert_eq!(app.talk().exchanges.row_count(), 0);
         assert_eq!(window.get_phase(), Phase::Rest);
-        assert!(app.running.borrow().is_none());
+        assert!(app.talk().running.borrow().is_none());
 
         // What is picked is saved.
         window.invoke_pick_rice("sakura-dawn".into());
@@ -205,6 +214,7 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         keeps_things(another(&settings, "guarda"), provider, &|| another(&settings, "guarda")).await;
         begins_with_nobody(another(&Settings::default(), "comeco"));
+        finds_what_is_at_an_address(another(&Settings::default(), "endereco"), FakeProvider::new()).await;
         let provider = FakeProvider::new();
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         rests_as_a_character(another(&settings, "mascote"), provider).await;
@@ -212,6 +222,11 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         settings.endpoints.insert(Provider::OpenAi, format!("{}v1/", other.address));
         goes_on_with_another(another(&settings, "equipe"), provider, other).await;
+        let provider = FakeProvider::new();
+        let mut settings = Settings { provider: Provider::Ollama, ..Settings::default() };
+        settings.set_model("m");
+        settings.endpoints.insert(Provider::Ollama, provider.address.clone());
+        works_in_a_project(another(&settings, "projetos"), provider, folder.path()).await;
 
         done.set(true);
         slint::quit_event_loop().expect("the end");
@@ -308,7 +323,7 @@ fn uses(socket: &mut TcpStream, tool: &str, arguments: &str) {
 }
 
 fn states(app: &App) -> Vec<crate::ui::ToolState> {
-    last(app).blocks.iter().filter(|block| block.kind == crate::ui::BlockKind::Tool).map(|block| block.state).collect()
+    last(app).blocks.iter().filter(|block| block.kind == BlockKind::Tool).map(|block| block.state).collect()
 }
 
 async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
@@ -335,7 +350,7 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     assert!(!window.get_asking_permission());
 
     // What sends is asked about even so, and refused it does not run.
-    app.conversation.borrow_mut().granted.insert("Navi/usar".into());
+    app.talk().conversation.borrow_mut().granted.insert("Navi/usar".into());
     begin(&mut socket);
     piece(&mut socket, "Vi.", true);
     until("the end", || window.get_phase() == Phase::Done).await;
@@ -367,12 +382,12 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     uses(&mut socket, "Computador__click", "{\"element\":0}");
     until("the warning once more", || window.get_asking_permission()).await;
     window.invoke_set_computer(false);
-    assert!(app.running.borrow().is_none() && !window.get_asking_permission());
+    assert!(app.talk().running.borrow().is_none() && !window.get_asking_permission());
     window.invoke_set_computer(true);
 
     // The next conversation asks again.
     window.invoke_new_conversation();
-    assert!(app.conversation.borrow().granted.is_empty());
+    assert!(app.talk().conversation.borrow().granted.is_empty());
 }
 
 async fn sends_what_was_chosen(app: Rc<App>, provider: FakeProvider) {
@@ -421,7 +436,7 @@ async fn sends_what_was_chosen(app: Rc<App>, provider: FakeProvider) {
     window.set_question("veja:".into());
     app.heard("bom dia");
     assert_eq!(window.get_question(), "veja: bom dia");
-    assert_eq!(app.exchanges.row_count(), 0);
+    assert_eq!(app.talk().exchanges.row_count(), 0);
 }
 
 async fn takes_servers(app: Rc<App>) {
@@ -476,7 +491,7 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
         (1, "me chame de Bia", "agora")
     );
     window.invoke_open_past(past.id.clone());
-    assert_eq!(app.exchanges.row_count(), 1);
+    assert_eq!(app.talk().exchanges.row_count(), 1);
     assert_eq!(last(&app).blocks.row_count(), 2, "the tool and the words");
     window.invoke_ask("e agora?".into());
     let asked = answers("Agora é tarde.");
@@ -503,7 +518,7 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     navi_core::data::memory::Memory::add(&mut keeps::lock(&app.memory), "Quer ser chamada de Bia").expect("kept");
 
     // The day turned while the conversation was open.
-    app.day.replace("Monday, January 5, 2026".into());
+    app.talk().day.replace("Monday, January 5, 2026".into());
     window.invoke_ask("que dia é hoje?".into());
     assert!(answers("Hoje.").contains("<today>"));
     until("the end", || window.get_phase() == Phase::Done).await;
@@ -515,12 +530,12 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     assert_ne!(window.get_routines().problem, "");
     window.invoke_new_conversation();
     window.invoke_ask("Navi, começar o dia".into());
-    until("what it asks after opening", || app.exchanges.row_count() == 2).await;
+    until("what it asks after opening", || app.talk().exchanges.row_count() == 2).await;
     let asked = answers("Nada marcado.");
     assert!(asked.contains("o que tenho hoje?"), "{asked}");
-    until("the end", || window.get_phase() == Phase::Done && app.running.borrow().is_none()).await;
-    assert_eq!(app.exchanges.row_count(), 2);
-    let first = app.exchanges.row_data(0).expect("the routine");
+    until("the end", || window.get_phase() == Phase::Done && app.talk().running.borrow().is_none()).await;
+    assert_eq!(app.talk().exchanges.row_count(), 2);
+    let first = app.talk().exchanges.row_data(0).expect("the routine");
     assert_eq!(first.blocks.row_data(0).expect("a line").plain, "Abrir Nada Disso");
     assert_eq!(first.blocks.row_count(), 2, "and that it could not");
 
@@ -543,9 +558,7 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     // A model that sees nothing and uses nothing is not offered what it cannot take.
     app.abilities.set(navi_core::ai::chat::Abilities { pictures: false, tools: false });
     app.show_settings();
-    assert!(
-        window.get_settings().about.contains("não vê imagens") && window.get_settings().about.contains("só conversa")
-    );
+    assert!(window.get_minds().about.contains("não vê imagens") && window.get_minds().about.contains("só conversa"));
     window.invoke_new_conversation();
     window.invoke_ask("oi".into());
     assert!(!answers("Oi.").contains("\"tools\""));
@@ -568,24 +581,85 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     assert_eq!((again.window.get_memory().facts.row_count(), again.window.get_memory().past), (0, 0));
 }
 
+/// Whose a key is is found out here; when it cannot be, the person is asked, and nobody else.
 fn begins_with_nobody(app: Rc<App>) {
     let window = &app.window;
     assert!(!window.get_ready() || app.key.borrow().is_some(), "without a key nobody answers");
-    window.invoke_pick_provider(2);
-    let settings = window.get_settings();
-    assert!(settings.key_place.contains("Gemini") && settings.about.contains("grátis"), "{settings:?}");
-    if app.key.borrow().is_none() {
-        assert!(!window.get_ready());
-        app.key.replace(Some("k".into()));
-        app.show_settings();
-    }
-    assert!(window.get_ready() && !window.get_started());
+    let names =
+        |offers: ModelRc<crate::ui::OfferView>| offers.iter().map(|one| one.name.to_string()).collect::<Vec<_>>();
+
+    window.invoke_paste_key("oi navi".into());
+    assert!(window.get_minds().trouble && window.get_minds().said.contains("não parece uma chave"));
+    window.invoke_paste_key(format!("sk-{}", "a1B2".repeat(10)).into());
+    let minds = window.get_minds();
+    assert!(!minds.trouble && !minds.testing && minds.said.contains("De quem é"), "{}", minds.said);
+    assert_eq!(names(minds.candidates), ["OpenAI", "DeepSeek", "Kimi", "MiniMax", "Outra"]);
+    window.invoke_choose_company("outra".into());
+    assert_eq!(names(window.get_minds().candidates).len(), 18, "any of them");
+    app.forget_pasted();
+
+    // As if Groq had said yes to it.
+    let models = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "whisper-large-v3"].map(str::to_owned).to_vec();
+    app.settings.borrow_mut().endpoints.insert(Provider::Groq, "http://outro.lugar/v1".into());
+    app.tried(Provider::Groq, Some("gsk_de-mentira-para-teste".into()), None, Ok(models));
+    let minds = window.get_minds();
+    assert!(minds.said.contains("Groq: ligada. Já é ela que responde."), "{}", minds.said);
+    assert!(window.get_ready() && !window.get_started() && app.answering() == "groq");
     let target = app.target();
-    assert_eq!((target.model.as_str(), target.strong.as_deref()), ("gemini-3.5-flash-lite", Some("gemini-helium")));
-    assert!(window.get_settings().models_note.contains("gemini-helium no que é difícil"));
+    assert_eq!((target.model.as_str(), target.strong.as_deref()), ("openai/gpt-oss-20b", Some("openai/gpt-oss-120b")));
+    assert_eq!(target.key.as_deref(), Some("gsk_de-mentira-para-teste"));
+    assert_eq!(target.endpoint, None, "it was tried at their own place, and goes to no other");
+    let card = minds.members.row_data(0).expect("a card");
+    assert_eq!((card.name.as_str(), card.how.as_str(), card.answers), ("Groq", "chave", true));
+    assert!(minds.models_note.contains("gpt-oss-120b no que é difícil") && minds.about.contains("uso grátis"));
     // One picked by the person answers alone.
-    app.settings.borrow_mut().set_model("gemini-9");
-    assert_eq!((app.target().model.as_str(), app.target().strong), ("gemini-9", None));
+    window.invoke_pick_model("whisper-large-v3".into());
+    assert_eq!((app.target().model.as_str(), app.target().strong), ("whisper-large-v3", None));
+
+    // Another one is on too; the first goes on answering until the person says, and then the other way.
+    let refused = Err(ChatError::BadKey(Provider::Gemini));
+    app.tried(Provider::Gemini, Some("AIza-errada".into()), None, refused);
+    assert!(window.get_minds().trouble && window.get_minds().said.contains("Gemini recusou essa chave"));
+    app.tried(Provider::Gemini, Some("AIza-de-mentira".into()), None, Err(ChatError::Offline(Provider::Gemini)));
+    let minds = window.get_minds();
+    assert!(minds.said.contains("Usar esta") && minds.said.contains("não consegui testar agora"), "{}", minds.said);
+    let on = |app: &Rc<App>| app.window.get_minds().members.iter().map(|card| card.id.to_string()).collect::<Vec<_>>();
+    assert_eq!((app.answering(), on(&app)), ("groq", vec!["groq".to_owned(), "gemini".to_owned()]));
+    app.minds.listed.replace(Some((Provider::Gemini, vec!["gemini-3.5-flash-lite".into(), "gemini-helium".into()])));
+    window.invoke_use_member("gemini".into());
+    assert_eq!((app.answering(), on(&app)), ("gemini", vec!["gemini".to_owned(), "groq".to_owned()]));
+    app.minds.listed.replace(Some((Provider::Groq, vec!["openai/gpt-oss-20b".into()])));
+    window.invoke_take_away_member("gemini".into());
+    assert_eq!((app.answering(), on(&app)), ("groq", vec!["groq".to_owned()]), "the one left answers");
+    assert_eq!(navi_core::data::secrets::key_of(Provider::Gemini).ok().flatten(), std::env::var("GEMINI_API_KEY").ok());
+}
+
+/// A server of the person's own, that asks for a key of its own.
+async fn finds_what_is_at_an_address(app: Rc<App>, provider: FakeProvider) {
+    let window = &app.window;
+    let reply = |status: &str, body: &str| {
+        let (_, mut socket) = provider.next();
+        let head = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(format!("{head}{body}").as_bytes()).expect("an answer");
+    };
+    let address = format!("{}v1", provider.address);
+    window.invoke_paste_key(address.clone().into());
+    assert!(window.get_minds().testing && window.get_minds().said.contains("Procurando uma IA"));
+    reply("401 Unauthorized", "{\"error\":\"no\"}");
+    until("the first answer", || !window.get_minds().testing).await;
+    assert!(window.get_minds().said.contains("pede uma chave") && !window.get_minds().trouble);
+    window.invoke_paste_key("senha da casa".into());
+    reply("200 OK", "{\"object\":\"list\",\"data\":[{\"id\":\"qwen-local\",\"object\":\"model\"}]}");
+    until("the list", || !window.get_minds().testing).await;
+    assert!(window.get_minds().said.contains("Seu endereço: ligada"), "{}", window.get_minds().said);
+    let target = app.target();
+    assert_eq!((target.provider, target.model.as_str()), (Provider::Address, "qwen-local"));
+    assert_eq!((target.endpoint.as_deref(), target.key.as_deref()), (Some(address.as_str()), Some("senha da casa")));
+    let card = window.get_minds().members.row_data(0).expect("a card");
+    assert!(address.contains(card.name.as_str()) && card.how == "seu endereço", "{card:?}");
 }
 
 /// Out of use it is the character; called, the window. What it does is told in the balloon.
@@ -650,6 +724,90 @@ async fn rests_as_a_character(app: Rc<App>, provider: FakeProvider) {
     assert_eq!(does, "Roda sozinha: a cada 30 min. Abre https://a.b.");
 }
 
+/// Work in a project: the plan, going on beside another conversation, what changed and the way back.
+async fn works_in_a_project(app: Rc<App>, provider: FakeProvider, folder: &std::path::Path) {
+    let window = &app.window;
+    let shop = folder.join("loja");
+    std::fs::create_dir_all(&shop).expect("a folder");
+    std::fs::write(shop.join("index.html"), "<h1>Oi</h1>\n").expect("a page");
+    let page = || std::fs::read_to_string(shop.join("index.html")).expect("the page");
+    app.add_project(&folder.join("nada"));
+    assert!(window.get_projects().problem.contains("Não achei a pasta"));
+    app.add_project(&shop);
+    assert!(window.get_in_projects() && window.get_project() == "loja");
+    assert_eq!(window.get_projects().who, "Ollama faz");
+    window.invoke_open_project("loja".into());
+    assert!(!window.get_in_projects());
+
+    window.invoke_ask("troque a saudação".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("Projeto__read_file") && !asked.contains("Projeto__edit_file"), "it only looks: {asked}");
+    begin(&mut socket);
+    piece(&mut socket, "PLAN\\n1. Trocar o texto", true);
+    until("the plan", || window.get_asking_permission()).await;
+    let card = window.get_permission();
+    assert_eq!((card.title.as_str(), card.yes.as_str(), card.always.as_str()), ("Fazer este plano?", "Fazer", ""));
+    window.invoke_allow();
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("said yes to your plan"), "{asked}");
+    uses(&mut socket, "Projeto__edit_file", "{\"path\":\"index.html\",\"old\":\"Oi\",\"new\":\"Olá\"}");
+
+    // Meanwhile, another conversation: the work goes on beside it.
+    let (_, mut socket) = provider.next();
+    window.invoke_new_conversation();
+    assert_eq!(app.talk().exchanges.row_count(), 0);
+    let work = || window.get_works().row_data(0).expect("a work");
+    assert_eq!((work().name.as_str(), work().state), ("loja", WorkState::Goes));
+    begin(&mut socket);
+    piece(&mut socket, "Troquei a saudação.", true);
+    until("its end", || work().state == WorkState::Done).await;
+    window.invoke_open_work(0);
+    assert_eq!(window.get_works().row_count(), 0);
+    let changes = || last(&app).blocks.iter().find(|block| block.kind == BlockKind::Changes).expect("what changed");
+    let file = changes().files.row_data(0).expect("a file");
+    assert_eq!((file.path.as_str(), file.added, file.removed, changes().undone), ("index.html", 1, 1, false));
+    assert_eq!(window.invoke_changed_lines(0, changes().part, 0).row_count(), 2);
+    window.invoke_put_back(0, changes().part, -1);
+    assert_eq!((page().as_str(), changes().undone), ("<h1>Oi</h1>\n", true));
+    window.invoke_put_again(0, changes().part, 0);
+    assert_eq!((page().as_str(), changes().undone), ("<h1>Olá</h1>\n", false));
+
+    // What was undone is told to the one that did it, with the next request; stopped, it says what it did.
+    app.settings.borrow_mut().code.plan_first = false;
+    app.settings.borrow_mut().trust = navi_core::tools::Trust::Full;
+    window.invoke_ask("mais uma coisa".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("the person undid your change in index.html"), "{asked}");
+    uses(&mut socket, "Projeto__write_file", "{\"path\":\"novo.txt\",\"text\":\"x\"}");
+    let (_, _socket) = provider.next();
+    window.invoke_stop();
+    until("what it had done", || last(&app).blocks.iter().any(|block| block.kind == BlockKind::Changes)).await;
+    assert_eq!(changes().files.row_data(0).expect("a file").how, "novo");
+    app.settings.borrow_mut().trust = navi_core::tools::Trust::Ask;
+
+    // From a conversation about anything, work begins beside it.
+    window.invoke_leave_project();
+    assert_eq!((window.get_project().as_str(), app.talk().exchanges.row_count()), ("", 0));
+    window.invoke_ask("arrume a loja".into());
+    let (asked, mut socket) = provider.next();
+    assert!(asked.contains("Projetos__work_on_project") && asked.contains("loja"), "{asked}");
+    uses(&mut socket, "Projetos__work_on_project", "{\"project\":\"loja\",\"task\":\"arrume o rodapé\"}");
+    until("the question", || window.get_asking_permission()).await;
+    window.invoke_allow();
+    // The conversation goes on, and so does the work, each asking for itself.
+    let asked = RefCell::new(Vec::new());
+    until("both", || {
+        asked.borrow_mut().extend(provider.asked.try_iter());
+        asked.borrow().len() == 2
+    })
+    .await;
+    let of_the_work = |asked: &&(String, TcpStream)| asked.0.contains("Projeto__read_file");
+    assert!(asked.borrow().iter().find(of_the_work).is_some_and(|(asked, _)| asked.contains("arrume o rodapé")));
+    assert_eq!(work().state, WorkState::Goes);
+    app.stop_all();
+    assert!(!app.is_at_work());
+}
+
 /// The one that answers is over its limit, and another of the person's is there.
 async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeProvider) {
     let window = &app.window;
@@ -658,9 +816,10 @@ async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeP
         let head = format!("HTTP/1.1 429 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", why.len());
         socket.write_all(format!("{head}{why}").as_bytes()).expect("an error");
     };
-    assert!(app.team().is_none(), "nobody is in it until the person says");
-    window.invoke_set_member("openai".into(), true);
-    let team = app.team().expect("a team");
+    assert!(app.team(&app.talk()).is_none(), "nobody is in it until the person says");
+    app.settings.borrow_mut().team.insert("openai".into());
+    app.settings_changed();
+    let team = app.team(&app.talk()).expect("a team");
     let ids: Vec<&str> = team.members.iter().map(|member| member.id.as_str()).collect();
     assert_eq!(ids, ["openai", "ollama"], "the other, and the one that answers");
 
@@ -678,7 +837,7 @@ async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeP
     until("the failure", || window.get_phase() == Phase::Failed).await;
 
     // Told once that it may, it does not ask.
-    window.invoke_pick_provider(3);
+    window.invoke_use_member("ollama".into());
     window.invoke_set_relay(true);
     window.invoke_new_conversation();
     window.invoke_ask("e agora?".into());
@@ -691,19 +850,18 @@ async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeP
     window.invoke_stop();
 
     // One that was over is left aside, until it answers again.
-    let who = || app.other().map(|other| other.id);
-    window.invoke_pick_provider(1);
+    let who = || app.other(app.answering()).map(|other| other.id);
+    window.invoke_use_member("openai".into());
     app.settings.borrow_mut().relay = false;
-    assert!(!app.is_over());
-    window.invoke_pick_provider(3);
+    assert!(!app.is_over(&app.talk(), app.answering()));
+    window.invoke_use_member("ollama".into());
     assert_eq!(who(), None, "it said so a moment ago");
-    keeps::lock(&app.teams.usage).add("openai", [1, 1]);
+    keeps::lock(&app.minds.usage).add("openai", [1, 1]);
     assert_eq!(who().as_deref(), Some("openai"));
 
-    // By a plan whose program is not here: it says so, and how to have it.
-    window.invoke_pick_provider(0);
-    window.invoke_pick_way(1);
-    let plan = window.get_settings().plan;
-    assert!(plan.can && plan.on && plan.what == "plano do Claude", "{plan:?}");
-    assert!(app.target().plan.is_some() && app.target().key.is_none(), "the key is left alone");
+    // By a plan, the key is left alone.
+    app.answers_by("claude-code");
+    assert!(app.target().plan.is_some() && app.target().key.is_none());
+    let card = window.get_minds().plans.row_data(0).expect("a card");
+    assert_eq!((card.name.as_str(), card.how.as_str(), card.answers), ("Claude", "seu plano", true));
 }

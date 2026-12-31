@@ -106,7 +106,7 @@ impl App {
         let pet = &self.corner.window;
         pet.on_open(self.then(App::show));
         pet.on_open_settings(self.then(|app| {
-            app.window.set_settings_tab(2);
+            app.window.set_settings_tab(1);
             app.window.set_in_settings(true);
             app.window.set_in_history(false);
             app.show();
@@ -364,8 +364,7 @@ impl App {
     fn look_around(self: &Rc<Self>) {
         self.run_what_is_due();
         let after = Duration::from_secs(60 * u64::from(self.settings.borrow().pet.sleeps_after));
-        let forgotten =
-            !after.is_zero() && self.corner.used.get().elapsed() >= after && self.running.borrow().is_none();
+        let forgotten = !after.is_zero() && self.corner.used.get().elapsed() >= after && !self.is_at_work();
         if self.is_a_pet_now() {
             return self.corner.window.set_asleep(forgotten);
         }
@@ -394,7 +393,7 @@ impl App {
         let speaking = self.window.get_speech() != Speech::None;
         // What the person is writing now is not taken from under them.
         let writing = self.is_in_front() && !self.window.get_question().is_empty();
-        if self.running.borrow().is_some() || speaking || writing {
+        if self.talk().is_running() || speaking || writing {
             return;
         }
         let now = jiff::ZonedDateTime::now();
@@ -406,11 +405,12 @@ impl App {
         let Some(routine) = lock(&self.routines).due(moment) else { return };
         // What was being talked about is not mixed with it, unless the person is right there, or would lose it.
         if !self.is_in_front() && self.settings.borrow().history {
+            self.leave_project();
             self.new_conversation();
         }
         let name = routine.name.clone();
         self.say(&format!("Hora da rotina “{name}”."), false);
-        self.run_routine(&name, routine);
+        self.run_routine(&self.talk(), &name, routine);
     }
 }
 

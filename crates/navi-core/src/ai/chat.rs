@@ -10,14 +10,19 @@ use genai::chat::{
 };
 use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver};
 use genai::{Client, Headers, ServiceTarget};
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::ai::companies::Proof;
 use crate::ai::program::{Plan, Program};
 use crate::ai::provider::Provider;
 
 /// No sign of life for this long is a lost connection (a model may think for a while, but not in silence
 /// for longer than this).
 const SILENCE: Duration = Duration::from_secs(120);
+/// For a page, and not an answer.
+const PATIENCE: Duration = Duration::from_secs(20);
+const NEW_KEY_TRIES: usize = 7;
+const NEW_KEY_WAIT: Duration = Duration::from_secs(10);
 
 /// Claude's newer models tie what they thought to all that came before it, and refuse the conversation
 /// with these words once that changes (a search brought new tools, a server connected).
@@ -67,6 +72,8 @@ pub enum ChatError {
     NoKey(Provider),
     #[error("Escolha um modelo.")]
     NoModel,
+    #[error("Falta o endereço.")]
+    NoPlace,
     #[error("{} recusou a chave.", .0.name())]
     BadKey(Provider),
     #[error("O modelo “{0}” não existe ou sua conta não tem acesso a ele.")]
@@ -121,6 +128,9 @@ impl Target {
     }
 
     fn any_client(&self) -> Result<Client, ChatError> {
+        if self.provider == Provider::Address && self.endpoint.is_none() {
+            return Err(ChatError::NoPlace);
+        }
         let auth = match (&self.key, self.provider.needs_key()) {
             (Some(key), _) => AuthData::Key(key.clone()),
             // A server of the person's own (LM Studio) usually wants none.
@@ -145,7 +155,7 @@ impl Target {
     }
 
     fn address(&self) -> Option<Endpoint> {
-        let address = self.endpoint.as_deref()?.trim().trim_end_matches('/');
+        let address = self.endpoint.as_deref().or(self.provider.address())?.trim().trim_end_matches('/');
         Some(Endpoint::from_owned(format!("{address}/")))
     }
 
@@ -159,18 +169,77 @@ impl Target {
         }
     }
 
-    /// The models this key can use, from the provider itself.
+    /// The models this key can use, from the provider itself. That there is a list says that the key works.
     pub async fn models(&self) -> Result<Vec<String>, ChatError> {
         let client = self.any_client()?;
-        let auth = AuthData::Key(self.key.clone().unwrap_or_else(|| "none".to_owned()));
-        let config = match self.address() {
-            Some(address) => ProviderConfig::from((address, auth)),
-            None => ProviderConfig::from(auth),
+        let mut models = match self.provider.proof() {
+            Proof::Page(page) if self.endpoint.is_none() => {
+                let about_the_key = self.page(page, None).await?;
+                let list = self.page(&self.at("models"), None).await?;
+                with_tools(self.provider, &list, about_the_key["data"]["is_free_tier"] == true)
+            }
+            Proof::Answer if self.endpoint.is_none() => {
+                let list = self.page(&self.at("models"), None).await?;
+                self.is_answered().await?;
+                with_tools(self.provider, &list, false)
+            }
+            _ => {
+                let auth = AuthData::Key(self.key.clone().unwrap_or_else(|| "none".to_owned()));
+                let config = match self.address() {
+                    Some(address) => ProviderConfig::from((address, auth)),
+                    None => ProviderConfig::from(auth),
+                };
+                client.all_model_names(self.adapter(), config).await.map_err(|error| self.explain(&error))?
+            }
         };
-        let mut models = client.all_model_names(self.adapter(), config).await.map_err(|error| self.explain(&error))?;
         models.sort_unstable();
         models.dedup();
         Ok(models)
+    }
+
+    /// The same, for a key that may have been made just now: Google's take up to a minute to begin to work,
+    /// and until then they are refused.
+    pub async fn try_out(&self) -> Result<Vec<String>, ChatError> {
+        let new = self.provider == Provider::Gemini && self.key.as_ref().is_some_and(|key| key.starts_with("AQ."));
+        for _ in 0..if new { NEW_KEY_TRIES } else { 0 } {
+            match self.models().await {
+                Err(ChatError::BadKey(_)) => tokio::time::sleep(NEW_KEY_WAIT).await,
+                answer => return answer,
+            }
+        }
+        self.models().await
+    }
+
+    fn at(&self, what: &str) -> String {
+        format!("{}{what}", self.address().map(|address| address.base_url().to_owned()).unwrap_or_default())
+    }
+
+    /// What is at a page of the provider's own, with the key; `asked` is sent to it.
+    async fn page(&self, page: &str, asked: Option<Value>) -> Result<Value, ChatError> {
+        let web = reqwest::Client::new();
+        let request = match asked {
+            Some(asked) => web.post(page).header("content-type", "application/json").body(asked.to_string()),
+            None => web.get(page),
+        };
+        let key = self.key.as_deref().unwrap_or("none");
+        let sent = request.header("authorization", format!("Bearer {key}")).timeout(PATIENCE).send();
+        let answer = sent.await.map_err(|_| self.means(None, ""))?;
+        let status = answer.status();
+        let body = answer.text().await.map_err(|_| self.means(None, ""))?;
+        if !status.is_success() {
+            return Err(self.means(Some(status.as_u16()), &body));
+        }
+        serde_json::from_str(&body).map_err(|_| self.means(Some(status.as_u16()), &body))
+    }
+
+    /// The smallest question there is. Only a refused key counts: the model may be sleeping, or gone.
+    async fn is_answered(&self) -> Result<(), ChatError> {
+        let model = self.provider.pair(&[]).map(|pair| pair.light).unwrap_or_default();
+        let asked = json!({"model": model, "messages": [{"role": "user", "content": "1"}], "max_tokens": 1});
+        match self.page(&self.at("chat/completions"), Some(asked)).await {
+            Err(error @ ChatError::BadKey(_)) => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Asks, and calls `piece` with each piece of the words. Dropping the future stops the request.
@@ -290,6 +359,11 @@ impl Target {
             genai::Error::ChatResponse { body, .. } => return ChatError::Other(message_in(&body.to_string())),
             other => return ChatError::Other(short(&other.to_string())),
         };
+        self.means(status, &body)
+    }
+
+    /// What an error of the provider's means for the person; without a number, it was not reached.
+    fn means(&self, status: Option<u16>, body: &str) -> ChatError {
         match status {
             None if self.provider == Provider::Ollama => ChatError::OllamaOff,
             None => ChatError::Offline(self.provider),
@@ -300,8 +374,10 @@ impl Target {
                 ChatError::NoCredit(self.provider)
             }
             Some(401 | 403) => ChatError::BadKey(self.provider),
-            // Gemini answers 400 to a wrong key.
-            Some(400) if body.contains("API_KEY_INVALID") => ChatError::BadKey(self.provider),
+            // Gemini and Grok answer 400 to a wrong key.
+            Some(400) if ["API_KEY_INVALID", "Incorrect API key"].iter().any(|it| body.contains(it)) => {
+                ChatError::BadKey(self.provider)
+            }
             Some(404) => ChatError::UnknownModel(self.model.clone()),
             Some(429) if body.contains("FreeTier") || body.contains("free_tier") => {
                 if body.contains("PerDay") {
@@ -311,10 +387,10 @@ impl Target {
                 }
             }
             Some(429) => ChatError::Busy,
-            Some(400..500) if says_blind(&body) => ChatError::Blind(self.model.clone()),
+            Some(400..500) if says_blind(body) => ChatError::Blind(self.model.clone()),
             Some(500..) => ChatError::ProviderDown(self.provider),
             Some(code) => {
-                ChatError::Other(format!("{} respondeu com erro {code}: {}", self.provider.name(), message_in(&body)))
+                ChatError::Other(format!("{} respondeu com erro {code}: {}", self.provider.name(), message_in(body)))
             }
         }
     }
@@ -347,14 +423,34 @@ impl Target {
             .header("content-type", "application/json")
             .body(json!({"model": self.model.trim()}).to_string());
         let answer = async { asked.send().await?.text().await }.await.unwrap_or_default();
-        let json: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+        let json: Value = serde_json::from_str(&answer).unwrap_or_default();
         // An older Ollama does not say: then it is found out by trying.
-        let Some(able) = json.get("capabilities").and_then(serde_json::Value::as_array) else {
+        let Some(able) = json.get("capabilities").and_then(Value::as_array) else {
             return Abilities::default();
         };
         let has = |what: &str| able.iter().any(|ability| ability == what);
         Abilities { pictures: has("vision"), tools: has("tools") }
     }
+}
+
+/// The names in a list that says what each model takes. Of the hundreds that some gather, only what can use
+/// tools; and at OpenRouter, the names that always lead to the newest, and the free ones.
+fn with_tools(provider: Provider, list: &Value, only_free: bool) -> Vec<String> {
+    let name = |model: &Value| model["id"].as_str().map(str::to_owned);
+    let every = |list: &Value| list["data"].as_array().cloned().unwrap_or_default();
+    let fits = |model: &Value| match provider {
+        Provider::OpenRouter => {
+            let name = model["id"].as_str().unwrap_or_default();
+            let tools = model["supported_parameters"].as_array().is_some_and(|all| all.iter().any(|it| it == "tools"));
+            let free = name.ends_with(":free");
+            tools && (free || !only_free && name.starts_with('~') && !name.contains(':'))
+        }
+        Provider::HuggingFace => {
+            model["providers"].as_array().is_some_and(|all| all.iter().any(|it| it["supports_tools"] == true))
+        }
+        _ => true,
+    };
+    every(list).iter().filter(|model| fits(model)).filter_map(name).collect()
 }
 
 fn says_blind(body: &str) -> bool {
@@ -421,11 +517,11 @@ async fn within_silence<T>(provider: Provider, wait: impl Future<Output = T>) ->
 
 /// The provider's own words in an error's JSON, or the beginning of whatever it sent.
 fn message_in(body: &str) -> String {
-    let json: Option<serde_json::Value> = serde_json::from_str(body).ok();
+    let json: Option<Value> = serde_json::from_str(body).ok();
     let message = json.as_ref().and_then(|json| {
         json.pointer("/error/message").or_else(|| json.pointer("/message")).or_else(|| json.pointer("/error"))
     });
-    short(message.and_then(serde_json::Value::as_str).unwrap_or(body))
+    short(message.and_then(Value::as_str).unwrap_or(body))
 }
 
 fn short(text: &str) -> String {
@@ -436,7 +532,6 @@ fn short(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use genai::chat::ToolResponse;
-    use serde_json::Value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -477,6 +572,21 @@ mod tests {
             .iter()
             .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap_or("")))
             .collect()
+    }
+
+    #[test]
+    fn of_a_list_of_hundreds_only_what_serves_is_shown() {
+        let model = |id: &str, takes: &[&str]| json!({"id": id, "supported_parameters": takes});
+        let list = json!({"data": [
+            model("~z-ai/glm-latest", &["tools"]), model("~z-ai/glm-latest:free", &["tools"]), model("a/b:free", &[]),
+            model("~z-ai/glm-latest:tee", &["tools"]), model("~x/sem-ferramenta-latest", &["seed"]), model("a/antigo-1", &["tools"]),
+        ]});
+        assert_eq!(with_tools(Provider::OpenRouter, &list, false), ["~z-ai/glm-latest", "~z-ai/glm-latest:free"]);
+        assert_eq!(with_tools(Provider::OpenRouter, &list, true), ["~z-ai/glm-latest:free"]);
+        let list = json!({"data": [
+            {"id": "a", "providers": [{"supports_tools": false}, {"supports_tools": true}]}, {"id": "b", "providers": [{}]},
+        ]});
+        assert_eq!(with_tools(Provider::HuggingFace, &list, false), ["a"]);
     }
 
     #[tokio::test]

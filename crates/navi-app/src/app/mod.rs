@@ -2,10 +2,14 @@
 //! takes time is elsewhere, and comes back through [`App::later`].
 
 mod keeps;
+mod minds;
+mod paste;
 mod pet;
+mod plans;
 mod preferences;
+mod projects;
 mod speech;
-mod team;
+mod talk;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -22,10 +26,12 @@ use navi_browser::Pages;
 use navi_computer::{Computer, Context};
 use navi_core::ai::agent::{self, Decision, Event, Report, Work};
 use navi_core::ai::chat::{Abilities, ChatError, Ending};
-use navi_core::ai::conversation::{Attachment, Conversation, TODAY, UseState};
+use navi_core::ai::conversation::{Attachment, TODAY, UseState};
+use navi_core::code::job::Done;
+use navi_core::code::projects::Projects;
 use navi_core::data::memory::Memory;
 use navi_core::data::places::Places;
-use navi_core::data::routines::{Routine, Routines};
+use navi_core::data::routines::Routines;
 use navi_core::data::settings::{Rest, Settings};
 use navi_core::theme::Rice;
 use navi_core::tools::ToolOutput;
@@ -36,9 +42,11 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use talk::{Talk, Thread};
+
 use crate::ear::Transcriber;
 use crate::hotkey::{Hotkey, Press};
-use crate::ui::{AppWindow, BlockView, ChipView, Exchange, Phase, Remedy, Speech, Theme, TrayIcon};
+use crate::ui::{AppWindow, ChipView, Phase, Remedy, Speech, Theme, TrayIcon};
 use crate::{desktop, view};
 
 const WIDTH: f32 = 680.0;
@@ -60,15 +68,8 @@ enum News {
     End(Result<Report, ChatError>),
     /// The steps of a routine are done, or stopped.
     Followed(ToolOutput),
-}
-
-/// Where the program of a plan keeps the conversation, and how much of it it has.
-struct Thread {
-    /// Whose it is: "claude-code".
-    who: &'static str,
-    id: String,
-    /// How many questions it has heard.
-    heard: usize,
+    /// The work in a project ended.
+    Worked(Box<Result<Done, ChatError>>),
 }
 
 struct App {
@@ -81,15 +82,13 @@ struct App {
     /// The key of the provider in use.
     key: RefCell<Option<String>>,
     hotkey: RefCell<Hotkey>,
-    conversation: RefCell<Conversation>,
-    exchanges: Rc<VecModel<Exchange>>,
-    /// The answer being written, in the last exchange.
-    answer: RefCell<Rc<VecModel<BlockView>>>,
-    running: RefCell<Option<AbortHandle>>,
-    /// Which question is the current one: news of another arrive late and are dropped.
-    asked: Cell<u64>,
-    /// What the person has to allow now.
-    question: RefCell<Option<agent::Question>>,
+    /// The conversation in the window.
+    here: RefCell<Rc<Talk>>,
+    /// Others, where work goes on by itself, or ended and was not seen yet.
+    beside: RefCell<Vec<Rc<Talk>>>,
+    projects: RefCell<Projects>,
+    /// To ask for work in a project, from any conversation.
+    wanted: mpsc::UnboundedSender<projects::Wanted>,
     models: RefCell<Vec<String>>,
     models_note: RefCell<String>,
     models_asked: Cell<u64>,
@@ -107,8 +106,6 @@ struct App {
     folder: PathBuf,
     memory: Arc<Mutex<Memory>>,
     routines: Arc<Mutex<Routines>>,
-    /// The day the model was last told of.
-    day: RefCell<String>,
     /// At the side of the screen, beside the browser.
     aside: Cell<bool>,
     /// Which search in the old conversations is the current one.
@@ -118,11 +115,8 @@ struct App {
     chosen: Cell<[bool; 2]>,
     voice: speech::Voice,
     corner: pet::Corner,
-    teams: team::Teams,
+    minds: minds::Minds,
     places: Arc<Mutex<Places>>,
-    thread: RefCell<Option<Thread>>,
-    /// The routine whose steps are being done.
-    following: RefCell<Option<Routine>>,
 }
 
 /// Opens Navi and stays until the person leaves it.
@@ -151,7 +145,11 @@ pub fn run() -> Result<(), Failure> {
         let _ = called.send(press);
     });
     let app = App::new(settings, path, hotkey, Runtime::new()?, Computer::new())?;
-    let troubles = [keeps::lock(&app.memory).trouble.take(), keeps::lock(&app.routines).trouble.take()];
+    let troubles = [
+        keeps::lock(&app.memory).trouble.take(),
+        keeps::lock(&app.routines).trouble.take(),
+        app.projects.borrow_mut().trouble.take(),
+    ];
     let notices: Vec<String> =
         [Some(notice).filter(|notice| !notice.is_empty())].into_iter().chain(troubles).flatten().collect();
     app.window.set_notice(notices.join("\n").into());
@@ -226,7 +224,8 @@ impl App {
         let folder = keeps::folder(path.as_deref());
         let internet = Arc::new(Internet::default());
         navi_core::ai::program::tidy(&folder.join("equipe"));
-        let teams = team::Teams::new(&folder);
+        let minds = minds::Minds::new(&folder);
+        let (wanted, hears_wanted) = mpsc::unbounded_channel();
         let places = Arc::new(Mutex::new(Places::open(Some(folder.join("lugares.json")))));
         let app = Rc::new(Self {
             window: AppWindow::new()?,
@@ -237,12 +236,10 @@ impl App {
             save_later: Timer::default(),
             key: RefCell::default(),
             hotkey: RefCell::new(hotkey),
-            conversation: RefCell::default(),
-            exchanges: Rc::default(),
-            answer: RefCell::default(),
-            running: RefCell::default(),
-            asked: Cell::default(),
-            question: RefCell::default(),
+            here: RefCell::default(),
+            beside: RefCell::default(),
+            projects: RefCell::new(Projects::open(Some(folder.join("projetos.json")))),
+            wanted,
             models: RefCell::default(),
             models_note: RefCell::default(),
             models_asked: Cell::default(),
@@ -257,25 +254,22 @@ impl App {
             memory: Arc::new(Mutex::new(Memory::open(Some(folder.join("memoria.json"))))),
             routines: Arc::new(Mutex::new(Routines::open(Some(folder.join("rotinas.json"))))),
             folder,
-            day: RefCell::default(),
             aside: Cell::default(),
             looked: Cell::default(),
             context: RefCell::default(),
             chosen: Cell::default(),
             corner: pet::Corner::new()?,
-            teams,
+            minds,
             places,
-            thread: RefCell::default(),
-            following: RefCell::default(),
         });
         let window = &app.window;
-        window.set_exchanges(ModelRc::from(app.exchanges.clone()));
+        window.set_exchanges(ModelRc::from(app.talk().exchanges.clone()));
         window.set_look(view::look(Rice::find(&app.settings.borrow().rice)));
         Theme::get(window).set_motion(desktop::motion());
 
         window.on_ask(app.with(|app, question: SharedString| app.ask(&question)));
         window.on_ask_harder(app.with(|app, question: SharedString| {
-            app.conversation.borrow_mut().strong = true;
+            app.talk().conversation.borrow_mut().strong = true;
             app.ask(&question);
         }));
         window.on_stop(app.then(App::stop));
@@ -297,7 +291,9 @@ impl App {
         app.listen_to_tools();
         app.listen_to_speech();
         app.listen_to_keeps();
-        app.listen_to_team();
+        app.listen_to_minds();
+        app.listen_to_projects();
+        app.hear_what_is_wanted(hears_wanted);
         app.listen_to_pet()?;
 
         app.load_key();
@@ -305,7 +301,7 @@ impl App {
         app.show_tools();
         app.show_voice();
         app.show_keeps();
-        app.show_team();
+        app.show_projects();
         Ok(app)
     }
 
@@ -437,7 +433,7 @@ impl App {
 
     /// Where a browser window fits beside Navi's, in the measures browsers take; nothing on a screen
     /// too small for both.
-    fn beside(&self) -> Option<[i32; 4]> {
+    fn beside_the_browser(&self) -> Option<[i32; 4]> {
         let place = self.window.window().with_winit_window(desktop::place).flatten()?;
         let width = (place.right - place.left) as f32 / place.scale - WIDTH - 3.0 * GAP;
         let height = place.height as f32 / place.scale - 2.0 * GAP;
@@ -506,7 +502,7 @@ impl App {
     }
 
     fn quit(self: &Rc<Self>) {
-        self.stop();
+        self.stop_all();
         if self.save_later.running() {
             self.save_now();
         }
@@ -561,7 +557,8 @@ impl App {
 
     /// Asks, with what the person chose to send along. A picture is taken only now.
     fn ask(self: &Rc<Self>, question: &str) {
-        if question.trim().is_empty() || self.running.borrow().is_some() {
+        let talk = self.talk();
+        if question.trim().is_empty() || talk.is_running() {
             return;
         }
         self.touched();
@@ -572,7 +569,7 @@ impl App {
         }
         let routine = keeps::lock(&self.routines).called(question).cloned();
         if let Some(routine) = routine {
-            return self.run_routine(question.trim(), routine);
+            return self.run_routine(&talk, question.trim(), routine);
         }
         self.internet.heard(question);
         let [selection, picture] = self.chosen.replace([false; 2]);
@@ -584,71 +581,70 @@ impl App {
         }
         self.show_chips();
         let Some(computer) = self.computer.clone().filter(|_| picture) else {
-            return self.ask_with(question.trim(), attachments);
+            return self.ask_with(&talk, question.trim(), attachments);
         };
-        self.window.set_phase(Phase::Waiting);
+        self.set_phase(&talk, Phase::Waiting);
         let question = question.trim().to_owned();
-        let sees = self.abilities.get().pictures;
+        let sees = self.abilities.get().pictures && talk.project.borrow().is_none();
         let look = async move { if sees { computer.picture().await } else { computer.reading().await } };
+        let of = talk.clone();
         let looking = self.later(look, move |app, seen| {
-            app.running.take();
+            let talk = of;
+            talk.running.take();
             if !sees && !seen.failed {
                 attachments.push(Attachment::Text { title: "window_text".to_owned(), text: seen.text });
-                app.ask_with(&question, attachments);
+                app.ask_with(&talk, &question, attachments);
             } else if let Some(picture) = seen.pictures.into_iter().next() {
                 attachments.push(Attachment::Picture { title: seen.text, picture });
-                app.ask_with(&question, attachments);
+                app.ask_with(&talk, &question, attachments);
             } else {
-                app.window.set_phase(Phase::Rest);
+                app.set_phase(&talk, Phase::Rest);
                 app.window.set_question(question.into());
                 app.window.set_notice(format!("Não consegui ver a janela: {}", seen.text).into());
             }
         });
-        self.running.replace(Some(looking));
+        talk.running.replace(Some(looking));
     }
 
-    /// The question goes up, with nothing under it yet.
-    fn begin_exchange(self: &Rc<Self>, question: &str, attachments: Vec<Attachment>) {
-        self.window.set_notice(SharedString::new());
-        self.corner.tucked.set(false);
-        self.say_nothing();
-        self.conversation.borrow_mut().ask(question, attachments);
-        let answer = Rc::new(VecModel::default());
-        self.exchanges.push(Exchange {
-            question: question.into(),
-            blocks: ModelRc::from(answer.clone()),
-            waiting: true,
-            ..Exchange::default()
-        });
-        self.answer.replace(answer);
-        self.window.set_phase(Phase::Waiting);
-        self.window.invoke_follow();
+    fn begin_exchange(self: &Rc<Self>, talk: &Rc<Talk>, question: &str, attachments: Vec<Attachment>) {
+        talk.conversation.borrow_mut().ask(question, attachments);
+        talk.show_question(question);
+        self.set_phase(talk, Phase::Waiting);
+        if self.is_here(talk) {
+            self.window.set_notice(SharedString::new());
+            self.corner.tucked.set(false);
+            self.say_nothing();
+            self.window.invoke_follow();
+        }
     }
 
-    fn ask_with(self: &Rc<Self>, question: &str, mut attachments: Vec<Attachment>) {
+    fn ask_with(self: &Rc<Self>, talk: &Rc<Talk>, question: &str, mut attachments: Vec<Attachment>) {
+        if talk.project.borrow().is_some() {
+            return self.work_in_project(talk, question, attachments);
+        }
         let today = view::today();
-        if self.day.replace(today.clone()) != today && self.conversation.borrow().system.is_some() {
+        if talk.day.replace(today.clone()) != today && talk.conversation.borrow().system.is_some() {
             attachments.push(Attachment::Text { title: TODAY.to_owned(), text: today });
         }
-        self.begin_exchange(question, attachments);
-        let work = self.work();
-        self.go(move |events| async move { News::End(agent::answer(work, events).await) });
+        self.begin_exchange(talk, question, attachments);
+        let work = self.work(talk);
+        self.go(talk, move |events| async move { News::End(agent::answer(work, events).await) });
     }
 
     /// All that the one who answers gets.
-    fn work(self: &Rc<Self>) -> Work {
-        let toolbox = self.toolbox();
+    fn work(self: &Rc<Self>, talk: &Rc<Talk>) -> Work {
+        let toolbox = self.toolbox(talk);
         if let Some(computer) = &self.computer {
             computer.begin();
         }
-        self.pages.place(self.beside());
+        self.pages.place(self.beside_the_browser());
         let who = self.answering();
-        let mut conversation = self.conversation.borrow_mut();
+        let mut conversation = talk.conversation.borrow_mut();
         let target = self.target();
         let model = target.strong.as_ref().filter(|_| conversation.strong).unwrap_or(&target.model).clone();
         let model = if target.plan.is_some() { who.to_owned() } else { model };
         let before = conversation.exchanges().len().saturating_sub(1);
-        let thread = self.thread.borrow();
+        let thread = talk.thread.borrow();
         let thread = thread.as_ref().filter(|thread| thread.who == who && thread.heard == before && before > 0);
         let settings = self.settings.borrow();
         Work {
@@ -665,13 +661,13 @@ impl App {
         }
     }
 
-    /// Does `what` away from the window, and shows here what comes of it, until its end.
-    fn go<W>(self: &Rc<Self>, what: impl FnOnce(mpsc::UnboundedSender<Event>) -> W + Send + 'static)
+    /// Does `what` away from the window, and shows in this conversation what comes of it, until its end.
+    fn go<W>(self: &Rc<Self>, talk: &Rc<Talk>, what: impl FnOnce(mpsc::UnboundedSender<Event>) -> W + Send + 'static)
     where
         W: Future<Output = News> + Send + 'static,
     {
-        let id = self.asked.get() + 1;
-        self.asked.set(id);
+        let id = talk.asked.get() + 1;
+        talk.asked.set(id);
         let (sender, mut news) = mpsc::unbounded_channel();
         let task = self.runtime.spawn(async move {
             let (events, mut happened) = mpsc::unbounded_channel();
@@ -690,103 +686,116 @@ impl App {
             }
             drop(sender.send(ending));
         });
-        self.running.replace(Some(task.abort_handle()));
+        talk.running.replace(Some(task.abort_handle()));
 
         let app = Rc::downgrade(self);
+        let talk = talk.clone();
         let listening = slint::spawn_local(async move {
             while let Some(first) = news.recv().await {
-                let Some(app) = app.upgrade().filter(|app| app.asked.get() == id) else { return };
+                let Some(app) = app.upgrade().filter(|_| talk.asked.get() == id) else { return };
                 // All that has come by now, drawn once.
                 let mut next = Some(first);
                 while let Some(item) = next {
                     match item {
-                        News::Event(event) => app.happened(event),
+                        News::Event(event) => app.happened(&talk, event),
                         News::End(ending) => {
-                            app.show_answer();
-                            app.end(ending);
+                            app.show_answer(&talk);
+                            app.end(&talk, ending);
                             return;
                         }
                         News::Followed(output) => {
-                            app.show_answer();
-                            app.followed(&output);
+                            app.show_answer(&talk);
+                            app.followed(&talk, &output);
+                            return;
+                        }
+                        News::Worked(ending) => {
+                            app.show_answer(&talk);
+                            app.worked(&talk, *ending);
                             return;
                         }
                     }
                     next = news.try_recv().ok();
                 }
-                app.show_answer();
+                app.show_answer(&talk);
             }
         });
         debug_assert!(listening.is_ok(), "there is an event loop");
     }
 
-    fn happened(self: &Rc<Self>, event: Event) {
-        let mut conversation = self.conversation.borrow_mut();
+    fn happened(self: &Rc<Self>, talk: &Rc<Talk>, event: Event) {
+        let mut conversation = talk.conversation.borrow_mut();
+        // The balloon is for the conversation in the window; the others only call when they need someone.
+        let here = self.is_here(talk);
         match event {
             Event::Piece(piece) => conversation.answer(&piece),
             Event::ToolStarted(tool) => {
                 let runs = tool.state == UseState::Running;
                 let browses = tool.server == navi_browser::SERVER && runs;
                 let acts = tool.server == navi_computer::SERVER && runs;
-                if runs {
+                if runs && here {
                     self.say(&tool.title, true);
                 }
                 conversation.tool_started(tool);
                 drop(conversation);
                 if acts {
                     self.get_out_of_the_way();
-                } else if browses && self.beside().is_some() {
+                } else if browses && self.beside_the_browser().is_some() {
                     self.step_aside(true);
                 }
             }
             Event::ToolDoing(id, what) => {
-                self.say(&what, true);
+                if here {
+                    self.say(&what, true);
+                }
                 conversation.tool_doing(id, what);
             }
             Event::Said { who, text } => {
-                self.say(&format!("{who}: {text}"), true);
+                if here {
+                    self.say(&format!("{who}: {text}"), true);
+                }
                 conversation.said(who, text);
             }
             Event::ToolEnded(id, how) => conversation.tool_ended(id, how),
             Event::Handed { why, model } => conversation.handed(why, &model),
             Event::Outside => conversation.tainted = true,
+            Event::Changed(changes) => conversation.changed(changes),
             Event::Question(question) => {
                 drop(conversation);
-                self.show_question(question);
+                self.show_question(talk, question);
             }
         }
     }
 
-    fn show_answer(&self) {
-        let conversation = self.conversation.borrow();
+    fn show_answer(&self, talk: &Rc<Talk>) {
+        let conversation = talk.conversation.borrow();
         let Some(exchange) = conversation.last() else { return };
-        view::show_answer(&exchange.answer, &self.answer.borrow());
-        if self.window.get_phase() == Phase::Waiting && self.answer.borrow().row_count() > 0 {
-            self.window.set_phase(Phase::Writing);
-            self.change_last(|exchange| exchange.waiting = false);
+        view::show_answer(&exchange.answer, &talk.answer.borrow());
+        if talk.phase.get() == Phase::Waiting && talk.answer.borrow().row_count() > 0 {
+            self.set_phase(talk, Phase::Writing);
+            talk.change_last(|exchange| exchange.waiting = false);
         }
     }
 
-    fn end(self: &Rc<Self>, ending: Result<Report, ChatError>) {
-        self.running.take();
-        self.close_question();
+    fn end(self: &Rc<Self>, talk: &Rc<Talk>, ending: Result<Report, ChatError>) {
+        talk.running.take();
+        self.close_question(talk);
         self.touched();
         let limit = ending.as_ref().is_err_and(ChatError::is_over);
         // Another AI takes the question over, if the person said it may.
-        if limit && self.is_over() {
+        if limit && self.is_over(talk, self.answering()) {
             return;
         }
-        let nothing = self.answer.borrow().row_count() == 0;
+        let nothing = talk.answer.borrow().row_count() == 0;
         let (problem, remedy, note) = match ending {
             Ok(Report { ending: Ending::Whole, .. }) if nothing => {
                 ("Veio uma resposta vazia.".to_owned(), Remedy::Retry, "")
             }
             Ok(report) => {
                 let who = self.answering();
-                keeps::lock(&self.teams.usage).add(who, report.tokens);
-                let heard = self.conversation.borrow().exchanges().len();
-                self.thread.replace(report.thread.map(|id| Thread { who, id, heard }));
-                let mut conversation = self.conversation.borrow_mut();
+                keeps::lock(&self.minds.usage).add(who, report.tokens);
+                let heard = talk.conversation.borrow().exchanges().len();
+                talk.thread.replace(report.thread.map(|id| Thread { who, id, heard }));
+                let mut conversation = talk.conversation.borrow_mut();
                 conversation.finish(report.work, &report.model);
                 conversation.found = report.found;
                 conversation.strong = report.strong;
@@ -796,90 +805,93 @@ impl App {
             Err(error) if limit && !self.window.get_other().is_empty() => (error.to_string(), Remedy::Other, ""),
             Err(error) => (error.to_string(), view::remedy(&error), ""),
         };
-        self.conversation.borrow_mut().stop();
-        self.show_answer();
-        self.window.set_phase(if problem.is_empty() { Phase::Done } else { Phase::Failed });
-        let text = self.conversation.borrow().last().map(|exchange| exchange.text()).unwrap_or_default();
-        self.say(if problem.is_empty() { &text } else { &problem }, false);
-        self.change_last(|exchange| {
+        self.is_answered(talk, &problem, remedy, note);
+    }
+
+    /// The end of an answer, whatever it was: how it is shown, said and kept.
+    fn is_answered(self: &Rc<Self>, talk: &Rc<Talk>, problem: &str, remedy: Remedy, note: &str) {
+        talk.conversation.borrow_mut().stop();
+        self.show_answer(talk);
+        self.set_phase(talk, if problem.is_empty() { Phase::Done } else { Phase::Failed });
+        let text = talk.conversation.borrow().last().map(|exchange| exchange.text()).unwrap_or_default();
+        let said = if problem.is_empty() { &text } else { problem };
+        match talk.project.borrow().as_deref().filter(|_| !self.is_here(talk)) {
+            Some(project) => self.say(&format!("{project}: {said}"), false),
+            None => self.say(said, false),
+        }
+        talk.change_last(|exchange| {
             exchange.waiting = false;
             exchange.problem = problem.into();
             exchange.remedy = remedy;
             exchange.note = note.into();
         });
-        self.keep_conversation();
+        talk.unseen.set(!self.is_here(talk));
+        self.keep_conversation(talk);
         // It may have kept something.
         self.show_keeps();
-        self.show_team();
+        self.show_works();
+        self.show_minds();
         self.plan_was_used();
     }
 
-    fn change_last(&self, change: impl FnOnce(&mut Exchange)) {
-        if let Some(row) = self.exchanges.row_count().checked_sub(1)
-            && let Some(mut exchange) = self.exchanges.row_data(row)
-        {
-            change(&mut exchange);
-            self.exchanges.set_row_data(row, exchange);
-        }
-    }
-
-    /// Whatever still comes of the current question is dropped.
-    fn abandon(&self) -> bool {
-        self.asked.set(self.asked.get() + 1);
-        self.close_question();
-        self.running.take().inspect(AbortHandle::abort).is_some()
-    }
-
     fn stop(self: &Rc<Self>) {
+        let talk = self.talk();
         let was_answering =
-            self.window.get_phase() == Phase::Writing || self.exchanges.iter().last().is_some_and(|e| e.waiting);
-        self.following.take();
-        if self.abandon() {
-            self.window.set_phase(Phase::Rest);
+            talk.phase.get() == Phase::Writing || talk.exchanges.iter().last().is_some_and(|e| e.waiting);
+        talk.following.take();
+        if self.abandon(&talk) {
+            self.set_phase(&talk, Phase::Rest);
             self.say("Parei.", false);
-            self.conversation.borrow_mut().stop();
-            self.show_answer();
+            talk.conversation.borrow_mut().stop();
+            self.show_answer(&talk);
             if was_answering {
-                self.change_last(|exchange| {
+                talk.change_last(|exchange| {
                     exchange.waiting = false;
                     exchange.note = "Parei aqui.".into();
                 });
-                self.keep_conversation();
+                self.keep_conversation(&talk);
             }
+            self.show_what_was_done(&talk);
         }
+    }
+
+    fn abandon(&self, talk: &Rc<Talk>) -> bool {
+        self.close_question(talk);
+        talk.abandon()
     }
 
     fn retry(self: &Rc<Self>) {
-        if self.running.borrow().is_some() {
-            return;
+        let talk = self.talk();
+        if !talk.is_running() {
+            self.retry_after(&talk, None);
         }
-        self.retry_after(None);
     }
 
     /// `more` goes with the question this time.
-    fn retry_after(self: &Rc<Self>, more: Option<Attachment>) {
-        let last = self.conversation.borrow_mut().take_last();
+    fn retry_after(self: &Rc<Self>, talk: &Rc<Talk>, more: Option<Attachment>) {
+        let last = talk.conversation.borrow_mut().take_last();
         if let Some((question, mut attachments)) = last {
-            self.exchanges.remove(self.exchanges.row_count() - 1);
+            talk.exchanges.remove(talk.exchanges.row_count() - 1);
             attachments.extend(more);
-            self.ask_with(&question, attachments);
+            self.ask_with(talk, &question, attachments);
         }
     }
 
+    /// Work in a project goes on beside the new one; anything else is left as it is.
     fn new_conversation(self: &Rc<Self>) {
-        // What had come of an answer is kept with the rest.
-        if self.abandon() {
-            self.conversation.borrow_mut().stop();
-            self.keep_conversation();
+        let talk = self.talk();
+        if talk.project.borrow().is_none() && self.abandon(&talk) {
+            talk.following.take();
+            talk.conversation.borrow_mut().stop();
+            // What had come of an answer is kept with the rest.
+            self.keep_conversation(&talk);
         }
         self.pages.begin();
         self.step_aside(false);
-        self.following.take();
-        self.thread.take();
-        *keeps::lock(&self.teams.talks) = navi_core::ai::team::Talks::default();
-        self.conversation.borrow_mut().clear();
-        self.exchanges.clear();
-        self.window.set_phase(Phase::Rest);
+        let new = Rc::new(Talk::default());
+        // The next one is about the same project, until the person leaves it.
+        new.project.replace(talk.project.borrow().clone());
+        self.open_talk(&new);
     }
 }
 

@@ -124,6 +124,7 @@ async fn errors_say_what_to_do() {
         ("429 Too Many Requests", WHY, ChatError::Busy),
         ("503 Service Unavailable", "fora", ChatError::ProviderDown(Provider::OpenAi)),
         ("400 Bad Request", "{\"error\":{\"message\":\"API_KEY_INVALID\"}}", ChatError::BadKey(Provider::OpenAi)),
+        ("400 Bad Request", "{\"error\":\"Incorrect API key provided\"}", ChatError::BadKey(Provider::OpenAi)),
         ("422 Unprocessable Entity", WHY, ChatError::Other("OpenAI respondeu com erro 422: porque \"sim\"".into())),
     ];
     for (status, body, expected) in cases {
@@ -162,11 +163,17 @@ async fn lists_the_models_of_the_provider() {
 #[tokio::test]
 #[ignore = "it goes to the providers"]
 async fn the_real_providers_are_where_they_should_be() {
-    for provider in [Provider::Claude, Provider::OpenAi, Provider::Gemini] {
+    let all = Provider::ALL.into_iter().filter(|provider| provider.needs_key()).map(|provider| async move {
         let light = provider.pair(&[]).expect("known models").light;
         let target = Target { provider, model: light, key: Some("sk-nao-e-uma-chave".into()), ..Target::default() };
-        let (ending, _) = ask(&target).await;
-        assert_eq!(ending, Err(ChatError::BadKey(provider)), "asking");
-        assert_eq!(target.models().await, Err(ChatError::BadKey(provider)), "the list of models");
+        ((ask(&target).await).0, target.models().await, provider)
+    });
+    let mut wrong = Vec::new();
+    for (asked, listed, provider) in futures::future::join_all(all).await {
+        let refused = ChatError::BadKey(provider);
+        if asked.as_ref() != Err(&refused) || listed.as_ref() != Err(&refused) {
+            wrong.push(format!("{provider:?}: asking {asked:?}, listing {listed:?}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
