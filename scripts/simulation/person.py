@@ -550,7 +550,10 @@ def licencas():
 
 @cena("21. Esquecido, ele dorme no canto dele")
 def dorme():
-    aperta("esc")
+    for _ in range(3):
+        if mascote().Exists(1, 0.2):
+            break
+        aperta("esc")
     anda(700, 200)
     assert mascote().Exists(6, 0.2), "o mascote nao apareceu"
     time.sleep(70)

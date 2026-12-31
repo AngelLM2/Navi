@@ -423,6 +423,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         studio.wait(300);
     }
     studio.picture(&folder.join("22-ajustes-equipe-rolada.png"))?;
+    ui.set_in_settings(false);
+    studio.wait(100);
+    ui.set_in_settings(true);
+    studio.picture(&folder.join("22-ajustes-equipe-reaberta.png"))?;
 
     ui.set_settings_tab(2);
     ui.set_pet(PetView { on_top: true, size: 1, sleeps: 1, talks: true, can_start: true, ..PetView::default() });

@@ -690,6 +690,11 @@ export component AppWindow inherits Window {
                 changed shown-tab => {
                     self.content-y = 0px;
                 }
+                // And so do the settings: the tabs are up there.
+                property <bool> opened: root.in-settings;
+                changed opened => {
+                    self.content-y = 0px;
+                }
                 bar-end: 26px;
                 settings-page := SettingsPage {
                     width: parent.width;
