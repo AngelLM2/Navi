@@ -508,7 +508,6 @@ impl App {
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: wanted });
         // Larger, it could go out of the screen from where it is.
         if self.corner.dragged.get() {
-            self.resize(self.window.get_wanted_height());
             self.bring_inside();
         } else {
             window.with_winit_window(|window| self.settle(window));
@@ -518,14 +517,19 @@ impl App {
     /// Where the person dragged it to, or as near as it is whole on the screen.
     fn bring_inside(&self) {
         let scale = self.window.window().scale_factor();
-        let [wide, high] = [WIDTH, self.window.get_wanted_height()].map(|side| (side * scale).round() as i32);
+        let size = || [WIDTH, self.window.get_wanted_height()].map(|side| (side * scale).round() as i32);
         self.window.window().with_winit_window(|window| {
             let Ok(at) = window.outer_position() else { return };
+            let [wide, high] = size();
             let Some(place) = desktop::place_at(window, Some([at.x + wide / 2, at.y + high / 2])) else { return };
+            // Larger, less of it fits: what does not is scrolled to.
+            self.window.set_room((place.height as f32 / scale - 2.0 * GAP).min(TALLEST));
+            let [wide, high] = size();
             let left = at.x.min(place.right - wide).max(place.left);
             let top = at.y.min(place.top + place.height - high).max(place.top);
             window.set_outer_position(winit::dpi::PhysicalPosition::new(left, top));
         });
+        self.resize(self.window.get_wanted_height());
     }
 
     fn listen_to_sizes(self: &Rc<Self>, mut sizes: mpsc::UnboundedReceiver<Size>) {

@@ -41,8 +41,8 @@ pub(super) struct Aloud {
     voices: RefCell<Vec<VoiceInfo>>,
     /// Where it is, while it reads.
     now: RefCell<Option<Now>>,
-    /// Where the person dragged the bar to, by its lower left corner: it stays there while Navi is open.
-    dragged: Cell<Option<[i32; 2]>>,
+    /// Where the person dragged the bar to: it stays there while Navi is open.
+    dragged: Cell<Option<Area>>,
     moving: Timer,
     /// It was reading when the person began to speak, and waits for what they say.
     hushed: Cell<bool>,
@@ -141,6 +141,22 @@ pub(super) fn order(said: &str, reading: bool) -> Option<Order> {
         "voltar",
     ];
     sizes.iter().find(|(asks, _)| fits(asks, SHOWN)).map(|(_, size)| Order::Zoom(*size))
+}
+
+/// In a project, “aumenta a fonte” and “leia o texto” are about what is made there. Aloud is what is for the
+/// person, or what they see.
+fn is_of_the_project(order: Order, said: &str) -> bool {
+    const ALOUD: &[&str] = &["mim", "alta", "comigo", "tela", "janela"];
+    match order {
+        Order::Read => !plain(said).split_whitespace().any(|word| ALOUD.contains(&word)),
+        Order::Step(_) => false,
+        Order::Zoom(_) => true,
+    }
+}
+
+/// On the edge of two screens, it is where its middle is.
+fn middle_of(area: &Area) -> [i32; 2] {
+    [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)]
 }
 
 /// What is left of what was said without these words, if they are there.
@@ -349,8 +365,7 @@ impl App {
         let Some(order) = order(asked, self.aloud.is_reading()).filter(|_| self.aloud.reader.is_some()) else {
             return false;
         };
-        // In a project “aumenta a fonte” is about what is made there.
-        if self.talk().project.borrow().is_some() && !matches!(order, Order::Step(_)) {
+        if self.talk().project.borrow().is_some() && is_of_the_project(order, asked) {
             return false;
         }
         let was_hushed = self.aloud.hushed.replace(false);
@@ -467,8 +482,7 @@ impl App {
         };
         marks.place([over.left, over.top], [over.width(), over.height()]);
         marks.show();
-        let middle = [i32::midpoint(over.left, over.right), i32::midpoint(over.top, over.bottom)];
-        let scale = self.screen_at(Some(middle)).map_or(1.0, |screen| screen.scale);
+        let scale = self.screen_at(Some(middle_of(&over))).map_or(1.0, |screen| screen.scale);
         let mark = |area: &Area| MarkView {
             x: (area.left - over.left) as f32 / scale,
             y: (area.top - over.top) as f32 / scale,
@@ -509,8 +523,9 @@ impl App {
     /// While it is dragged, and only then, where it goes is where it stays.
     fn bar_moved(&self, [left, top]: [i32; 2]) {
         if self.aloud.moving.running() {
-            let high = self.aloud.bar.window.window().size().height as i32;
-            self.aloud.dragged.set(Some([left, top + high]));
+            let size = self.aloud.bar.window.window().size();
+            let (right, bottom) = (left + size.width as i32, top + size.height as i32);
+            self.aloud.dragged.set(Some(Area { left, top, right, bottom }));
             self.aloud.moving.start(TimerMode::SingleShot, STOPPED_MOVING, || {});
         }
     }
@@ -522,16 +537,14 @@ impl App {
         }
         let bar = &self.aloud.bar;
         let reads_at = self.aloud.now.borrow().as_ref().and_then(|now| now.view);
-        let reads_at =
-            reads_at.map(|view| [i32::midpoint(view.left, view.right), i32::midpoint(view.top, view.bottom)]);
         let dragged = self.aloud.dragged.get();
-        let Some(screen) = self.screen_at(dragged.or(reads_at)) else { return };
+        let Some(screen) = self.screen_at(dragged.or(reads_at).as_ref().map(middle_of)) else { return };
         let (wide, high) = (bar.window.get_wanted_width(), bar.window.get_wanted_height());
         let [wide, high, foot] = [wide, high, FROM_THE_FOOT].map(|side| (side * screen.scale).round() as i32);
         let bottom = screen.top + screen.height;
         let corner = match dragged {
             // Where the person dragged it to, it stays, with its foot where it was, and whole on the screen.
-            Some([left, floor]) => {
+            Some(Area { left, bottom: floor, .. }) => {
                 [left.min(screen.right - wide).max(screen.left), (floor - high).min(bottom - high).max(screen.top)]
             }
             None => [i32::midpoint(screen.left, screen.right) - wide / 2, bottom - high - foot],
@@ -619,6 +632,20 @@ mod tests {
         ] {
             assert_eq!(order(said, false), Some(Order::Zoom(size)), "{said}");
         }
+    }
+
+    #[test]
+    fn in_a_project_what_is_made_there_is_for_its_ai() {
+        for said in ["leia o texto", "lê isso", "lê o documento", "aumenta a fonte", "diminui a letra"] {
+            let order = order(said, false).expect("an order");
+            assert!(is_of_the_project(order, said), "{said}");
+        }
+        for said in ["lê para mim", "lê o texto em voz alta", "Lê comigo.", "lê a tela"] {
+            let order = order(said, false).expect("an order");
+            assert!(!is_of_the_project(order, said), "{said}");
+        }
+        let slower = order("mais devagar", true).expect("an order");
+        assert!(!is_of_the_project(slower, "mais devagar"), "it is about the voice that speaks now");
     }
 
     #[test]

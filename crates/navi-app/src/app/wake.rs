@@ -338,9 +338,10 @@ impl App {
     pub(super) fn tell_the_person(self: &Rc<Self>, what: &str) {
         self.window.set_notice(what.into());
         let window = self.window.window();
+        let is_seen = window.is_visible() && !window.is_minimized() && (self.window.get_on_top() || self.is_in_front());
         if self.is_a_pet_now() {
             self.balloon(what, false);
-        } else if !window.is_visible() || window.is_minimized() {
+        } else if !is_seen {
             self.come_to_front();
         }
     }

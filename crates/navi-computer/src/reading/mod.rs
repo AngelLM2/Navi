@@ -456,6 +456,8 @@ struct Reading {
     left: Option<usize>,
     /// Where the sentence begins, in sight or not.
     first_line: Option<Area>,
+    /// How much of the page was above the window.
+    above: Option<i32>,
     view: Option<Area>,
     /// What is marked.
     lines: Vec<Area>,
@@ -501,6 +503,7 @@ impl Reading {
             paused: false,
             left: paragraphs,
             first_line: None,
+            above: None,
             view: None,
             lines: Vec::new(),
             word_area: None,
@@ -697,14 +700,18 @@ impl Reading {
             self.lines.clear();
             self.word_area = None;
             self.first_line = None;
+            self.above = None;
             self.view = None;
             return;
         };
         let word = self.page.place(&self.word).and_then(|word| word.lines.first().copied());
         self.first_line = place.lines.first().copied();
-        // A pixel or two is only rounding. Out of sight, some programs do not say where they are at all.
+        // A pixel or two is only rounding. Out of sight, some programs do not say where a line is, and only the
+        // page tells that the person is still scrolling.
+        let is_far = |now: i32, before: i32| (now - before).abs() > 3;
+        let scrolled = self.above.replace(place.above).is_some_and(|above| is_far(place.above, above));
         let went_elsewhere =
-            before.is_some_and(|before| self.first_line.is_none_or(|first| (first.top - before.top).abs() > 3));
+            scrolled || before.is_some_and(|before| self.first_line.is_none_or(|first| is_far(first.top, before.top)));
         if went_elsewhere && self.ours_until.is_none_or(|until| now >= until) {
             self.theirs_until = Some(now + THEIRS);
         }
@@ -962,7 +969,10 @@ mod tests {
         /// The second way is the one that works.
         fn bring(&mut self, letters: &Range<usize>, time: usize) -> bool {
             self.brought.set(self.brought.get() + 1);
+            // A program knows where its own words are, even if it does not say.
+            let hides = std::mem::take(&mut self.hides);
             let line = self.place(letters).expect("a place").lines[0];
+            self.hides = hides;
             if time == 1 {
                 self.top.set(self.top.get() + line.top);
             }
@@ -1147,6 +1157,14 @@ mod tests {
         top.set(700);
         desk.wait(4000);
         assert_eq!((top.get(), brought.get()), (700, 0), "it is not pulled back");
+        // Not even when they go on scrolling for longer than it waits.
+        for turn in 1..=20 {
+            top.set(700 + 10 * turn);
+            desk.wait(500);
+            assert_eq!((top.get(), brought.get()), (700 + 10 * turn, 0), "in the {turn}th turn");
+        }
+        desk.wait(8000);
+        assert!(brought.get() > 0 && top.get() < 100, "and then it shows where it is: {}", top.get());
     }
 
     #[test]

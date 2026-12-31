@@ -23,8 +23,11 @@ struct Room {
     /// Where the person will have pressed the mouse, each time it is asked.
     presses: Vec<Option<(i32, i32)>>,
     program: &'static str,
+    title: &'static str,
     magnified: f32,
     slow: bool,
+    /// After it waits this many times, they press the second element, and it goes away at once.
+    clicks_after: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -51,8 +54,8 @@ impl FakeHands {
 
 impl Hands for FakeHands {
     fn window(&mut self) -> Result<WindowInfo, String> {
-        let Room { window: (id, process), program: app, .. } = *self.room();
-        Ok(WindowInfo { id, title: "Nota".into(), app: app.into(), process })
+        let Room { window: (id, process), program: app, title, .. } = *self.room();
+        Ok(WindowInfo { id, title: title.into(), app: app.into(), process })
     }
     fn windows(&mut self) -> Result<Vec<WindowInfo>, String> {
         let window = |id, title: &str, app: &str| WindowInfo { id, title: title.into(), app: app.into(), process: 1 };
@@ -142,7 +145,16 @@ impl Hands for FakeHands {
         std::mem::take(&mut self.room().escape)
     }
     fn wait(&mut self, milliseconds: u64) {
-        if self.room().slow {
+        let mut room = self.room();
+        room.clicks_after = room.clicks_after.and_then(|left| left.checked_sub(1));
+        if room.clicks_after == Some(0)
+            && let Some(place) = room.place.take()
+        {
+            room.presses = vec![Some((place.left, place.top))];
+        }
+        let slow = room.slow;
+        drop(room);
+        if slow {
             std::thread::sleep(std::time::Duration::from_millis(milliseconds));
         }
     }
@@ -167,8 +179,10 @@ fn computer() -> (Computer, FakeHands) {
         place: Some(Area { left: 100, top: 100, right: 180, bottom: 130 }),
         presses: Vec::new(),
         program: "notepad",
+        title: "Nota",
         magnified: 1.0,
         slow: false,
+        clicks_after: None,
     };
     let hands = FakeHands(Arc::new(Mutex::new(room)));
     let theirs = hands.clone();
@@ -368,6 +382,15 @@ async fn it_shows_where_to_click_and_waits_for_them() {
     assert_eq!(pointed.try_recv(), Ok(None), "and the mark goes away");
     assert!(hands.done().is_empty(), "it did nothing itself");
 
+    // What they press turns into something else at once, whenever that is.
+    let place = hands.room().place;
+    for after in 1..=11 {
+        (hands.room().place, hands.room().clicks_after) = (place, Some(after));
+        let output = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 5})).await;
+        assert!(output.text.contains("clicked"), "{after}: {}", output.text);
+    }
+    hands.room().place = place;
+
     // Nobody presses anything.
     let output = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 5})).await;
     assert!(output.text.contains("have not clicked"), "{}", output.text);
@@ -390,21 +413,30 @@ async fn what_the_person_asks_does_not_wait_for_what_only_waits() {
     let (computer, hands) = computer();
     // Real time, as a person takes.
     hands.room().slow = true;
-    // Asked while it points, or before it had even begun.
-    for after in [300, 0] {
-        let pointing = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 60}));
-        let asking = async {
-            tokio::time::sleep(std::time::Duration::from_millis(after)).await;
-            computer.context().await
-        };
-        let began = std::time::Instant::now();
-        let (pointed, context) = tokio::join!(pointing, asking);
-        assert!(began.elapsed() < std::time::Duration::from_secs(3), "{:?}", began.elapsed());
-        assert!(pointed.text.contains("something else") && context.is_some());
+    let place = hands.room().place;
+    let until = json!({"until": "Relatório pronto", "seconds": 1.5});
+    // Asked while it waits, or before it had even begun: it is done at once, and the other goes on waiting.
+    for after in [150, 0] {
+        for (tool, arguments, end) in [
+            ("point_at", json!({"name": "Próximo", "say": "Ali"}), "clicked there"),
+            ("wait", until.clone(), "did not show up"),
+        ] {
+            (hands.room().place, hands.room().clicks_after) = (place, Some(15));
+            let began = std::time::Instant::now();
+            let waiting = async { (call(&computer, tool, arguments).await, began.elapsed()) };
+            let asking = async {
+                tokio::time::sleep(std::time::Duration::from_millis(after)).await;
+                let context = computer.context().await;
+                (context, computer.zoom(Size::Larger, false, Some(1)).await, began.elapsed())
+            };
+            let ((waited, ended), (context, zoomed, answered)) = tokio::join!(waiting, asking);
+            assert!(context.is_some() && !zoomed.failed && answered < ended, "{answered:?} of {ended:?}");
+            assert!(waited.text.contains(end), "{}", waited.text);
+        }
     }
-    // And that was all that was waiting.
-    let pointed = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 1})).await;
-    assert!(!pointed.text.contains("something else"), "{}", pointed.text);
+    // What another AI wants meanwhile has its turn after that, and is not lost.
+    let (waited, read) = tokio::join!(call(&computer, "wait", until), call(&computer, "read_window", json!({})));
+    assert!(waited.failed && read.text.contains("Próximo"), "{}", read.text);
 }
 
 #[tokio::test]
@@ -433,9 +465,27 @@ async fn things_get_larger_in_the_way_of_each_program_and_back() {
     computer.zoom(Size::Normal, false, None).await;
     assert_eq!(hands.done(), ["keys [Ctrl, Letter('0')]"]);
 
-    hands.room().program = "WINWORD";
+    // Two pages of the same site are one size to a browser: what each was made larger does not tell how much.
+    (hands.room().program, hands.room().title) = ("chrome", "Lista - Loja");
+    let output = computer.zoom(Size::Larger, false, None).await;
+    assert!(!output.text.contains("Loja"), "nobody said that the model may know where they are: {}", output.text);
+    hands.room().title = "Sapato - Loja";
+    computer.zoom(Size::Larger, false, None).await;
+    hands.done();
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!(hands.done(), ["keys [Ctrl, Letter('0')]"]);
+    // And in another page, nobody knows how it was.
+    computer.zoom(Size::Larger, false, None).await;
+    hands.room().title = "Notícias";
+    hands.done();
+    computer.zoom(Size::Normal, false, None).await;
+    assert_eq!(hands.done(), ["keys [Ctrl, Letter('0')]"]);
+
+    // A document that got a name is the same one.
+    (hands.room().program, hands.room().title) = ("WINWORD", "Documento1 - Word");
     hands.room().window = (2, 2);
     computer.zoom(Size::Larger, false, Some(3)).await;
+    hands.room().title = "Carta - Word";
     computer.zoom(Size::Normal, false, None).await;
     assert_eq!(hands.done(), ["wheel true", "wheel true", "wheel true", "wheel false", "wheel false", "wheel false"]);
 

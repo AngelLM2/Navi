@@ -1,9 +1,8 @@
 //! One job at a time, with whatever hands there are.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 
 use base64::Engine as _;
 use image::RgbaImage;
@@ -32,17 +31,39 @@ const BITE: usize = 20;
 const AROUND: i32 = 8;
 const PASSWORD: &str = "this is a password field: only the person types there. Ask them to";
 
+/// What there is to do, one thing after the other. Only what the person asks for themselves does not wait for
+/// something that just waits.
+struct Line {
+    inbox: mpsc::Receiver<Job>,
+    /// It came while something waited, and its turn comes after that.
+    later: VecDeque<Job>,
+}
+
+impl Line {
+    fn next(&mut self) -> Option<Job> {
+        self.later.pop_front().or_else(|| self.inbox.recv().ok())
+    }
+
+    /// Nothing that changes what the one who waits knows of the window.
+    fn of_the_person(&mut self) -> Option<Job> {
+        while let Ok(job) = self.inbox.try_recv() {
+            if matches!(job, Job::Context(_) | Job::Zoom { .. }) {
+                return Some(job);
+            }
+            self.later.push_back(job);
+        }
+        None
+    }
+}
+
 pub(crate) fn work<H: Hands>(
-    inbox: &mpsc::Receiver<Job>,
+    inbox: mpsc::Receiver<Job>,
     hands: Result<H, String>,
     point: UnboundedSender<Option<Pointed>>,
-    in_line: Arc<AtomicUsize>,
 ) {
-    let mut desk = hands.map(|hands| Desk::new(hands, point, in_line.clone()));
-    while let Ok(job) = inbox.recv() {
-        if matches!(job, Job::Context(_) | Job::Zoom { .. }) {
-            in_line.fetch_sub(1, Ordering::Relaxed);
-        }
+    let mut line = Line { inbox, later: VecDeque::new() };
+    let mut desk = hands.map(|hands| Desk::new(hands, point));
+    while let Some(job) = line.next() {
         // Whoever asked may have given up: then nobody gets the answer.
         match (job, &mut desk) {
             (Job::Begin, Ok(desk)) => desk.begin(),
@@ -50,7 +71,7 @@ pub(crate) fn work<H: Hands>(
             (Job::Call { name, arguments, answer }, Ok(desk)) => {
                 // Stopped while it waited for its turn: it is not done any more.
                 if !answer.is_closed() {
-                    let output = desk.call(&name, &arguments, &|| answer.is_closed());
+                    let output = desk.call(&name, &arguments, &|| answer.is_closed(), &mut line);
                     let _ = answer.send(output);
                 }
             }
@@ -70,9 +91,6 @@ pub(crate) fn work<H: Hands>(
             (Job::Danger { answer, .. }, Err(_)) => {
                 let _ = answer.send(None);
             }
-            (Job::Context(answer), Ok(desk)) => {
-                let _ = answer.send(desk.context());
-            }
             (Job::Context(answer), Err(_)) => {
                 let _ = answer.send(None);
             }
@@ -85,9 +103,7 @@ pub(crate) fn work<H: Hands>(
             (Job::Open(what, answer), Ok(desk)) => {
                 let _ = answer.send(desk.open(&what).unwrap_or_else(ToolOutput::failure));
             }
-            (Job::Zoom { to, whole_screen, times, answer }, Ok(desk)) => {
-                let _ = answer.send(desk.zoom(to, whole_screen, times).unwrap_or_else(ToolOutput::failure));
-            }
+            (job @ (Job::Context(_) | Job::Zoom { .. }), Ok(desk)) => desk.do_for_the_person(job),
         }
     }
 }
@@ -141,11 +157,16 @@ struct Desk<H> {
     /// The person pressed Esc since the question was asked.
     stopped: bool,
     point: UnboundedSender<Option<Pointed>>,
-    /// How many things the person asked for that wait for this one to end.
-    in_line: Arc<AtomicUsize>,
-    /// How many steps larger (or smaller) than it was each window is, with what it shows: the way back. A
-    /// browser keeps a size for each site.
-    resized: HashMap<(isize, String), i32>,
+    /// Each window that was made larger or smaller here: the way back.
+    resized: HashMap<isize, Resized>,
+}
+
+struct Resized {
+    /// How many steps larger than it was; fewer than none if it is smaller.
+    steps: i32,
+    /// The page they are of. A browser has a size for each site, and in another page they may be too many, or
+    /// too few; nothing when they are of more than one.
+    page: Option<String>,
 }
 
 enum Target {
@@ -158,7 +179,7 @@ fn acts(name: &str) -> bool {
 }
 
 impl<H: Hands> Desk<H> {
-    fn new(hands: H, point: UnboundedSender<Option<Pointed>>, in_line: Arc<AtomicUsize>) -> Self {
+    fn new(hands: H, point: UnboundedSender<Option<Pointed>>) -> Self {
         Self {
             hands,
             elements: Vec::new(),
@@ -168,7 +189,6 @@ impl<H: Hands> Desk<H> {
             renumbered: false,
             stopped: false,
             point,
-            in_line,
             resized: HashMap::new(),
         }
     }
@@ -217,7 +237,25 @@ impl<H: Hands> Desk<H> {
         }
     }
 
-    fn call(&mut self, name: &str, arguments: &Map<String, Value>, given_up: &dyn Fn() -> bool) -> ToolOutput {
+    fn do_for_the_person(&mut self, job: Job) {
+        match job {
+            Job::Context(answer) => {
+                let _ = answer.send(self.context());
+            }
+            Job::Zoom { to, whole_screen, times, answer } => {
+                let _ = answer.send(self.zoom(to, whole_screen, times).unwrap_or_else(ToolOutput::failure));
+            }
+            _ => {}
+        }
+    }
+
+    fn call(
+        &mut self,
+        name: &str,
+        arguments: &Map<String, Value>,
+        given_up: &dyn Fn() -> bool,
+        line: &mut Line,
+    ) -> ToolOutput {
         let judged = self.judged.take();
         // An Esc while the person was being asked was about something else: they said yes after it.
         self.hands.stopped();
@@ -225,7 +263,7 @@ impl<H: Hands> Desk<H> {
             return stopped();
         }
         let done = match self.check(name, arguments, judged) {
-            Ok(()) => self.do_it(name, arguments, given_up),
+            Ok(()) => self.do_it(name, arguments, given_up, line),
             Err(why) => Err(Halt::Why(why)),
         };
         match done {
@@ -293,6 +331,7 @@ impl<H: Hands> Desk<H> {
         name: &str,
         arguments: &Map<String, Value>,
         given_up: &dyn Fn() -> bool,
+        line: &mut Line,
     ) -> Result<ToolOutput, Halt> {
         let done = |text: &str| Ok(ToolOutput::text(text));
         match name {
@@ -312,10 +351,8 @@ impl<H: Hands> Desk<H> {
                     if given_up() || self.hands.stopped() {
                         return Err(Halt::Stopped);
                     }
-                    if self.in_line.load(Ordering::Relaxed) > 0 {
-                        return done(
-                            "Waited less: the person asked for something else. Wait again if it is still needed.",
-                        );
+                    while let Some(job) = line.of_the_person() {
+                        self.do_for_the_person(job);
                     }
                     if let Some(until) = until.as_ref().filter(|_| tenth % 5 == 0) {
                         self.renumbered = true;
@@ -419,7 +456,7 @@ impl<H: Hands> Desk<H> {
                 let target = self.target(arguments)?.ok_or("say which element, or x and y")?;
                 let say = text(arguments, "say")?.to_owned();
                 let seconds = arguments.get("seconds").and_then(Value::as_f64).unwrap_or(60.0).clamp(5.0, 150.0);
-                let how = self.show(&target, &say, seconds, given_up);
+                let how = self.show(&target, &say, seconds, given_up, line);
                 // Whatever came of it, the mark goes away. Without a window to show it, nobody saw it.
                 let _ = self.point.send(None);
                 done(how?)
@@ -435,6 +472,7 @@ impl<H: Hands> Desk<H> {
         say: &str,
         seconds: f64,
         given_up: &dyn Fn() -> bool,
+        line: &mut Line,
     ) -> Result<&'static str, Halt> {
         let window = self.hands.window()?.id;
         let mut shown = None;
@@ -444,31 +482,37 @@ impl<H: Hands> Desk<H> {
             if given_up() || self.hands.stopped() {
                 return Err(Halt::Stopped);
             }
-            if self.in_line.load(Ordering::Relaxed) > 0 {
-                return Ok("They asked for something else meanwhile, and the mark is gone. Point again if they go on.");
+            // Made larger meanwhile, it is found again where it went.
+            while let Some(job) = line.of_the_person() {
+                self.do_for_the_person(job);
             }
             // The window may be moved, or what is in it.
+            let mut changed = None;
             if tenth % 5 == 0 {
-                let Some(area) = self.where_is(target) else {
-                    return if shown.is_none() {
-                        Err("it is out of sight: scroll to it and read_window again".into())
-                    } else {
-                        Ok("It is not there any more: maybe they did it. Look again.")
-                    };
-                };
-                if shown != Some(area) {
-                    shown = Some(area);
-                    let _ = self.point.send(Some(Pointed { area, say: say.to_owned() }));
+                match self.where_is(target) {
+                    Some(area) if shown == Some(area) => {}
+                    Some(area) => {
+                        shown = Some(area);
+                        let _ = self.point.send(Some(Pointed { area, say: say.to_owned() }));
+                    }
+                    None if shown.is_none() => {
+                        return Err("it is out of sight: scroll to it and read_window again".into());
+                    }
+                    None => changed = Some("It is not there any more: maybe they did it. Look again."),
                 }
             }
+            if tenth % 5 == 4 && !self.hands.is_there(window) && self.hands.window()?.id != window {
+                changed = Some("Another window is in front now: maybe they did it. Look again.");
+            }
+            // Asked after what changed: it often changes because they pressed it.
             if let (Some(area), Some((x, y))) = (shown, self.hands.pressed())
                 && area.holds(x, y, AROUND)
             {
                 self.hands.wait(SETTLE);
                 return Ok("The person clicked there. Look again before the next step.");
             }
-            if tenth % 5 == 4 && !self.hands.is_there(window) && self.hands.window()?.id != window {
-                return Ok("Another window is in front now: maybe they did it. Look again.");
+            if let Some(changed) = changed {
+                return Ok(changed);
             }
             self.hands.wait(100);
         }
@@ -491,20 +535,20 @@ impl<H: Hands> Desk<H> {
     fn zoom(&mut self, to: Size, whole_screen: bool, times: Option<u32>) -> Result<ToolOutput, String> {
         let window = self.hands.window()?;
         let way = if whole_screen { Way::Screen } else { way_of(&window.app) };
-        let of = (window.id, window.title.clone());
-        let steps = self.resized.get(&of).copied().unwrap_or(0);
+        // The name of a document changes when it is saved, and it is the same document.
+        let page = if is_a_browser(&window.app) { window.title } else { String::new() };
         if to == Size::Normal {
             // First what was changed here, back by the same steps: the person may like it at 125%, and may have
             // the Magnifier on for themselves.
-            if steps != 0 && !whole_screen {
-                self.resize(way, steps < 0, steps.unsigned_abs())?;
-                self.resized.remove(&of);
-            } else if self.hands.magnified() > 1.0 {
-                self.hands.magnify(Size::Normal)?;
-            } else if way == Way::Keys {
-                self.hands.keys(&[Key::Ctrl, Key::Letter('0')])?;
-                // A browser does it for the whole site, and what it shows may be another page of it.
-                self.resized.retain(|(id, _), _| *id != window.id);
+            match if whole_screen { None } else { self.resized.remove(&window.id) } {
+                Some(Resized { steps, page: Some(of) }) if of == page => {
+                    self.resize(way, steps < 0, steps.unsigned_abs())?;
+                }
+                None if self.hands.magnified() > 1.0 => {
+                    self.hands.magnify(Size::Normal)?;
+                }
+                _ if way == Way::Keys => self.hands.keys(&[Key::Ctrl, Key::Letter('0')])?,
+                _ => {}
             }
             return Ok(ToolOutput::text("It is back to its normal size."));
         }
@@ -527,10 +571,16 @@ impl<H: Hands> Desk<H> {
         let count = times.unwrap_or(2).clamp(1, 10);
         self.resize(way, larger, count)?;
         let change = i32::try_from(count).unwrap_or(1) * if larger { 1 } else { -1 };
-        self.resized.insert(of, steps + change);
+        let was = self.resized.entry(window.id).or_insert_with(|| Resized { steps: 0, page: Some(page.clone()) });
+        was.steps += change;
+        if was.page.as_ref() != Some(&page) {
+            was.page = None;
+        } else if was.steps == 0 {
+            self.resized.remove(&window.id);
+        }
+        // Not what the window is called: the person did not say that the model may see it.
         Ok(ToolOutput::text(format!(
-            "What “{}” shows is {} now, by {count} steps. If they want more, ask for more; “normal” goes back.",
-            window.title,
+            "What the window shows is {} now, by {count} steps. If they want more, ask for more; “normal” goes back.",
             if larger { "larger" } else { "smaller" }
         )))
     }
@@ -694,18 +744,14 @@ enum Way {
     Screen,
 }
 
+fn is_a_browser(app: &str) -> bool {
+    const BROWSERS: &[&str] =
+        &["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "thorium", "librewolf", "zen"];
+    BROWSERS.contains(&app.to_lowercase().as_str())
+}
+
 fn way_of(app: &str) -> Way {
     const KEYS: &[&str] = &[
-        "chrome",
-        "msedge",
-        "firefox",
-        "brave",
-        "opera",
-        "vivaldi",
-        "arc",
-        "thorium",
-        "librewolf",
-        "zen",
         "code",
         "cursor",
         "windsurf",
@@ -727,7 +773,7 @@ fn way_of(app: &str) -> Way {
     ];
     const WHEEL: &[&str] = &["winword", "excel", "powerpnt", "outlook", "soffice", "soffice.bin", "explorer"];
     let app = app.to_lowercase();
-    if KEYS.contains(&app.as_str()) {
+    if is_a_browser(&app) || KEYS.contains(&app.as_str()) {
         Way::Keys
     } else if WHEEL.contains(&app.as_str()) {
         Way::Wheel
