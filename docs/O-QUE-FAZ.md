@@ -94,6 +94,36 @@ aprende o que tem nome: arrastar, desenhar e jogos ficam de fora. Programas que 
 avisa. Se o site mudar o nome de um botão, ele diz que não achou; regravar leva o tempo de fazer a tarefa. Programas em outra
 língua têm outros nomes: quem aprende precisa do programa na mesma língua de quem ensinou. Uma aula vai até 80 passos.
 
+## Guarda contra golpe
+
+> Ainda não está na alpha.5: chega na próxima versão.
+
+<img src="imagens/golpe.png" width="640" alt="Uma página pede CPF e senha no endereço itau-seguranca. No canto, o mascote do Navi avisa que o endereço não é o oficial, com os botões Abrir o site oficial, Não avisar aqui e Fechar">
+
+O mascote fica quieto no canto e só fala quando o sinal é forte:
+
+| Quando | O que ele diz |
+|---|---|
+| o endereço imita um banco, uma loja, os Correios ou o governo, como `itau-seguro.xyz` | que não é o oficial, com um botão que abre o de verdade |
+| o endereço é só promessa, como `consulteseusvalores.lat` | que é o tipo de endereço que golpes usam, para não pôr CPF nem pagar |
+| um site mandou apertar `Windows+R` e colar algo, para “provar que não é um robô” | que aquilo baixa e roda um programa |
+| abriu o AnyDesk, o TeamViewer ou outro parecido | que outra pessoa pode mexer no computador, e de novo se você entrar no banco com ele aberto |
+
+Cada aviso some quando você sai dali, e tem **Não avisar aqui** (ou **Eu uso, não avisar**). Para ligar, desligar e desfazer o que
+você calou: Ajustes > Ferramentas > **Guarda contra golpe**. Ela vem ligada.
+
+**O que ela olha:** o endereço na barra do navegador e o título da janela. Nunca o que está na página, nem o que você digita. O que
+está copiado, só quando você abre o Executar ou um terminal. Tudo é comparado neste computador com uma lista de sites oficiais, sem
+IA. Os endereços não vão para ninguém e não ficam guardados, só os que você mandar calar.
+
+**Quanto pesa:** a guarda gasta cerca de 0,1% de um núcleo. Medido num Windows de verdade, com uma página bem pesada aberta, o Chrome
+e o Edge não gastaram nada a mais. No Firefox não muda nada numa página comum, mas numa muito cheia ele passou a gastar uns 60 MB e
+de 2 a 4% de um núcleo a mais: por isso lá ela só olha os sites se você ligar. Brave, Opera e Vivaldi não foram testados.
+
+**Até onde vai:** ela não pega todos, e **sem aviso não quer dizer seguro**. De 154 endereços de golpes reais, de um relatório de
+2026, reconheceu 40: os outros têm nomes que não dizem nada. Prefere calar a errar: do milhão de sites mais visitados do mundo,
+acusa 5. Só conhece golpes do Brasil, e não vê ligação, mensagem, e-mail nem celular.
+
 ## Perguntar e pesquisar
 
 - **Pesquisa na internet** com fontes, sem conta e sem chave. Com uma pergunta difícil, ele passa sozinho para um modelo mais
@@ -184,6 +214,7 @@ Ferramentas **MCP**: cole o endereço, o comando ou o JSON do servidor em Ajuste
 | O que ele lê em voz alta | para lugar nenhum |
 | As aulas | para lugar nenhum, a não ser que você mande. Das suas, a IA sabe só o nome e onde acontecem; das que você recebeu, só quantas são |
 | O que ele lembra de você e as suas regras | ficam guardados aqui, e vão junto das perguntas para a IA que você escolheu |
+| Os sites que você abre, para a guarda contra golpe | para lugar nenhum |
 | Conversas e rotinas guardadas | para lugar nenhum |
 | Chaves | ficam no Gerenciador de Credenciais do Windows, e só vão para a dona de cada uma |
 
@@ -192,5 +223,6 @@ Ferramentas **MCP**: cole o endereço, o comando ou o JSON do servidor em Ajuste
 - Não digita senha, cartão nem código, e não passa por “prove que não é um robô”.
 - Não entra nas suas contas por você.
 - Não fala as respostas sozinho.
+- Não garante que um site é seguro. A guarda avisa de alguns golpes, e não de todos.
 - Não substitui a sua conferência: uma IA erra. Olhe o valor, o prazo e o destinatário antes de mandar.
 - Não funciona fora do Windows.

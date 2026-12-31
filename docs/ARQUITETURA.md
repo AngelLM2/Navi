@@ -42,6 +42,8 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 | as aulas: o que é um passo, o arquivo `.aula`, o que é segredo, o que parece golpe | `navi-core/src/data/guides.rs` |
 | gravar uma aula, e levar alguém por ela | `navi-computer/src/guide/`: quem ensina em `record.rs`, quem aprende em `teach.rs`, o Windows em `windows/` |
 | a barra da aula, a revisão, mandar e receber | `navi-app/src/app/guide.rs`, `ui/guide.slint` (a barra) e `ui/guides.slint` (a página) |
+| a guarda contra golpe: que endereço, comando ou programa é suspeito | `navi-core/src/data/guard.rs`; os sites oficiais em `navi-core/base/oficiais.toml` |
+| olhar o que está na frente, e avisar | `navi-computer/src/guard/`; o balão em `navi-app/src/app/guard.rs` |
 | o “Ei, Navi” | `navi-voice/src/name.rs` (o som), `attention.rs` (quando), `call.rs` (as palavras) |
 | o mascote | `navi-app/src/app/pet.rs` e `ui/pet.slint`; as janelinhas que não tomam o teclado, em `aside.rs` |
 | os atalhos do teclado | `navi-app/src/hotkey.rs` |
@@ -119,6 +121,30 @@ Tudo que decide está em `record.rs` e `teach.rs`, sem Windows, com testes para 
 corta endereços, decide de novo o que é segredo pelo nome do campo e procura sinais de golpe no que o passo faz, não no que ele
 diz. Dois cliques num `.aula` abrem um segundo Navi, que passa o caminho ao primeiro (`abrir.txt`, na pasta dele) e sai.
 
+## O caminho de um aviso
+
+A guarda (`navi-computer/src/guard/mod.rs`) olha, a cada 0,7 s, que janela está na frente. Se é a mesma, com o mesmo título, para
+aí. Se mudou, pergunta uma coisa só:
+
+| Na frente | O que ela lê |
+|---|---|
+| um navegador | o que diz a barra de endereço, se ninguém está escrevendo nela |
+| o Executar (`Windows+R`) ou um terminal | o texto copiado |
+| outro programa | nada: basta o nome dele |
+
+Quem decide é `navi-core/src/data/guard.rs`, sem Windows e sem internet: compara o endereço com os sites oficiais
+(`oficiais.toml`) e com os domínios que o Banco Central conferiu (`verificados.txt`). Só um sinal forte vira aviso, e o endereço
+não é guardado. A exceção é o que a pessoa manda calar, que fica nos ajustes.
+
+**Não ande pela janela até a barra.** Um navegador feito do Chrome prepara a página inteira para quem não enxerga assim que
+alguém pergunta algo a ela, mesmo que seja só “você é uma página?”, para pular. Medido numa página pesada, isso custava 27% de um
+núcleo e 65 MB, para sempre. Por isso `guard/windows.rs` aponta para onde a barra costuma estar, sempre acima da página, e
+pergunta só ali: a diferença some. `tests/guard.rs` mede isso no Chrome e no Edge a cada mudança. No Firefox não há esse caminho: perguntar pela barra acorda o
+navegador inteiro (57 MB e 2 a 4% de um núcleo, na mesma página), e por isso lá a pessoa é quem liga.
+
+**Para afinar o que ela acusa**, rode contra uma lista grande de sites de verdade antes. Do milhão mais visitado (lista Tranco),
+ela acusa 5.
+
 ## O que fica guardado
 
 Ajustes em `%APPDATA%\Navi\config`; o resto em `%LOCALAPPDATA%\Navi\data`, em arquivos que dá para ler e apagar:
@@ -133,7 +159,8 @@ Navi junto com o computador, e abrir arquivos `.aula` com dois cliques (vale dep
 
 - `cargo test --workspace`: tudo que decide, com IA, mãos e programas de mentira. Eles falam o formato dos de verdade.
 - `.github/workflows/windows.yml`: o mesmo num Windows, mais o Bloco de Notas, um navegador, a leitura em voz alta no Chrome,
-  no Edge e no Firefox, uma aula gravada e dada neles, no Bloco de Notas e nos Ajustes, a voz e o `navi.exe` aberto.
+  no Edge e no Firefox, uma aula gravada e dada neles, no Bloco de Notas e nos Ajustes, a voz, a guarda contra golpe (se
+  vê, e quanto pesa) e o `navi.exe` aberto.
 - `crates/navi-voice/tests`: a voz e o chamado com áudios de verdade, quando você tem os áudios (o começo de cada arquivo diz
   como).
 - `scripts/simulation`: uma pessoa usando o `navi.exe` com teclado e mouse, em vídeo, numa tela comum e numa a 150%, como

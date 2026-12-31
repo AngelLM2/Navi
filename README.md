@@ -20,6 +20,8 @@ nos programas, lê em voz alta e mostra onde clicar. Grátis, de código aberto 
   tela deles, esperando em cada um. Sem IA, sem conta e sem ver senha
 - **Ajuda quando a tela atrapalha.** Lê a página com você, marca cada palavra, aumenta a letra e leva o mascote até o botão
   certo. É para quem enxerga pouco, para quem cansa de ler e para quem ainda está aprendendo
+- **Avisa quando parece golpe.** Se o site finge ser o seu banco, ou se vão fazer você colar um comando, o mascote fala na
+  hora. É conferido no seu computador, sem IA. Não pega todos (na próxima versão)
 - **A IA é a que você já tem.** Uma chave grátis do Gemini, o seu plano do Claude ou do ChatGPT, qualquer uma de 18 empresas
   ou uma no seu próprio computador. Quando o limite de uma acaba, outra continua
 - **Faz uma vez e repete.** Dê uma lista de clientes: ele cadastra o primeiro, aprende o caminho e faz os outros sem gastar
@@ -132,7 +134,7 @@ cargo run -p navi-app --example preview -- prints   # desenha as telas em PNG, s
 |---|---|
 | `crates/navi-app` | a janela, o mascote e as telas |
 | `crates/navi-core` | a IA, as ferramentas, os projetos, as permissões e o que fica guardado; não conhece janela nem Windows |
-| `crates/navi-computer` | ver e usar as janelas do Windows, ler em voz alta, gravar e dar aulas |
+| `crates/navi-computer` | ver e usar as janelas do Windows, ler em voz alta, gravar e dar aulas, a guarda contra golpe |
 | `crates/navi-browser` | usar sites no navegador da pessoa |
 | `crates/navi-voice` | microfone, transcrição e o “Ei, Navi” |
 | `scripts` | o que abre o Navi num Windows de verdade e confere, com vídeo |
