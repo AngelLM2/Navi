@@ -762,9 +762,15 @@ def le_comigo():
     ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
     assert barra.ButtonControl(Name="Pausar a leitura").Exists(4, 0.2), "o botao nao continuou"
     assert ctypes.windll.user32.GetForegroundWindow() == pagina().NativeWindowHandle, "o clique na barra tomou o teclado"
+    # O Esc e da voz enquanto ela fala. Depois volta a ser da pagina.
+    pagina().DocumentControl(AutomationId="RootWebArea").SetFocus()
     time.sleep(1.5)
     aperta("esc")
     ate(lambda: not a_vista("Navi, leitura") and not a_vista("Navi, marca-texto"), 5, "Esc nao parou")
+    assert "(Esc)" not in pagina().Name, "o Esc da leitura chegou na pagina"
+    aperta("esc")
+    ate(lambda: "(Esc)" in pagina().Name, 4, "o Esc nao voltou para a pagina")
+    time.sleep(1.6)
 
 
 @cena("25. “Aumenta isso”, e “volta ao normal”, sem IA nenhuma")
@@ -792,6 +798,10 @@ def aumenta():
     assert caixa.left >= 0 and caixa.top >= 0 and caixa.right <= 1440 and caixa.bottom <= 900, f"saiu da tela: {caixa}"
     time.sleep(1.5)
     print_da_tela("25-navi-grande")
+    caixa = navi().BoundingRectangle
+    assert abs(caixa.width() - largura * 1.3) < 6, f"ele encolheu de novo: {caixa}"
+    fecha = controle("Fechar ajustes").BoundingRectangle
+    assert caixa.left < fecha.left and fecha.right < caixa.right, f"o conteudo nao cabe na janela: {fecha} em {caixa}"
     rola_ate("Como o Windows")
     clica("Como o Windows", None)
     ate(lambda: abs(navi().BoundingRectangle.width() - largura) < 6, 6, lambda: f"ele nao voltou: {navi().BoundingRectangle}")

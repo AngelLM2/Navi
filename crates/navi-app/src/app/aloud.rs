@@ -161,6 +161,7 @@ impl App {
         bar.on_stop(step(Step::Stop));
         bar.on_drag(self.then(|app| {
             app.aloud.moving.start(TimerMode::SingleShot, HELD, || {});
+            app.aloud.bar.is_held();
             app.aloud.bar.window.window().with_winit_window(|window| window.drag_window());
         }));
         self.aloud.bar.on_moved(self.with(|app, to: [i32; 2]| app.bar_moved(to)));

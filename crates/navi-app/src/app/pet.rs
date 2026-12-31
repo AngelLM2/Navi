@@ -516,6 +516,7 @@ impl App {
         self.corner.window.set_balloon(SharedString::new());
         let Some(from) = self.corner.visiting.get() else {
             // It had not even left.
+            self.corner.flying.stop();
             self.corner.window.set_mood(self.corner.mood.get());
             if self.corner.came_out.replace(false) {
                 self.hide_pet();

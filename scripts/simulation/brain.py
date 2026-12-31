@@ -13,6 +13,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LEVE, FORTE = "gemini-3.5-flash-lite", "gemini-helium"
 ESCRITORIO = "http://127.0.0.1:8765/escritorio/v1"  # outra IA, que fala a lingua da API da OpenAI
+# Um Esc que chega na pagina aparece no titulo dela por um instante.
+CONTA_ESC = """<script>addEventListener("keydown", tecla => {
+  if (tecla.key !== "Escape") return
+  const titulo = "A feira de sábado"
+  document.title = titulo + " (Esc)"
+  setTimeout(() => { document.title = titulo }, 1500)
+})</script>"""
 FEIRA = pathlib.Path(__file__).parents[2] / "crates" / "navi-computer" / "tests" / "feira.html"  # a pagina que ela le
 acabou = set()  # os modelos que passaram do limite gratis
 visto = []  # o que chegou, para o relatorio
@@ -164,7 +171,7 @@ class Porta(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/feira":
-            return self.manda(200, "text/html; charset=utf-8", FEIRA.read_text(encoding="utf-8"))
+            return self.manda(200, "text/html; charset=utf-8", FEIRA.read_text(encoding="utf-8") + CONTA_ESC)
         if self.path.startswith("/escritorio/v1/models"):
             return self.manda(200, "application/json", json.dumps({"object": "list", "data": [{"id": "atendente-7b", "object": "model"}]}))
         nomes = ["gemini-2.5-flash-lite", LEVE, "gemini-3.8-flash", FORTE, "gemini-helium-live"]

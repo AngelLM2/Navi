@@ -390,15 +390,21 @@ async fn what_the_person_asks_does_not_wait_for_what_only_waits() {
     let (computer, hands) = computer();
     // Real time, as a person takes.
     hands.room().slow = true;
-    let pointing = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 60}));
-    let asking = async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        computer.context().await
-    };
-    let began = std::time::Instant::now();
-    let (pointed, context) = tokio::join!(pointing, asking);
-    assert!(began.elapsed() < std::time::Duration::from_secs(3), "{:?}", began.elapsed());
-    assert!(pointed.text.contains("something else") && context.is_some());
+    // Asked while it points, or before it had even begun.
+    for after in [300, 0] {
+        let pointing = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 60}));
+        let asking = async {
+            tokio::time::sleep(std::time::Duration::from_millis(after)).await;
+            computer.context().await
+        };
+        let began = std::time::Instant::now();
+        let (pointed, context) = tokio::join!(pointing, asking);
+        assert!(began.elapsed() < std::time::Duration::from_secs(3), "{:?}", began.elapsed());
+        assert!(pointed.text.contains("something else") && context.is_some());
+    }
+    // And that was all that was waiting.
+    let pointed = call(&computer, "point_at", json!({"name": "Próximo", "say": "Ali", "seconds": 1})).await;
+    assert!(!pointed.text.contains("something else"), "{}", pointed.text);
 }
 
 #[tokio::test]

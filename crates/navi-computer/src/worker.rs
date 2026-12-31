@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
 use base64::Engine as _;
@@ -36,10 +36,13 @@ pub(crate) fn work<H: Hands>(
     inbox: &mpsc::Receiver<Job>,
     hands: Result<H, String>,
     point: UnboundedSender<Option<Pointed>>,
-    hurry: Arc<AtomicBool>,
+    in_line: Arc<AtomicUsize>,
 ) {
-    let mut desk = hands.map(|hands| Desk::new(hands, point, hurry));
+    let mut desk = hands.map(|hands| Desk::new(hands, point, in_line.clone()));
     while let Ok(job) = inbox.recv() {
+        if matches!(job, Job::Context(_) | Job::Zoom { .. }) {
+            in_line.fetch_sub(1, Ordering::Relaxed);
+        }
         // Whoever asked may have given up: then nobody gets the answer.
         match (job, &mut desk) {
             (Job::Begin, Ok(desk)) => desk.begin(),
@@ -138,8 +141,8 @@ struct Desk<H> {
     /// The person pressed Esc since the question was asked.
     stopped: bool,
     point: UnboundedSender<Option<Pointed>>,
-    /// The person wants something meanwhile.
-    hurry: Arc<AtomicBool>,
+    /// How many things the person asked for that wait for this one to end.
+    in_line: Arc<AtomicUsize>,
     /// How many steps larger (or smaller) than it was each window is, with what it shows: the way back. A
     /// browser keeps a size for each site.
     resized: HashMap<(isize, String), i32>,
@@ -155,7 +158,7 @@ fn acts(name: &str) -> bool {
 }
 
 impl<H: Hands> Desk<H> {
-    fn new(hands: H, point: UnboundedSender<Option<Pointed>>, hurry: Arc<AtomicBool>) -> Self {
+    fn new(hands: H, point: UnboundedSender<Option<Pointed>>, in_line: Arc<AtomicUsize>) -> Self {
         Self {
             hands,
             elements: Vec::new(),
@@ -165,7 +168,7 @@ impl<H: Hands> Desk<H> {
             renumbered: false,
             stopped: false,
             point,
-            hurry,
+            in_line,
             resized: HashMap::new(),
         }
     }
@@ -305,12 +308,11 @@ impl<H: Hands> Desk<H> {
                 let longest = if until.is_some() { f64::from(LONGEST_WAIT) } else { 10.0 };
                 let seconds = arguments.get("seconds").and_then(Value::as_f64);
                 let seconds = seconds.unwrap_or(if until.is_some() { 20.0 } else { 1.0 }).clamp(0.1, longest);
-                self.hurry.store(false, Ordering::Relaxed);
                 for tenth in 0..(seconds * 10.0).round() as u32 {
                     if given_up() || self.hands.stopped() {
                         return Err(Halt::Stopped);
                     }
-                    if self.hurry.swap(false, Ordering::Relaxed) {
+                    if self.in_line.load(Ordering::Relaxed) > 0 {
                         return done(
                             "Waited less: the person asked for something else. Wait again if it is still needed.",
                         );
@@ -436,14 +438,13 @@ impl<H: Hands> Desk<H> {
     ) -> Result<&'static str, Halt> {
         let window = self.hands.window()?.id;
         let mut shown = None;
-        // What they pressed until now was about something else, and so was what they asked.
+        // What they pressed until now was about something else.
         self.hands.pressed();
-        self.hurry.store(false, Ordering::Relaxed);
         for tenth in 0..(seconds * 10.0).round() as u32 {
             if given_up() || self.hands.stopped() {
                 return Err(Halt::Stopped);
             }
-            if self.hurry.swap(false, Ordering::Relaxed) {
+            if self.in_line.load(Ordering::Relaxed) > 0 {
                 return Ok("They asked for something else meanwhile, and the mark is gone. Point again if they go on.");
             }
             // The window may be moved, or what is in it.
@@ -502,6 +503,8 @@ impl<H: Hands> Desk<H> {
                 self.hands.magnify(Size::Normal)?;
             } else if way == Way::Keys {
                 self.hands.keys(&[Key::Ctrl, Key::Letter('0')])?;
+                // A browser does it for the whole site, and what it shows may be another page of it.
+                self.resized.retain(|(id, _), _| *id != window.id);
             }
             return Ok(ToolOutput::text("It is back to its normal size."));
         }

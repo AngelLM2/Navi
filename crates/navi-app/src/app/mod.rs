@@ -530,11 +530,20 @@ impl App {
 
     fn listen_to_sizes(self: &Rc<Self>, mut sizes: mpsc::UnboundedReceiver<Size>) {
         // On another screen the system tells its measure again, without the size that was chosen.
-        let again = self.then(|app| app.settle_size());
-        let again = Rc::new(again);
-        self.window.window().on_winit_window_event(move |_, event| {
-            if let winit::event::WindowEvent::ScaleFactorChanged { .. } = event {
-                let again = again.clone();
+        let settle: Rc<dyn Fn()> = Rc::new(self.then(|app| app.settle_size()));
+        // And when its limits change, Slint gives the window a size in the system's measure, not in this one.
+        let resize: Rc<dyn Fn()> = Rc::new(self.then(|app| app.resize(app.window.get_wanted_height())));
+        self.window.window().on_winit_window_event(move |window, event| {
+            let again = match event {
+                winit::event::WindowEvent::ScaleFactorChanged { .. } => Some(settle.clone()),
+                winit::event::WindowEvent::Resized(size) => {
+                    let is_other = (size.width as f32 - WIDTH * window.scale_factor()).abs() > 1.5;
+                    // Put away, it has no size.
+                    (size.width > 0 && is_other).then(|| resize.clone())
+                }
+                _ => None,
+            };
+            if let Some(again) = again {
                 Timer::single_shot(Duration::ZERO, move || again());
             }
             EventResult::Propagate

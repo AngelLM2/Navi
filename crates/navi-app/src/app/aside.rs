@@ -65,6 +65,11 @@ impl<W: ComponentHandle + 'static> Aside<W> {
         self.state.moved.replace(Some(Box::new(moved)));
     }
 
+    /// The person has it by the mouse: it is not put back where it was, not even on another screen.
+    pub(super) fn is_held(&self) {
+        self.state.place.set(None);
+    }
+
     pub(super) fn place(&self, corner: [i32; 2], size: [i32; 2]) {
         if self.state.place.replace(Some((corner, size))) != Some((corner, size)) {
             put(self.window.window(), corner, size);
