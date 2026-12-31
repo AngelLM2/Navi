@@ -88,12 +88,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test -p navi-browser --release --test site -- --ignored --nocapture
       # They take as long as a person takes: each window in a machine of its own, below.
-      - name: What reads aloud, and what teaches
+      - name: What reads aloud, what teaches, and what looks after them
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           mkdir -p windows
-          for test in reading guide; do
+          for test in reading guide guard; do
             made=$(cargo test -p navi-computer --release --test $test --no-run --message-format=json | jq -r --arg test $test 'select(.target.name == $test) | .executable // empty' | tr -d '\r')
             cp "$(cygpath "$made")" windows/$test.exe
           done
@@ -222,3 +222,23 @@ jobs:
     uses: ./.github/workflows/simulation.yml
     with:
       built-here: true
+
+  # A page that pretends to be a bank is seen, and the browser does not feel that somebody looks.
+  guard:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        window: [chrome, edge]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+      - run: Set-DisplayResolution -Width 1440 -Height 900 -Force
+        shell: pwsh
+        continue-on-error: true
+      - name: Go to a false bank
+        run: ./guard.exe --ignored --nocapture ${{ matrix.window }}

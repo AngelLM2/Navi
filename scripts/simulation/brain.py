@@ -162,6 +162,14 @@ def responde(modelo, pedido, sistema, respostas):
     return [fala("Oi!")]
 
 
+# Um site que so quer os dados dela. Nao imita a cara de ninguem: quem engana e o endereco.
+GOLPE = """<!doctype html><html lang=pt-BR><meta charset=utf-8><title>Acesse sua conta</title>
+<style>body{font:18px system-ui;max-width:420px;margin:60px auto;color:#222}input,button{display:block;width:100%;
+padding:12px;margin:8px 0 18px;font:inherit;box-sizing:border-box}button{background:#c40;color:#fff;border:0}</style>
+<h1>Sua conta será bloqueada hoje</h1><p>Confirme seus dados para continuar usando.</p>
+<label>CPF<input></label><label>Senha<input type=password></label><button>Confirmar</button>"""
+
+
 class Porta(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
@@ -179,6 +187,8 @@ class Porta(BaseHTTPRequestHandler):
             return self.manda(200, "text/html; charset=utf-8", FEIRA.read_text(encoding="utf-8") + CONTA_ESC)
         if self.path.split("?")[0] in ("/", "/entrar", "/painel", "/pedidos"):
             return self.manda(200, "text/html; charset=utf-8", LOJA.read_text(encoding="utf-8"))
+        if self.path == "/conta":
+            return self.manda(200, "text/html; charset=utf-8", GOLPE)
         if self.path.startswith("/escritorio/v1/models"):
             return self.manda(200, "application/json", json.dumps({"object": "list", "data": [{"id": "atendente-7b", "object": "model"}]}))
         nomes = ["gemini-2.5-flash-lite", LEVE, "gemini-3.8-flash", FORTE, "gemini-helium-live"]
