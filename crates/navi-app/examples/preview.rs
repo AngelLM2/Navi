@@ -9,10 +9,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use navi_app::ui::{
-    AccessView, AppWindow, ChipView, Exchange, FactView, LessonView, MarkView, MarkWindow, MemberState, MemberView,
-    MemoryView, MeterView, MindsView, Mood, OfferView, PastView, PermissionView, PetView, PetWindow, Phase, PlaceView,
-    PointWindow, ProjectView, ProjectsView, ReaderWindow, Remedy, RoutineView, RoutinesView, ServerState, ServerView,
-    SettingsView, Speech, ToolsView, VoiceModelView, VoiceView, WakeView, WordView, WorkState, WorkView,
+    AccessView, AppWindow, ChipView, Exchange, FactView, GuideView, GuideWindow, GuidesView, LessonView, MarkView,
+    MarkWindow, MemberState, MemberView, MemoryView, MeterView, MindsView, Mood, OfferView, PastView, PermissionView,
+    PetView, PetWindow, Phase, PlaceView, PointWindow, ProjectView, ProjectsView, ReaderWindow, Remedy, RoutineView,
+    RoutinesView, ServerState, ServerView, SettingsView, Speech, StageView, ToolsView, VoiceModelView, VoiceView,
+    WakeView, WordView, WorkState, WorkView,
 };
 use navi_app::view;
 use navi_core::ai::conversation::{Part, ToolUse, UseState};
@@ -214,6 +215,137 @@ fn reading(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("64-onde-clicar.png"))
 }
 
+/// The bar of a lesson: while it is recorded, and while somebody is taken through it.
+fn lesson(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
+    let ui = GuideWindow::new()?;
+    let screen = last.take().ok_or("no screen")?;
+    screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+    ui.set_look(view::look(Rice::find("blink")));
+    ui.show()?;
+    let studio = Studio { screen, ui, size: |ui: &GuideWindow| (ui.get_wanted_width(), ui.get_wanted_height()) };
+    let ui = &studio.ui;
+    ui.set_recording(true);
+    ui.set_first(true);
+    ui.set_line("Gravando".into());
+    ui.set_caption("Faça a tarefa do seu jeito, com calma".into());
+    ui.set_note("Eu anoto cada clique pelo nome. Senha eu não vejo.".into());
+    studio.picture(&folder.join("70-aula-comeca.png"))?;
+    ui.set_first(false);
+    ui.set_line("4 passos".into());
+    ui.set_last("Escreva em “Buscar” e aperte Enter".into());
+    ui.set_caption("".into());
+    ui.set_note("".into());
+    studio.picture(&folder.join("70-aula-gravando.png"))?;
+    ui.set_paused(true);
+    ui.set_caption("Pausado".into());
+    ui.set_note("O que você fizer agora não entra na aula.".into());
+    studio.picture(&folder.join("70-aula-pausada.png"))?;
+    ui.set_recording(false);
+    ui.set_paused(false);
+    ui.set_first(true);
+    ui.set_line("1 de 6".into());
+    ui.set_caption("Abra o site loja.com/painel".into());
+    ui.set_note("".into());
+    ui.set_help("Abrir para mim".into());
+    ui.set_can_speak(true);
+    studio.picture(&folder.join("71-aula-abra.png"))?;
+    ui.set_first(false);
+    ui.set_line("3 de 6".into());
+    ui.set_part(0.33);
+    ui.set_caption("".into());
+    ui.set_help("".into());
+    ui.set_next("Pular".into());
+    studio.picture(&folder.join("71-aula-ensinando.png"))?;
+    ui.set_caption("Clique em “Exportar”".into());
+    ui.set_note("Ainda não achei, e continuo procurando. Se a página está abrindo, espere. Se você entrou em outra, volte pela seta do navegador.".into());
+    ui.set_help("Abrir a página de novo".into());
+    ui.set_next("Já fiz".into());
+    ui.set_speaks(true);
+    ui.set_look(view::look(Rice::find("sakura-dawn")));
+    studio.picture(&folder.join("71-aula-perdida.png"))?;
+    // For who sees badly.
+    ui.set_larger(1.5);
+    ui.set_caption("Faça o que o círculo mostra".into());
+    ui.set_note("Eu passo sozinho para o próximo. Sem pressa.".into());
+    ui.set_help("".into());
+    ui.set_next("Pular".into());
+    studio.picture(&folder.join("71-aula-letras-grandes.png"))?;
+    ui.set_larger(1.0);
+    ui.set_over(true);
+    ui.set_caption("Pronto! Você fez tudo.".into());
+    ui.set_note("Quando quiser rever, é só pedir de novo.".into());
+    studio.picture(&folder.join("71-aula-fim.png"))
+}
+
+/// The page of the lessons.
+fn lessons(ui: &AppWindow, studio: &Studio<AppWindow>, folder: &Path) -> Result<(), Box<dyn Error>> {
+    ui.set_in_guides(true);
+    let some =
+        GuidesView { can: true, does: true, arrivals: true, can_speak: true, opens: true, ..GuidesView::default() };
+    ui.set_guides(some.clone());
+    studio.picture(&folder.join("72-aulas-nenhuma.png"))?;
+    let guide = |name: &str, about: &str, mine| GuideView { name: name.into(), about: about.into(), mine, step: 0 };
+    let list = ModelRc::new(VecModel::from(vec![
+        guide("Baixar o relatório do mês", "6 passos em loja.com", true),
+        GuideView {
+            step: 4,
+            ..guide("Marcar consulta pelo site do posto", "9 passos em saude.recife.pe.gov.br. Feita por Bia", false)
+        },
+        guide("Lançar a nota no sistema", "14 passos em SistemaLoja, Excel", true),
+    ]));
+    ui.set_guides(GuidesView {
+        guides: list.clone(),
+        said: "Guardei neste computador. Aqui, é só pedir “me ensina a baixar o relatório do mês”. Para outra pessoa, clique em Mandar.".into(),
+        ..some.clone()
+    });
+    studio.picture(&folder.join("72-aulas.png"))?;
+    let came = GuidesView {
+        guides: list.clone(),
+        has_received: true,
+        received: guide("Pagar a conta de luz", "8 passos em neoenergia.com. Feita por Bia", false),
+        secrets: "neoenergia.com".into(),
+        ..some.clone()
+    };
+    ui.set_guides(came.clone());
+    studio.picture(&folder.join("73-aula-chegou.png"))?;
+    ui.set_guides(GuidesView {
+        received: guide("Liberar o Pix", "3 passos em PowerShell. Feita por Suporte", false),
+        secrets: "".into(),
+        warning: "Esta aula mexe em comandos do Windows. É assim que muitos golpes começam: um comando colado pode entregar o computador inteiro.".into(),
+        ..came
+    });
+    studio.picture(&folder.join("73-aula-golpe.png"))?;
+
+    let stage = |say: &str, place: &str| StageView {
+        say: say.into(),
+        hint: say.into(),
+        place: place.into(),
+        ..StageView::default()
+    };
+    ui.set_stages(ModelRc::new(VecModel::from(vec![
+        stage("Abra o site loja.com/painel", "loja.com"),
+        StageView { secret: true, ..stage("Preencha “Senha”. O Navi não vê o que você escreve aí", "") },
+        stage("Clique em “Pedidos”", ""),
+        StageView { typed: "dezembro".into(), ..stage("Escreva em “Buscar” e aperte Enter", "") },
+        StageView { can_any: true, ..stage("Clique em “Relatório de dezembro”", "") },
+        StageView { nameless: true, ..stage("Clique aqui", "") },
+        StageView { twins: 2, ..stage("Clique em “Baixar”", "") },
+        StageView { carried: "Ana Souza, conta 12345-6".into(), ..stage("Escolha a sua conta", "") },
+    ])));
+    ui.set_guide_name("Baixar o relatório do mês".into());
+    ui.set_guide_by("Ana".into());
+    ui.set_guides(GuidesView { drafting: true, guides: list, replaces: true, ..some });
+    studio.picture(&folder.join("74-aula-confira.png"))?;
+    for _ in 0..30 {
+        let (position, delta_x, delta_y) = (LogicalPosition::new(340.0, 400.0), 0.0, -60.0);
+        studio.screen.dispatch_event(WindowEvent::PointerScrolled { position, delta_x, delta_y });
+        studio.wait(20);
+    }
+    studio.picture(&folder.join("74-aula-confira-fim.png"))?;
+    ui.set_in_guides(false);
+    Ok(())
+}
+
 /// The character by itself, in what it may be doing.
 fn pets(folder: &Path, last: &Last) -> Result<(), Box<dyn Error>> {
     let ui = PetWindow::new()?;
@@ -411,6 +543,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     view::use_code_font();
     pets(folder, &last)?;
     reading(folder, &last)?;
+    lesson(folder, &last)?;
     let ui = AppWindow::new()?;
     let screen = last.take().ok_or("no screen")?;
     screen.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
@@ -419,6 +552,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_settings(settings("blink"));
     ui.set_minds(minds(Vec::new()));
     ui.set_access(access());
+    ui.set_guides(GuidesView { can: true, ..GuidesView::default() });
     ui.show()?;
     screen.dispatch_event(WindowEvent::WindowActiveChanged(true));
     let studio = Studio { screen, ui, size: |ui: &AppWindow| (680.0, ui.get_wanted_height()) };
@@ -795,5 +929,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         past("me explica juros compostos", "18/12"),
     ])));
     studio.picture(&folder.join("19-conversas.png"))?;
-    Ok(())
+    ui.set_in_history(false);
+    lessons(ui, &studio, folder)
 }

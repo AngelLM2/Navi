@@ -181,6 +181,7 @@ impl App {
         self.window.set_in_history(false);
         self.window.set_in_settings(false);
         self.window.set_in_projects(false);
+        self.window.set_in_guides(false);
     }
 
     pub(super) fn open_work(self: &Rc<Self>, index: i32) {

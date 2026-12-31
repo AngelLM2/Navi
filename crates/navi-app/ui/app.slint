@@ -5,6 +5,8 @@ import { Icon, Icons } from "icons.slint";
 import { IconButton, Pressable, ScrollView, Tip, TipLayer, Waves } from "controls.slint";
 import { PetWindow } from "pet.slint";
 import { MarkView, MarkWindow, PointWindow, ReaderWindow } from "reading.slint";
+import { GuideWindow } from "guide.slint";
+import { GuidesPage, GuidesView, GuideView, StageView } from "guides.slint";
 import { Mascot, Mood } from "mascot.slint";
 import {
     BlockKind, BlockView, Exchange, ExchangeView, FileView, LineKind, LineView, PermissionCard, PermissionView, Remedy, ToolState,
@@ -22,7 +24,7 @@ export {
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
     ToolState, ToolsView, VoiceModelView, VoiceView, WakeView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
     MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PetWindow, PlaceView, Mood,
-    AccessView, MarkView, MarkWindow, PointWindow, ReaderWindow,
+    AccessView, MarkView, MarkWindow, PointWindow, ReaderWindow, GuideWindow, GuidesView, GuideView, StageView,
 }
 
 // Speaking: not now, being heard, being written down.
@@ -127,6 +129,11 @@ export component AppWindow inherits Window {
     in-out property <bool> in-settings;
     in-out property <bool> in-history;
     in-out property <bool> in-projects;
+    in-out property <bool> in-guides;
+    in property <GuidesView> guides;
+    in property <[StageView]> stages;       // of the lesson being looked over
+    in-out property <string> guide-name;
+    in-out property <string> guide-by;
     in property <ProjectsView> projects;
     in property <string> project;           // the one this conversation is about
     in property <[WorkView]> works;         // what goes on beside it
@@ -142,6 +149,30 @@ export component AppWindow inherits Window {
     callback ask-harder(string);            // straight to the strong model
     callback history-opened;
     callback projects-opened;
+    callback guides-opened;
+    callback record-guide <=> guides-page.record;
+    callback begin-guide <=> guides-page.begin;
+    callback restart-guide <=> guides-page.restart;
+    callback do-guide <=> guides-page.do-it;
+    callback change-guide <=> guides-page.change;
+    callback send-guide <=> guides-page.send;
+    callback remove-guide <=> guides-page.remove;
+    callback open-guide-file <=> guides-page.open-file;
+    callback set-arrivals <=> guides-page.set-arrivals;
+    callback set-guides-speak <=> guides-page.set-speaks;
+    callback set-guides-open <=> guides-page.set-opens;
+    callback keep-received <=> guides-page.keep-received;
+    callback refuse-received <=> guides-page.refuse-received;
+    callback say-stage <=> guides-page.say-stage;
+    callback set-stage-always <=> guides-page.set-always;
+    callback set-stage-any <=> guides-page.set-any;
+    callback drop-stage-name <=> guides-page.drop-name;
+    callback explain-stage <=> guides-page.explain;
+    callback remove-stage <=> guides-page.remove-stage;
+    callback guide-named <=> guides-page.name-changed;
+    callback try-guide <=> guides-page.try-it;
+    callback keep-guide <=> guides-page.keep;
+    callback throw-guide-away <=> guides-page.throw-away;
     callback open-work(int);
     callback leave-project;
     callback put-back(int, int, int);       // which exchange, which part of it, which file (-1: all)
@@ -246,7 +277,7 @@ export component AppWindow inherits Window {
     private property <bool> glad;           // for a moment, when an answer is whole
     private property <bool> fresh;          // for a moment, in a new conversation
     private property <length> header-height: max(76px, min(input.preferred-height, 120px) + 46px);
-    private property <bool> in-page: root.in-settings || root.in-history || root.in-projects;
+    private property <bool> in-page: root.in-settings || root.in-history || root.in-projects || root.in-guides;
     // The microphone is open to learn the name only while the person has that in front of them.
     private property <bool> taught-unseen: root.voice.wake.line != "" && !(root.in-settings && root.settings-tab == 2);
     changed taught-unseen => {
@@ -255,11 +286,14 @@ export component AppWindow inherits Window {
         }
     }
     private property <bool> welcoming: !root.ready && !root.in-page && root.exchanges.length == 0;
+    // They are in the middle of choosing who answers, or in some page: they come back to where they were.
+    out property <bool> occupied: root.in-page || welcome.step > 0;
     private property <bool> trying: root.ready && !root.started && !root.in-page && root.exchanges.length == 0
         && input.text == "" && root.speech == Speech.none && root.project == "";
     private property <length> body-height: root.in-settings ? settings-page.preferred-height
         : root.in-history ? history-page.preferred-height
         : root.in-projects ? projects-page.preferred-height
+        : root.in-guides ? guides-page.preferred-height
         : root.exchanges.length > 0 ? talk.preferred-height
         : root.welcoming ? welcome.preferred-height
         : root.trying ? examples.preferred-height : 0px;
@@ -288,9 +322,7 @@ export component AppWindow inherits Window {
 
     function send(harder: bool) {
         if (!root.busy && root.speech == Speech.none && input.text != "") {
-            root.in-settings = false;
-            root.in-history = false;
-            root.in-projects = false;
+            root.leave-pages();
             if (harder) {
                 root.ask-harder(input.text);
             } else {
@@ -299,10 +331,18 @@ export component AppWindow inherits Window {
         }
     }
 
+    function leave-pages() {
+        root.in-settings = false;
+        root.in-history = false;
+        root.in-projects = false;
+        root.in-guides = false;
+    }
+
     function toggle-settings() {
         root.in-settings = !root.in-settings;
         root.in-history = false;
         root.in-projects = false;
+        root.in-guides = false;
         if (root.in-settings) {
             root.settings-opened();
         } else {
@@ -314,6 +354,7 @@ export component AppWindow inherits Window {
         root.in-history = !root.in-history;
         root.in-settings = false;
         root.in-projects = false;
+        root.in-guides = false;
         if (root.in-history) {
             history-page.looking-for = "";
             root.history-opened();
@@ -326,6 +367,7 @@ export component AppWindow inherits Window {
         root.in-projects = !root.in-projects;
         root.in-settings = false;
         root.in-history = false;
+        root.in-guides = false;
         if (root.in-projects) {
             root.projects-opened();
         } else {
@@ -333,10 +375,20 @@ export component AppWindow inherits Window {
         }
     }
 
-    function start-over() {
+    function toggle-guides() {
+        root.in-guides = !root.in-guides;
         root.in-settings = false;
         root.in-history = false;
         root.in-projects = false;
+        if (root.in-guides) {
+            root.guides-opened();
+        } else {
+            input.focus();
+        }
+    }
+
+    function start-over() {
+        root.leave-pages();
         root.new-conversation();
         root.fresh = true;
         input.focus();
@@ -394,6 +446,8 @@ export component AppWindow inherits Window {
                     root.toggle-history();
                 } else if (root.in-projects) {
                     root.toggle-projects();
+                } else if (root.in-guides) {
+                    root.toggle-guides();
                 } else {
                     root.hide-window();
                 }
@@ -409,6 +463,10 @@ export component AppWindow inherits Window {
             }
             if (event.modifiers.control && event.text == "p") {
                 root.toggle-projects();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "l") {
+                root.toggle-guides();
                 return accept;
             }
             if (event.modifiers.control && event.text == ",") {
@@ -548,6 +606,18 @@ export component AppWindow inherits Window {
                         label: root.in-projects ? "Fechar os projetos" : "Projetos (Ctrl+P)";
                         clicked => {
                             root.toggle-projects();
+                        }
+                    }
+                }
+
+                // The way to them is where they are needed; the way out is always here.
+                if root.in-guides && root.speech == Speech.none: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.close;
+                        label: "Fechar as aulas (Ctrl+L)";
+                        clicked => {
+                            root.toggle-guides();
                         }
                     }
                 }
@@ -882,6 +952,7 @@ export component AppWindow inherits Window {
                     pet: root.pet;
                     access: root.access;
                     read-window => { root.read-window(); }
+                    guides => { root.toggle-guides(); }
                     pasted-key <=> root.pasted-key;
                     paste-key(text) => { root.paste-key(text); }
                     choose-company(id) => { root.choose-company(id); }
@@ -920,6 +991,37 @@ export component AppWindow inherits Window {
                 }
             }
 
+            guides-view := ScrollView {
+                y: 1px;
+                width: parent.width;
+                height: parent.height - 1px;
+                visible: root.in-guides;
+                page-height: guides-page.preferred-height;
+                bar-end: 26px;
+                // Another page in the same place begins at its beginning.
+                property <bool> drafting: root.guides.drafting;
+                changed drafting => {
+                    self.content-y = 0px;
+                    // What had the keyboard may have gone with the other page, and nobody would hear Esc.
+                    if (root.in-guides) {
+                        input.focus();
+                    }
+                }
+                property <int> count: root.guides.guides.length + (root.guides.has-received ? 1000 : 0);
+                changed count => {
+                    if (root.in-guides) {
+                        input.focus();
+                    }
+                }
+                guides-page := GuidesPage {
+                    width: parent.width;
+                    view: root.guides;
+                    stages: root.stages;
+                    name <=> root.guide-name;
+                    by <=> root.guide-by;
+                }
+            }
+
             ScrollView {
                 y: 1px;
                 width: parent.width;
@@ -939,6 +1041,7 @@ export component AppWindow inherits Window {
                     sign-in-member(id) => { root.sign-in-member(id); }
                     look-again => { root.look-again(); }
                     copy(text) => { root.copy(text); }
+                    guides => { root.toggle-guides(); }
                 }
             }
 
@@ -955,6 +1058,10 @@ export component AppWindow inherits Window {
                 }
                 projects => {
                     root.toggle-projects();
+                }
+                teaches: root.guides.can;
+                guides => {
+                    root.toggle-guides();
                 }
             }
         }
@@ -978,6 +1085,7 @@ export component TrayIcon inherits SystemTrayIcon {
     callback open;
     callback new-conversation;
     callback read-window;
+    callback open-guides;
     callback quit;
     in property <bool> reads;               // it can read aloud here
     in property <bool> hears;               // the microphone is open, for whoever calls it
@@ -1005,6 +1113,12 @@ export component TrayIcon inherits SystemTrayIcon {
             enabled: root.reads;
             activated => {
                 root.read-window();
+            }
+        }
+        MenuItem {
+            title: "Aulas";
+            activated => {
+                root.open-guides();
             }
         }
         MenuSeparator { }

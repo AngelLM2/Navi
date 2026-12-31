@@ -22,6 +22,23 @@ struct FakeProvider {
     asked: threads::Receiver<(String, TcpStream)>,
 }
 
+/// What was asked, whole, and where to answer; nothing if the other side hung up before.
+fn hear(socket: TcpStream) -> Option<(String, TcpStream)> {
+    let mut reader = BufReader::new(socket);
+    let (mut length, mut has_begun) = (0, false);
+    let mut line = String::new();
+    while reader.read_line(&mut line).ok()? > 2 {
+        has_begun = true;
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        line.clear();
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    has_begun.then(|| (String::from_utf8_lossy(&body).into_owned(), reader.into_inner()))
+}
+
 impl FakeProvider {
     fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -29,21 +46,14 @@ impl FakeProvider {
         let (sender, asked) = threads::channel();
         std::thread::spawn(move || {
             for socket in listener.incoming().map_while(Result::ok) {
-                let mut reader = BufReader::new(socket);
-                let mut length = 0;
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap_or(0);
+                let sender = sender.clone();
+                // A client may open a connection to have one more at hand, and say nothing in it: it is no question,
+                // and does not hold the others.
+                std::thread::spawn(move || {
+                    if let Some(asked) = hear(socket) {
+                        let _ = sender.send(asked);
                     }
-                    line.clear();
-                }
-                let mut body = vec![0; length];
-                if reader.read_exact(&mut body).is_err()
-                    || sender.send((String::from_utf8_lossy(&body).into_owned(), reader.into_inner())).is_err()
-                {
-                    return;
-                }
+                });
             }
         });
         Self { address, asked }
@@ -221,6 +231,7 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
         rests_as_a_character(another(&settings, "mascote"), provider).await;
         shows_what_it_reads(&another(&settings, "leitura"));
         shows_where_to_click(&another(&settings, "aponta")).await;
+        guide::a_lesson_goes_from_one_to_another(&another(&settings, "aulas"), folder.path());
         let (provider, other) = (FakeProvider::new(), FakeProvider::new());
         settings.endpoints.insert(Provider::Ollama, provider.address.clone());
         settings.endpoints.insert(Provider::OpenAi, format!("{}v1/", other.address));
@@ -333,7 +344,6 @@ impl navi_computer::Hands for Empty {
 
 fn uses(socket: &mut TcpStream, tool: &str, arguments: &str) {
     let call = format!("{{\"function\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}");
-    // In one go: Windows was seen to cut the connection between the head and the rest.
     let answer = format!(
         "{HEAD}{{\"model\":\"m\",\"message\":{{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{call}]}},\"done\":true,\"done_reason\":\"stop\"}}\n"
     );

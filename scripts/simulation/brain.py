@@ -20,7 +20,8 @@ CONTA_ESC = """<script>addEventListener("keydown", tecla => {
   document.title = titulo + " (Esc)"
   setTimeout(() => { document.title = titulo }, 1500)
 })</script>"""
-FEIRA = pathlib.Path(__file__).parents[2] / "crates" / "navi-computer" / "tests" / "feira.html"  # a pagina que ela le
+PAGINAS = pathlib.Path(__file__).parents[2] / "crates" / "navi-computer" / "tests"
+FEIRA, LOJA = PAGINAS / "feira.html", PAGINAS / "loja.html"  # a que ela le, e a da tarefa que a Ana ensina
 acabou = set()  # os modelos que passaram do limite gratis
 visto = []  # o que chegou, para o relatorio
 
@@ -116,6 +117,10 @@ def responde(modelo, pedido, sistema, respostas):
         if feito == 1:
             return [chama("Computador__point_at", name="Entrar", kind="Button", say="Clique em Entrar", seconds=60)]
         return [fala("Isso, Bia! Agora a página sabe quem é você." if "clicked there" in ultima else f"Não deu: {ultima[:200]}")]
+    if "aquele relatório" in pedido:
+        if feito == 0:
+            return [chama("Navi__teach_lesson", about="baixar o relatório de dezembro")]
+        return [fala("Comecei a aula: é só seguir o círculo." if "It began" in ultima else f"Não deu: {ultima[:200]}")]
     if "cadastre" in pedido:
         if feito == 0:
             return [chama("Computador__switch_to_window", window="Notepad")]
@@ -172,6 +177,8 @@ class Porta(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/feira":
             return self.manda(200, "text/html; charset=utf-8", FEIRA.read_text(encoding="utf-8") + CONTA_ESC)
+        if self.path.split("?")[0] in ("/", "/entrar", "/painel", "/pedidos"):
+            return self.manda(200, "text/html; charset=utf-8", LOJA.read_text(encoding="utf-8"))
         if self.path.startswith("/escritorio/v1/models"):
             return self.manda(200, "application/json", json.dumps({"object": "list", "data": [{"id": "atendente-7b", "object": "model"}]}))
         nomes = ["gemini-2.5-flash-lite", LEVE, "gemini-3.8-flash", FORTE, "gemini-helium-live"]
@@ -192,7 +199,11 @@ class Porta(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
     def do_POST(self):
-        corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        corpo = self.rfile.read(int(self.headers["content-length"]))
+        # Quem entra na conta da loja.
+        if self.path == "/painel":
+            return self.do_GET()
+        corpo = json.loads(corpo)
         if self.path.startswith("/escritorio/v1/chat/completions"):
             return self.escritorio(corpo)
         modelo = re.search(r"models/([^:]+):", self.path).group(1)

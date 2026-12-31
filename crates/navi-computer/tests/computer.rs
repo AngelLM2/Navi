@@ -196,6 +196,21 @@ fn object(arguments: Value) -> Map<String, Value> {
     arguments
 }
 
+#[tokio::test]
+async fn it_goes_to_an_app_that_is_open_and_opens_one_that_is_not() {
+    let (computer, hands) = computer();
+    assert!(!computer.go_to("WhatsApp".into()).await.failed && !computer.go_to("Bloco de Notas".into()).await.failed);
+    assert_eq!(hands.done(), ["switch 2", "switch 1"]);
+    assert!(!computer.go_to("Calculadora".into()).await.failed);
+    assert_eq!(hands.done(), ["open app:calc"]);
+    for place in [r"C:\x.exe", "file:///c:/x.exe", "ms-settings:"] {
+        assert!(computer.go_to(place.into()).await.failed, "{place} is no app");
+    }
+    assert!(hands.done().is_empty());
+    assert!(!computer.go_back(2).await.failed && computer.go_back(7).await.failed);
+    assert_eq!(hands.done(), ["switch 2"]);
+}
+
 async fn danger(computer: &Computer, name: &str, arguments: Value) -> Option<String> {
     computer.danger(name, &object(arguments)).await
 }

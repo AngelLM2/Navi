@@ -16,7 +16,9 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT,
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::{
+    COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree,
+};
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetUBound, SafeArrayUnaccessData};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -483,11 +485,20 @@ impl Hands for WindowsHands {
 
 /// What a new thread needs before it asks Windows for anything.
 pub(crate) fn start_here() -> Result<(), String> {
+    start_with(COINIT_APARTMENTTHREADED)
+}
+
+/// The same, and what it gets from Windows may be handed to another thread that began like this one.
+pub(crate) fn start_here_freely() -> Result<(), String> {
+    start_with(COINIT_MULTITHREADED)
+}
+
+fn start_with(apartment: COINIT) -> Result<(), String> {
     // SAFETY: both only set how this thread deals with the system.
     unsafe {
         // Places are real pixels on every monitor.
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok().map_err(|error| error.to_string())
+        CoInitializeEx(None, apartment | COINIT_DISABLE_OLE1DDE).ok().map_err(|error| error.to_string())
     }
 }
 
@@ -609,6 +620,22 @@ pub(crate) fn picture_of(window: HWND) -> Result<Shot, String> {
 pub(crate) fn is_open(window: isize) -> bool {
     // SAFETY: asking about any window is fine, even one that is gone.
     unsafe { IsWindow(Some(handle(window))) }.as_bool()
+}
+
+/// The window in front; 0 for the moment when there is none. Firefox, when another program opens a page in it,
+/// leaves one there that nobody can see.
+pub(crate) fn in_front() -> isize {
+    // SAFETY: plain questions, and a null window is nobody's.
+    unsafe {
+        let front = GetForegroundWindow();
+        if IsWindowVisible(front).as_bool() { front.0 as isize } else { 0 }
+    }
+}
+
+/// The one that is over the others at this point.
+pub(crate) fn window_at(x: i32, y: i32) -> isize {
+    // SAFETY: a plain question about windows.
+    root_of(unsafe { WindowFromPoint(POINT { x, y }) })
 }
 
 /// The window a thing is in, by the handle of any part of it.
@@ -749,10 +776,28 @@ fn describe(element: &UIElement) -> Option<Element> {
     Some(Element { kind, name, value, enabled: element.is_cached_enabled().unwrap_or(true) })
 }
 
-unsafe extern "system" fn add(window: HWND, found: LPARAM) -> BOOL {
+pub(crate) unsafe extern "system" fn add(window: HWND, found: LPARAM) -> BOOL {
     // SAFETY: `windows` passes its own vector, alive until EnumWindows returns.
     unsafe { (*(found.0 as *mut Vec<HWND>)).push(window) };
     BOOL(1)
+}
+
+/// The window that somebody is in, when what is in front is only passing by, like a notification.
+pub(crate) fn the_one_behind(is_passing: impl Fn(HWND) -> bool) -> Option<HWND> {
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: as in `windows`. They come from the front to the back; what fails leaves the list shorter.
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&raw mut windows as isize));
+        windows
+            .into_iter()
+            .find(|window| is_for_people(*window) && !IsIconic(*window).as_bool() && !is_passing(*window))
+    }
+}
+
+pub(crate) fn is_open_still(window: isize) -> bool {
+    let window = handle(window);
+    // SAFETY: plain questions, fine to ask of a window that is gone.
+    unsafe { IsWindow(Some(window)).as_bool() && !IsIconic(window).as_bool() }
 }
 
 /// The ones Alt+Tab would show.
@@ -768,7 +813,7 @@ fn is_for_people(window: HWND) -> bool {
     }
 }
 
-fn class_of(window: HWND) -> String {
+pub(crate) fn class_of(window: HWND) -> String {
     let mut letters = [0; 64];
     // SAFETY: the buffer is written up to its size.
     let count = unsafe { GetClassNameW(window, &mut letters) };
@@ -776,7 +821,7 @@ fn class_of(window: HWND) -> String {
 }
 
 /// The desktop and the taskbar: the person passes through them, and is not in them.
-fn is_shell(window: HWND) -> bool {
+pub(crate) fn is_shell(window: HWND) -> bool {
     let class = class_of(window);
     matches!(
         class.as_str(),
@@ -794,7 +839,7 @@ fn is_cloaked(window: HWND) -> bool {
 }
 
 /// Whether the window's program has no more rights than Navi. One that has does not even say so.
-fn can_reach(window: HWND) -> bool {
+pub(crate) fn can_reach(window: HWND) -> bool {
     // SAFETY: a handle to this very process needs no closing.
     let ours = is_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false);
     // SAFETY: the handle is closed before leaving.
@@ -829,19 +874,19 @@ fn is_elevated(process: HANDLE) -> Option<bool> {
     Some(elevation.TokenIsElevated != 0)
 }
 
-fn own_process() -> u32 {
+pub(crate) fn own_process() -> u32 {
     // SAFETY: it takes nothing and cannot fail.
     unsafe { GetCurrentProcessId() }
 }
 
-fn process_of(window: HWND) -> u32 {
+pub(crate) fn process_of(window: HWND) -> u32 {
     let mut process = 0;
     // SAFETY: `process` is written during the call.
     unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
     process
 }
 
-fn is_ours(window: HWND) -> bool {
+pub(crate) fn is_ours(window: HWND) -> bool {
     process_of(window) == own_process()
 }
 
@@ -862,7 +907,7 @@ fn hide_from_pictures(windows: &[HWND], how: WINDOW_DISPLAY_AFFINITY) {
     }
 }
 
-fn title(window: HWND) -> String {
+pub(crate) fn title(window: HWND) -> String {
     let mut letters = [0; 512];
     // SAFETY: the buffer is written up to its size.
     let count = unsafe { GetWindowTextW(window, &mut letters) };
@@ -874,7 +919,7 @@ fn info(window: HWND) -> WindowInfo {
     WindowInfo { id: window.0 as isize, title: title(window), app, process: process_of(window) }
 }
 
-fn program_of(window: HWND) -> Option<String> {
+pub(crate) fn program_of(window: HWND) -> Option<String> {
     let mut path = [0; 1024];
     let mut size = path.len() as u32;
     // SAFETY: the handle is closed before leaving, and `path` is written up to `size`.

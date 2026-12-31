@@ -9,23 +9,17 @@ use navi_computer::Size;
 use navi_computer::reading::{Area, Manner, News, Now, Reader, Step, VoiceInfo, What};
 use navi_core::data::settings::Access;
 use navi_core::data::store::plain;
-use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::aside::Aside;
+use super::aside::{Aside, Bar, middle_of};
 use super::{App, Failure};
 use crate::hotkey::Which;
 use crate::ui::{AccessView, MarkView, MarkWindow, ReaderWindow};
 use crate::{desktop, view};
 
-/// Between the bar and the end of the screen.
-const FROM_THE_FOOT: f32 = 22.0;
 /// The bar says that it got to the end, and goes away.
 const THE_END: Duration = Duration::from_millis(1800);
-/// After it is held, the bar is the person's for this long; and for this long after it last moved.
-const HELD: Duration = Duration::from_secs(5);
-const STOPPED_MOVING: Duration = Duration::from_millis(400);
 /// In the language of the voice that was chosen: another one would say it if it were not.
 const SAMPLES: [(&str, &str); 3] = [
     ("pt", "Oi! Eu sou o Navi, e é assim que eu leio para você."),
@@ -35,15 +29,14 @@ const SAMPLES: [(&str, &str); 3] = [
 
 pub(super) struct Aloud {
     pub reader: Option<Reader>,
-    pub(super) bar: Aside<ReaderWindow>,
+    pub(super) bar: Bar<ReaderWindow>,
     pub(super) marks: Aside<MarkWindow>,
     pub(super) lines: Rc<VecModel<MarkView>>,
     voices: RefCell<Vec<VoiceInfo>>,
     /// Where it is, while it reads.
     now: RefCell<Option<Now>>,
-    /// Where the person dragged the bar to: it stays there while Navi is open.
-    dragged: Cell<Option<Area>>,
-    moving: Timer,
+    /// It only says the steps of a lesson, and nothing of it shows.
+    quiet: Cell<bool>,
     /// It was reading when the person began to speak, and waits for what they say.
     hushed: Cell<bool>,
     ending: Timer,
@@ -54,13 +47,12 @@ impl Aloud {
     pub(super) fn new(reader: Option<Reader>) -> Result<Self, slint::PlatformError> {
         Ok(Self {
             reader,
-            bar: Aside::new(ReaderWindow::new, false)?,
+            bar: Bar::new(ReaderWindow::new)?,
             marks: Aside::new(MarkWindow::new, true)?,
             lines: Rc::default(),
             voices: RefCell::default(),
             now: RefCell::default(),
-            dragged: Cell::default(),
-            moving: Timer::default(),
+            quiet: Cell::default(),
             hushed: Cell::default(),
             ending: Timer::default(),
             problem: RefCell::default(),
@@ -154,11 +146,6 @@ fn is_of_the_project(order: Order, said: &str) -> bool {
     }
 }
 
-/// On the edge of two screens, it is where its middle is.
-fn middle_of(area: &Area) -> [i32; 2] {
-    [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)]
-}
-
 /// What is left of what was said without these words, if they are there.
 fn without(said: &str, words: &str) -> Option<String> {
     let (said, words) = (format!(" {said} "), format!(" {words} "));
@@ -175,12 +162,8 @@ impl App {
         bar.on_slower(step(Step::Slower));
         bar.on_faster(step(Step::Faster));
         bar.on_stop(step(Step::Stop));
-        bar.on_drag(self.then(|app| {
-            app.aloud.moving.start(TimerMode::SingleShot, HELD, || {});
-            app.aloud.bar.is_held();
-            app.aloud.bar.window.window().with_winit_window(|window| window.drag_window());
-        }));
-        self.aloud.bar.on_moved(self.with(|app, to: [i32; 2]| app.bar_moved(to)));
+        bar.on_drag(self.then(|app| app.aloud.bar.drag()));
+        self.aloud.bar.on_moved(self.with(|app, to: [i32; 2]| app.aloud.bar.moved(to)));
         let place = self.then(|app| app.place_the_bar());
         bar.on_fit(move |_, _| place());
         self.aloud.marks.window.set_lines(ModelRc::from(self.aloud.lines.clone()));
@@ -322,11 +305,11 @@ impl App {
 
     // ---- reading ----
 
-    /// The hotkey: it begins, and then it pauses and goes on.
+    /// The hotkey: it begins, and then it pauses and goes on. In a lesson, what they want to hear is what to do.
     pub(super) fn read_or_pause(self: &Rc<Self>) {
         if self.aloud.is_reading() {
             self.aloud.step(Step::Toggle);
-        } else {
+        } else if !self.hears_the_step() {
             self.read_window();
         }
     }
@@ -342,11 +325,20 @@ impl App {
 
     fn read(self: &Rc<Self>, what: What) {
         let Some(reader) = &self.aloud.reader else { return };
+        self.aloud.quiet.set(false);
         self.later(reader.read(what, None), |app, begun| {
             if let Err(why) = begun {
                 app.tell_the_person(&view::sentence(&why));
             }
         });
+    }
+
+    /// Only heard: a step of a lesson. What was being said before gives way to it.
+    pub(super) fn say_aloud(&self, text: &str) {
+        let Some(reader) = &self.aloud.reader else { return };
+        self.aloud.quiet.set(true);
+        // Without a voice in this Windows, the lesson is read as it was.
+        drop(self.runtime.spawn(reader.read(What::Text(text.to_owned()), None)));
     }
 
     /// One of the answers, as it would be said.
@@ -418,6 +410,9 @@ impl App {
     // ---- what is seen of it ----
 
     pub(super) fn reading_told(self: &Rc<Self>, news: News) {
+        if self.aloud.quiet.get() {
+            return;
+        }
         match news {
             News::Began { on_screen } => {
                 self.aloud.ending.stop();
@@ -522,36 +517,12 @@ impl App {
         }
     }
 
-    /// While it is dragged, and only then, where it goes is where it stays.
-    fn bar_moved(&self, [left, top]: [i32; 2]) {
-        if self.aloud.moving.running() {
-            let size = self.aloud.bar.window.window().size();
-            let (right, bottom) = (left + size.width as i32, top + size.height as i32);
-            self.aloud.dragged.set(Some(Area { left, top, right, bottom }));
-            self.aloud.moving.start(TimerMode::SingleShot, STOPPED_MOVING, || {});
-        }
-    }
-
     /// At the foot of the screen where it reads, in the middle.
     fn place_the_bar(&self) {
-        if self.aloud.moving.running() {
-            return;
-        }
         let bar = &self.aloud.bar;
         let reads_at = self.aloud.now.borrow().as_ref().and_then(|now| now.view);
-        let dragged = self.aloud.dragged.get();
-        let Some(screen) = self.screen_at(dragged.or(reads_at).as_ref().map(middle_of)) else { return };
-        let (wide, high) = (bar.window.get_wanted_width(), bar.window.get_wanted_height());
-        let [wide, high, foot] = [wide, high, FROM_THE_FOOT].map(|side| (side * screen.scale).round() as i32);
-        let bottom = screen.top + screen.height;
-        let corner = match dragged {
-            // Where the person dragged it to, it stays, with its foot where it was, and whole on the screen.
-            Some(Area { left, bottom: floor, .. }) => {
-                [left.min(screen.right - wide).max(screen.left), (floor - high).min(bottom - high).max(screen.top)]
-            }
-            None => [i32::midpoint(screen.left, screen.right) - wide / 2, bottom - high - foot],
-        };
-        bar.place(corner, [wide, high]);
+        let size = [bar.window.get_wanted_width(), bar.window.get_wanted_height()];
+        bar.settle(|point| self.screen_at(point), reads_at, None, size);
     }
 
     // ---- the page of the settings ----

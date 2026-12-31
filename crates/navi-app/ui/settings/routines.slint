@@ -17,6 +17,7 @@ export struct RoutinesView {
 export component RoutinesPage inherits VerticalLayout {
     padding-top: 20px;
     in property <RoutinesView> view;
+    callback guides;
     callback run(string);
     callback remove(string);
     callback save(string, string, string, string);
@@ -26,6 +27,28 @@ export component RoutinesPage inherits VerticalLayout {
     in-out property <string> asks <=> asks-box.text;
     in-out property <string> when <=> when-box.text;
     spacing: 14px;
+
+    Card {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 20px;
+            spacing: 14px;
+            Quiet {
+                horizontal-stretch: 1;
+                text: "Quer que o Navi ensine alguém a fazer, passo a passo, em vez de fazer sozinho? Isso é uma aula.";
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+            }
+
+            Middle {
+                Button {
+                    text: "Aulas";
+                    icon: Icons.cap;
+                    clicked => { root.guides(); }
+                }
+            }
+        }
+    }
 
     Quiet {
         text: "Diga o nome da rotina e ela roda. Crie aqui, ou faça uma tarefa com o Navi e peça: “guarda isso como rotina e roda todo dia às 9h”.";

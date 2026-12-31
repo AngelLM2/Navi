@@ -3,6 +3,7 @@
 
 mod aloud;
 mod aside;
+mod guide;
 mod keeps;
 mod minds;
 mod paste;
@@ -20,12 +21,13 @@ mod wake;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use navi_browser::Pages;
+use navi_computer::guide::Teacher;
 use navi_computer::reading::{Reader, Step};
 use navi_computer::{Computer, Context, Size};
 use navi_core::ai::agent::{self, Decision, Event, Report, Work};
@@ -33,6 +35,7 @@ use navi_core::ai::chat::{Abilities, ChatError, Ending};
 use navi_core::ai::conversation::{Attachment, Part, TODAY, ToolUse, UseState};
 use navi_core::code::job::Done;
 use navi_core::code::projects::Projects;
+use navi_core::data::guides::Guides;
 use navi_core::data::lessons::Lessons;
 use navi_core::data::memory::Memory;
 use navi_core::data::places::Places;
@@ -130,12 +133,22 @@ struct App {
     minds: minds::Minds,
     places: Arc<Mutex<Places>>,
     lessons: Arc<Mutex<Lessons>>,
+    /// Tasks that somebody did once, for others to be taken through.
+    guides: Arc<Mutex<Guides>>,
+    lesson: guide::Lesson,
+    /// An AI may begin one, by its name.
+    teach: mpsc::UnboundedSender<String>,
 }
 
 /// Opens Navi and stays until the person leaves it.
 pub fn run() -> Result<(), Failure> {
     let path = std::env::var_os("NAVI_SETTINGS").map(PathBuf::from).or_else(Settings::default_path);
+    let is_quiet = std::env::args().any(|word| word == crate::QUIETLY);
+    let given = std::env::args_os().skip(1).map(PathBuf::from).find(|path| guide::is_a_guide(path));
     let Some(_only) = the_only_one(path.as_ref())? else {
+        if !is_quiet {
+            guide::hand_over(&keeps::folder(path.as_deref()), given.as_deref());
+        }
         return Ok(());
     };
 
@@ -162,6 +175,7 @@ pub fn run() -> Result<(), Failure> {
         keeps::lock(&app.memory).trouble.take(),
         keeps::lock(&app.routines).trouble.take(),
         keeps::lock(&app.lessons).trouble.take(),
+        keeps::lock(&app.guides).trouble.take(),
         app.projects.borrow_mut().trouble.take(),
     ];
     let notices: Vec<String> =
@@ -180,6 +194,7 @@ pub fn run() -> Result<(), Failure> {
     }));
     tray.set_reads(app.aloud.reader.is_some());
     tray.on_read_window(app.then(App::read_or_pause));
+    tray.on_open_guides(app.then(App::open_guides));
     tray.on_quit(app.then(App::quit));
     tray.show()?;
     app.tray.replace(Some(tray.as_weak()));
@@ -191,6 +206,8 @@ pub fn run() -> Result<(), Failure> {
         (Which::Back, Press::Down) => app.aloud.step(Step::Back),
         (Which::Skip, Press::Down) => app.aloud.step(Step::Skip),
         (Which::Stop, Press::Down) => app.aloud.step(Step::Stop),
+        (Which::Next, Press::Down) => app.goes_on_in_the_lesson(true),
+        (Which::Before, Press::Down) => app.goes_on_in_the_lesson(false),
         (_, Press::Up) => {}
     });
     slint::spawn_local(async move {
@@ -208,8 +225,9 @@ pub fn run() -> Result<(), Failure> {
     if app.rests() == Rest::Pet {
         app.make_pet();
     }
-    let quietly = std::env::args().any(|word| word == crate::QUIETLY) && app.window.get_ready();
+    let quietly = is_quiet && app.window.get_ready();
     match app.rests() {
+        _ if given.is_some() => given.iter().for_each(|path| app.receive(path)),
         Rest::Pet if quietly => app.show_pet(),
         Rest::Hidden if quietly => {}
         _ => app.show(),
@@ -254,6 +272,9 @@ impl App {
         let (tell, news) = mpsc::unbounded_channel();
         // It fails only when Navi is closing.
         let reader = Reader::new(move |news| drop(tell.send(news)));
+        let (tell, watched) = mpsc::unbounded_channel();
+        let teacher = computer.as_ref().and_then(|_| Teacher::new(move |news| drop(tell.send(news))));
+        let (teach, begun) = mpsc::unbounded_channel();
         let pointed = computer.as_ref().and_then(Computer::pointed);
         let (own_size, sizes) = mpsc::unbounded_channel();
         let app = Rc::new(Self {
@@ -286,6 +307,9 @@ impl App {
             internet,
             memory: Arc::new(Mutex::new(Memory::open(Some(folder.join("memoria.json"))))),
             routines: Arc::new(Mutex::new(Routines::open(Some(folder.join("rotinas.json"))))),
+            guides: Arc::new(Mutex::new(Guides::open(Some(folder.join("aulas.json"))))),
+            lesson: guide::Lesson::new(teacher)?,
+            teach,
             folder,
             aside: Cell::default(),
             looked: Cell::default(),
@@ -304,6 +328,7 @@ impl App {
         Theme::get(window).set_motion(motion);
         Theme::get(&app.corner.window).set_motion(motion);
         Theme::get(&app.aloud.bar.window).set_motion(motion);
+        Theme::get(&app.lesson.bar.window).set_motion(motion);
 
         window.on_ask(app.with(|app, question: SharedString| app.ask(&question)));
         window.on_ask_harder(app.with(|app, question: SharedString| {
@@ -341,6 +366,7 @@ impl App {
         app.hear_what_is_wanted(hears_wanted);
         app.listen_to_pet()?;
         app.listen_to_aloud(news)?;
+        app.listen_to_guides(watched, begun)?;
         app.listen_to_sizes(sizes);
         if let Some(pointed) = pointed {
             app.listen_to_pointing(pointed);
@@ -418,6 +444,10 @@ impl App {
         // They may have gone to put a voice in Windows, and come back.
         if self.window.get_in_settings() {
             self.load_reading_voices();
+        }
+        if !self.window.window().is_visible() && !self.window.get_occupied() && self.is_for_the_guides() {
+            self.show_guides();
+            self.window.set_in_guides(true);
         }
         if self.window.show().is_err() {
             return;
@@ -537,8 +567,13 @@ impl App {
         let settle: Rc<dyn Fn()> = Rc::new(self.then(|app| app.settle_size()));
         // And when its limits change, Slint gives the window a size in the system's measure, not in this one.
         let resize: Rc<dyn Fn()> = Rc::new(self.then(|app| app.resize(app.window.get_wanted_height())));
+        let dropped = self.with(|app, path: PathBuf| app.dropped(&path));
         self.window.window().on_winit_window_event(move |window, event| {
             let again = match event {
+                winit::event::WindowEvent::DroppedFile(path) => {
+                    dropped(path.clone());
+                    None
+                }
                 winit::event::WindowEvent::ScaleFactorChanged { .. } => Some(settle.clone()),
                 winit::event::WindowEvent::Resized(size) => {
                     let is_other = (size.width as f32 - WIDTH * window.scale_factor()).abs() > 1.5;
@@ -560,6 +595,13 @@ impl App {
             }
         });
         debug_assert!(listening.is_ok(), "there is an event loop");
+    }
+
+    /// Onto its window, or onto the character. For now it knows what to do only with a lesson.
+    fn dropped(self: &Rc<Self>, path: &Path) {
+        if guide::is_a_guide(path) {
+            self.receive(path);
+        }
     }
 
     /// Where the character was; or at the top of the screen the person is on, in its scale; or at its
@@ -736,7 +778,7 @@ impl App {
         if let Some(routine) = routine {
             return self.run_routine(question.trim(), routine);
         }
-        if self.does_at_once(question) {
+        if self.does_at_once(question) || self.takes_as_a_lesson(question) {
             return;
         }
         self.internet.heard(question);

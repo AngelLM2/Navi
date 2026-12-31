@@ -59,7 +59,7 @@ component Way inherits Rectangle {
             vertical-stretch: 1;
         }
 
-        Rectangle { height: 6px; }
+        Rectangle { height: 2px; }
 
         Button {
             text: root.button;
@@ -84,17 +84,42 @@ export component Welcome inherits VerticalLayout {
     callback sign-in-member(string);
     callback look-again;
     callback copy(string);
+    callback guides;
     padding: 24px;
-    padding-top: 20px;
-    spacing: 14px;
+    padding-top: 16px;
+    padding-bottom: 18px;
+    spacing: 12px;
     alignment: start;
+
+    // Whoever came only to follow a lesson needs none of the rest.
+    if root.step == 0: HorizontalLayout {
+        padding-bottom: 2px;
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: "Veio por causa de uma aula? Para isso não precisa de mais nada.";
+            color: Theme.ink;
+            font-size: Metrics.body-text;
+            font-weight: 600;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Aulas";
+            icon: Icons.cap;
+            clicked => {
+                root.guides();
+            }
+        }
+    }
 
     if root.step == 0: VerticalLayout {
         spacing: 4px;
         Title { text: "Quem vai responder?"; }
 
         Quiet {
-            text: "O Navi conversa e faz coisas por você usando uma inteligência artificial. Escolha uma; dá para trocar depois.";
+            text: "O Navi trabalha com uma inteligência artificial. Escolha uma; dá para trocar.";
             font-size: Metrics.body-text;
         }
     }
@@ -324,8 +349,10 @@ export component Examples inherits VerticalLayout {
     in property <bool> can-speak;
     in property <bool> reads;
     in property <string> hotkey;
+    in property <bool> teaches;
     callback try(string);
     callback projects;
+    callback guides;
     padding: 24px;
     padding-top: 18px;
     spacing: 8px;
@@ -356,6 +383,14 @@ export component Examples inherits VerticalLayout {
         icon: Icons.speaker;
         clicked => {
             root.try("Leia para mim");
+        }
+    }
+
+    if root.teaches: Example {
+        text: "Ensine uma tarefa uma vez: eu mostro os passos a quem não sabe";
+        icon: Icons.cap;
+        clicked => {
+            root.guides();
         }
     }
 

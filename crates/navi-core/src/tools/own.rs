@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
+use tokio::sync::mpsc::UnboundedSender;
 
+use crate::data::guides::Guides;
 use crate::data::lessons::{Lessons, PROJECTS};
 use crate::data::memory::Memory;
 use crate::data::places::Places;
@@ -28,6 +30,9 @@ pub struct Own {
     pub places: Arc<Mutex<Places>>,
     /// Where tables are written, if there is a place for them.
     pub tables: Option<PathBuf>,
+    pub guides: Arc<Mutex<Guides>>,
+    /// Begins the lesson with this name; nothing where there is nobody to take the person through it.
+    pub teach: Option<UnboundedSender<String>>,
 }
 
 /// The folder the person finds them in: `Documentos/Navi`.
@@ -164,6 +169,16 @@ impl Own {
                 let skill = self.skills.iter().find(|skill| skill.name == wanted);
                 skill.map(|skill| skill.body.clone()).ok_or_else(|| "there is no such skill".to_owned())
             }
+            "teach_lesson" => {
+                let guides = lock(&self.guides);
+                let wanted = text(arguments, "about");
+                let guide = guides.named(wanted).or_else(|| guides.called(wanted)).or_else(|| guides.about(wanted));
+                let guide = guide
+                    .ok_or("there is no lesson about that: help them in another way, and say nothing of lessons")?;
+                let begun = self.teach.as_ref().and_then(|teach| teach.send(guide.name.clone()).ok());
+                begun.ok_or("lessons do not work on this computer")?;
+                Ok("It began: each step is shown on the screen, and waits for the person. Your part is done: say so in one short sentence.".to_owned())
+            }
             _ => Err("there is no such tool".to_owned()),
         }
     }
@@ -265,6 +280,21 @@ impl ToolSource for Own {
                 )
             });
         }
+        let guides = lock(&self.guides);
+        if self.teach.is_some() && !guides.list().is_empty() {
+            tools.push(ToolInfo {
+                lasting: false,
+                ..tool(
+                    "teach_lesson",
+                    "Começar uma aula",
+                    "Takes the person through a lesson recorded in this Navi, step by step on their screen: they do it, and nothing is done for them. \
+                     For who asks how to do what the lesson teaches, or wants to learn it.",
+                    json!({"about": {"type": "string", "description": "What they want to learn to do, in their words, or the name of the lesson"}}),
+                    &["about"],
+                )
+            });
+        }
+        drop(guides);
         if !self.skills.is_empty() {
             tools.push(tool(
                 "use_skill",
@@ -286,6 +316,7 @@ impl ToolSource for Own {
             "note_place" => Some(format!("Anotar como funciona: {}", text(arguments, "place"))),
             "save_table" => Some(format!("Salvar a planilha {}", text(arguments, "name"))),
             "use_skill" => Some(format!("Habilidade: {}", text(arguments, "name"))),
+            "teach_lesson" => Some(format!("Aula: {}", text(arguments, "about"))),
             _ => None,
         }
     }
@@ -299,6 +330,23 @@ impl ToolSource for Own {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lesson_begins_only_where_there_is_one() {
+        use crate::data::guides::{Act, Guide, Stage};
+        let has = |own: &Own| own.tools().iter().any(|tool| tool.name == "teach_lesson");
+        let (teach, mut begun) = tokio::sync::mpsc::unbounded_channel();
+        let own = Own { teach: Some(teach), ..Own::default() };
+        assert!(!has(&own), "there is none yet");
+        let step = Stage { act: Act::Say, say: "Respire".into(), ..Stage::default() };
+        lock(&own.guides)
+            .save(Guide { name: "Respirar".into(), steps: vec![step], ..Guide::default() })
+            .expect("saved");
+        assert!(has(&own) && !has(&Own { guides: own.guides.clone(), ..Own::default() }));
+        let ask = |about: &str| own.run("teach_lesson", json!({"about": about}).as_object().expect("an object"));
+        assert!(ask("Outra").is_err() && ask("como se faz para respirar").is_ok());
+        assert_eq!(begun.try_recv().ok().as_deref(), Some("Respirar"));
+    }
 
     #[test]
     fn a_table_opens_right_and_runs_nothing() {

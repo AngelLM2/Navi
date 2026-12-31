@@ -1,0 +1,339 @@
+// What shows at the foot of the screen while a lesson is recorded, or while somebody is taken through one: what
+// to do in large letters, when there is no place to mark, and a bar with its buttons.
+import { Palette } from "std-widgets.slint";
+import { Look, Metrics, Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Button, IconButton } from "controls.slint";
+
+component Middle inherits VerticalLayout {
+    alignment: center;
+}
+
+export component GuideWindow inherits Window {
+    title: "Navi, aula";
+    icon: @image-url("icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Theme.text-font;
+
+    in property <Look> look;
+    in property <bool> seen: true;          // hidden, nothing in it moves
+    in property <bool> recording;
+    in property <bool> paused;              // while it records
+    in property <bool> over;                // they got to the end
+    in property <string> line;              // "2 de 5", "4 passos"
+    in property <string> last;              // the last step that was recorded
+    in property <float> part;               // how much is done, 0..1
+    in property <string> caption;           // what to do; empty, the mark over the thing says it
+    in property <string> note;              // and more of it, smaller
+    in property <string> help;              // what the button under it does; empty, there is none
+    in property <string> next: "Já fiz";
+    in property <bool> wants-next;          // nothing else takes it further
+    in property <bool> first;               // there is none before this one
+    in property <bool> speaks;
+    in property <bool> can-speak;
+    in property <float> larger: 1;          // the letters, for who sees badly
+
+    callback undo;
+    callback pause;
+    callback finish;
+    callback back;
+    callback go-on;
+    callback help-me;
+    callback set-speaks(bool);
+    callback again;
+    callback close-it;
+    callback drag;
+    callback fit(length, length);
+
+    out property <length> margin: 8px;
+    // The buttons have two sizes, and not all of those in between.
+    private property <bool> large: root.larger > 1.15;
+    private property <float> wide: root.large ? 1.15 : 1;
+    private property <length> bar-width: (root.recording ? 600px : root.over ? 340px : 560px) * root.wide;
+    private property <length> bar-height: root.large ? 70px : 60px;
+    private property <length> text-width: 520px * min(root.larger, 1.5);
+    private property <length> bubble-height: root.caption != "" ? words.preferred-height : 0px;
+    out property <length> wanted-width: max(root.bar-width, root.caption != "" ? root.text-width + 48px : 0px) + 2 * root.margin;
+    out property <length> wanted-height: root.bar-height + 2 * root.margin + (root.caption != "" ? root.bubble-height + 8px : 0px);
+    min-width: root.wanted-width;
+    max-width: root.wanted-width;
+    min-height: root.wanted-height;
+    max-height: root.wanted-height;
+
+    private property <{x: length, y: length}> wanted: { x: root.wanted-width, y: root.wanted-height };
+    changed wanted => {
+        root.fit(root.wanted-width, root.wanted-height);
+    }
+
+    function wear() {
+        Theme.look = root.look;
+        Palette.color-scheme = root.look.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        root.wear();
+    }
+    changed look => {
+        root.wear();
+    }
+
+    Rectangle {
+        visible: root.caption != "";
+        x: (parent.width - self.width) / 2;
+        y: root.margin;
+        width: root.text-width + 48px;
+        height: root.bubble-height;
+        border-radius: 26px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.drag();
+                }
+            }
+        }
+
+        words := VerticalLayout {
+            width: parent.width;
+            padding: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 6px;
+            alignment: start;
+            Text {
+                text: root.caption;
+                color: Theme.ink;
+                font-size: 22px * root.larger;
+                font-weight: 700;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                // Whoever does not see it hears it when it changes, with nothing to look for.
+                accessible-role: AccessibleRole.text;
+                accessible-label: root.note != "" ? root.caption + ". " + root.note : root.caption;
+                accessible-live-region: AccessibleLiveness.polite;
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.dim;
+                font-size: 15px * root.larger;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            if root.help != "": HorizontalLayout {
+                padding-top: 8px;
+                alignment: center;
+                Button {
+                    text: root.help;
+                    primary: true;
+                    large: root.large;
+                    clicked => { root.help-me(); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - root.margin;
+        width: root.bar-width;
+        height: root.bar-height;
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.bg;
+
+        // Anywhere without a button moves it.
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.drag();
+                }
+            }
+        }
+
+        if root.recording: HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 10px;
+            spacing: 6px;
+
+            Middle {
+                Rectangle {
+                    private property <bool> dim;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    border-width: root.paused ? 2px : 0px;
+                    border-color: Theme.dim;
+                    background: root.paused ? transparent : Theme.alert;
+                    opacity: self.dim && !root.paused ? 0.35 : 1;
+                    animate opacity { duration: Theme.calm; }
+                    Timer {
+                        interval: 800ms;
+                        running: root.seen && Theme.motion && !root.paused;
+                        triggered => { parent.dim = !parent.dim; }
+                    }
+                }
+            }
+
+            Text {
+                text: root.paused ? "Pausado" : root.line;
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            Rectangle { width: 4px; }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.last;
+                color: Theme.dim;
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Middle {
+                IconButton {
+                    icon: Icons.undo;
+                    tone: Theme.ink;
+                    enabled: !root.first;
+                    label: "Tirar o último passo";
+                    clicked => { root.undo(); }
+                }
+            }
+
+            Middle {
+                IconButton {
+                    icon: root.paused ? Icons.play : Icons.pause;
+                    tone: Theme.ink;
+                    label: root.paused ? "Voltar a anotar" : "Parar de anotar por enquanto";
+                    clicked => { root.pause(); }
+                }
+            }
+
+            Rectangle { width: 2px; }
+
+            Middle {
+                Button {
+                    text: "Pronto";
+                    primary: true;
+                    large: root.large;
+                    clicked => { root.finish(); }
+                }
+            }
+        }
+
+        if root.over: HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 10px;
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: "Fim da aula";
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            Middle {
+                Button {
+                    text: "De novo";
+                    large: root.large;
+                    clicked => { root.again(); }
+                }
+            }
+
+            Middle {
+                Button {
+                    text: "Fechar";
+                    primary: true;
+                    large: root.large;
+                    clicked => { root.close-it(); }
+                }
+            }
+        }
+
+        if !root.recording && !root.over: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 6px;
+
+            Middle {
+                Button {
+                    text: "Voltar";
+                    icon: Icons.left;
+                    large: root.large;
+                    enabled: !root.first;
+                    label: "Voltar um passo";
+                    clicked => { root.back(); }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: center;
+                Text {
+                    text: root.line;
+                    color: Theme.ink;
+                    font-size: Metrics.body-text;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.line;
+                    accessible-role: AccessibleRole.progress-indicator;
+                    accessible-label: "Aula";
+                    accessible-value: root.line;
+                    Rectangle {
+                        x: 0;
+                        width: max(5px, parent.width * clamp(root.part, 0, 1));
+                        border-radius: 2.5px;
+                        background: Theme.accent;
+                        animate width { duration: Theme.calm; easing: ease-out; }
+                    }
+                }
+            }
+
+            Middle {
+                Button {
+                    text: root.next;
+                    large: root.large;
+                    primary: root.wants-next;
+                    clicked => { root.go-on(); }
+                }
+            }
+
+            if root.can-speak: Middle {
+                IconButton {
+                    icon: root.speaks ? Icons.speaker : Icons.silent;
+                    tone: root.speaks ? Theme.accent : Theme.dim;
+                    label: root.speaks ? "Falando cada passo. Clique para silenciar" : "Falar cada passo em voz alta";
+                    clicked => { root.set-speaks(!root.speaks); }
+                }
+            }
+
+            Middle {
+                Button {
+                    text: "Parar";
+                    large: root.large;
+                    label: "Parar a aula";
+                    clicked => { root.close-it(); }
+                }
+            }
+        }
+    }
+}

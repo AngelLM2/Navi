@@ -121,14 +121,18 @@ def anda(x, y):
         time.sleep(0.012)
 
 
-def clica(nome, tipo="ButtonControl"):
-    caixa = controle(nome, tipo).BoundingRectangle
+def toca(caixa):
+    """Leva o mouse ate o meio, e clica."""
     anda((caixa.left + caixa.right) // 2, (caixa.top + caixa.bottom) // 2)
     time.sleep(0.15)
     ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
     time.sleep(0.05)
     ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
     time.sleep(0.35)
+
+
+def clica(nome, tipo="ButtonControl"):
+    toca(controle(nome, tipo).BoundingRectangle)
 
 
 def rola_ate(nome, tipo=None):
@@ -262,12 +266,19 @@ def cena(titulo):
 
 
 def abre_o_navi():
-    processo = subprocess.Popen([str(EXE)], env={**os.environ, "NAVI_SETTINGS": str(AJUSTES), "NAVI_PROGRAMS": str(PROGRAMAS)})
+    # Tambem para o que o Windows abrir por ela: dois cliques num arquivo.
+    os.environ.update(NAVI_SETTINGS=str(AJUSTES), NAVI_PROGRAMS=str(PROGRAMAS))
+    processo = subprocess.Popen([str(EXE)])
     navi().Exists(20, 0.2)
     time.sleep(1.5)
     return processo
 
 
+# O Edge desta maquina nunca foi aberto: sem isto, ele mostra as boas-vindas em vez da pagina, e depois oferece
+# guardar a senha e traduzir. No Chrome isso fica, como na vida real.
+for nome, valor in (("HideFirstRunExperience", 1), ("PasswordManagerEnabled", 0), ("TranslateEnabled", 0)):
+    subprocess.run(["reg", "add", r"HKLM\SOFTWARE\Policies\Microsoft\Edge", "/v", nome, "/t", "REG_DWORD", "/d", str(valor), "/f"],
+                   capture_output=True)
 PROGRAMAS = PASTA / "programas"
 PROGRAMAS.mkdir(parents=True, exist_ok=True)
 # Como o npm instala no Windows: um .cmd que abre o programa de verdade.
@@ -883,7 +894,241 @@ def mostra():
     subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True)
 
 
-@cena("28. As licenças do que vai dentro dele, num clique")
+def loja():
+    return auto.WindowControl(searchDepth=1, SubName="Minha loja")
+
+
+def na_loja(nome, tipo, espera=10):
+    """Alguma coisa da pagina da loja, pelo nome, como a Ana a conhece."""
+    item = getattr(loja(), tipo)(Name=nome)
+    assert item.Exists(espera, 0.3), f"a loja nao mostrou “{nome}”"
+    return item
+
+
+def barra():
+    return janela_de("Navi, aula")
+
+
+def na_barra():
+    return " | ".join(item.Name or "" for item, _ in auto.WalkControl(barra(), maxDepth=8)) if a_vista("Navi, aula") else ""
+
+
+def processador():
+    """Quantos segundos de processador o Navi ja usou."""
+    dito = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {processo.pid}).TotalProcessorTime.TotalSeconds"],
+                          capture_output=True, text=True).stdout.strip()
+    return float(dito.replace(",", ".") or 0)
+
+
+def gasto(titulo, desde, usado):
+    notas.append(f"      {titulo}: {100 * (processador() - usado) / (time.time() - desde):.0f}% de um nucleo")
+
+
+AULA = "Baixar o relatório de dezembro"
+# Todo navegador sabe que o que termina em “localhost” e este computador.
+LOJA = "minhaloja.localhost:8765"
+RECEBIDA = PASTA / f"{AULA}.aula"
+DOCUMENTOS = pathlib.Path(os.environ["USERPROFILE"]) / "Documents" / "Navi" / f"{AULA}.aula"
+
+
+@cena("28. A Ana sabe fazer: ela faz uma vez, e o Navi anota cada passo")
+def ensina():
+    vira_so_o_mascote()
+    subprocess.Popen([str(CHROME), f"--user-data-dir={PASTA / 'chrome'}", "--no-first-run", "--no-default-browser-check",
+                      "--window-position=60,20", f"--window-size=1050,{int(800 / ESCALA)}", f"http://{LOJA}/"])
+    assert loja().Exists(25, 0.3), "a loja nao abriu"
+    time.sleep(2)
+    frente(loja())
+    vistos = len(brain.visto)
+    na_frente()
+    pede("vou te ensinar a baixar o relatório de dezembro")
+    ate(lambda: "Faça a tarefa do seu jeito" in na_barra(), 10, lambda: f"nao comecou a gravar: {na_barra()}")
+    assert not navi().Exists(0.5, 0.1), "a janela do Navi ficou na frente"
+    time.sleep(1.5)
+    print_da_tela("28-gravando")
+    desde, usado = time.time(), processador()
+    frente(loja())
+    toca(na_loja("Minha conta", "HyperlinkControl").BoundingRectangle)
+    toca(na_loja("E-mail", "EditControl").BoundingRectangle)
+    digita("ana@loja.com")
+    toca(na_loja("Senha", "EditControl").BoundingRectangle)
+    digita("girassol9")
+    toca(na_loja("Entrar", "ButtonControl").BoundingRectangle)
+    time.sleep(1)
+    toca(na_loja("Pedidos", "HyperlinkControl").BoundingRectangle)
+    toca(na_loja("Buscar", "ComboBoxControl").BoundingRectangle)
+    digita("dez")
+    aperta("enter")
+    time.sleep(0.6)
+    toca(na_loja("Baixar", "ButtonControl").BoundingRectangle)
+    ate(lambda: "Clique em “Baixar”" in na_barra(), 6, lambda: f"nao anotou: {na_barra()}")
+    gasto("gravando uma aula", desde, usado)
+    time.sleep(1.2)
+    print_da_tela("28-anotou")
+    toca(barra().ButtonControl(Name="Pronto").BoundingRectangle)
+    espera("Confira a aula")
+    time.sleep(1)
+    print_da_tela("28-confira")
+    # So o que esta a vista: o resto da lista vem quando ela desce.
+    for passo in (f"Abra o site {LOJA}", "Clique em “Minha conta”", "Escreva em “E-mail”"):
+        assert passo in tudo(), f"falta o passo {passo}: {tudo()[-900:]}"
+    assert "girassol" not in tudo(), "a senha apareceu"
+    toca(controle("Quem ensina", "EditControl").BoundingRectangle)
+    digita("Ana")
+    rola_ate("Guardar")
+    clica("Guardar")
+    espera("me ensina a baixar o relatório de dezembro")
+    time.sleep(1.5)
+    print_da_tela("28-guardada")
+    guardada = (PASTA / "aulas.json").read_text(encoding="utf-8")
+    assert "girassol" not in guardada, "a senha foi guardada"
+    assert "ana@loja.com" not in guardada, "o e-mail dela foi guardado"
+    passos = [(passo["do"], passo.get("thing", {}).get("name", "")) for passo in json.loads(guardada)[0]["steps"]]
+    assert passos == [("open", ""), ("press", "Minha conta"), ("write", "E-mail"), ("write", "Senha"), ("press", "Entrar"),
+                      ("press", "Pedidos"), ("write", "Buscar"), ("press", "Baixar")], f"anotou outra coisa: {passos}"
+    assert len(brain.visto) == vistos, "gastou IA para gravar"
+
+
+@cena("29. Ela manda a aula para a Bia, que não precisa ir atrás dela")
+def manda():
+    clica("Mandar para alguém")
+    espera("Copiei “")
+    time.sleep(1.5)
+    print_da_tela("29-mandar")
+    copiado = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Clipboard -Format FileDropList).FullName"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+    assert ".aula" in copiado, f"o arquivo nao foi copiado: {copiado}"
+    shutil.copy(DOCUMENTOS, RECEBIDA)
+    # Agora o computador e o da Bia: la nao ha aula nenhuma, e a loja esta fechada.
+    clica("Apagar a aula")
+    espera("Ela não volta")
+    clica("Apagar")
+    ate(lambda: AULA not in tudo(), 6, "a aula nao foi apagada")
+    subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True)
+    vira_so_o_mascote()
+    time.sleep(1.5)
+    shutil.copyfile(RECEBIDA, pathlib.Path(os.environ["USERPROFILE"]) / "Downloads" / RECEBIDA.name)
+    ate(lambda: "Chegou uma aula" in balao(), 15, lambda: f"ele nao viu chegar: {balao()}")
+    time.sleep(1.5)
+    print_da_tela("29-chegou")
+    rosto = meio(mascote())
+    anda(*rosto)
+    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+    espera("Chegou uma aula", 10)
+    espera("Feita por Ana")
+    espera("o Navi não vê")
+    time.sleep(1.5)
+    print_da_tela("29-recebida")
+
+
+@cena("30. A Bia nunca fez isso: o mascote leva, um passo de cada vez, e espera")
+def aprende():
+    vistos = len(brain.visto)
+    clica("Começar")
+    ate(lambda: f"Abra o site {LOJA}" in na_barra(), 10, lambda: f"nao comecou: {na_barra()}")
+    time.sleep(1.2)
+    print_da_tela("30-abra")
+    toca(barra().ButtonControl(Name="Abrir para mim").BoundingRectangle)
+    assert loja().Exists(25, 0.3), "a loja nao abriu"
+
+    def passo(numero, diz):
+        """Espera o circulo e o balao deste passo, e devolve onde e."""
+        ate(lambda: f"{numero} de 8" in na_barra() and a_vista("Navi, aqui") and diz in balao(), 20,
+            lambda: f"nao chegou no passo {numero}: {na_barra()} | {balao()}")
+        time.sleep(0.9)
+        return janela_de("Navi, aqui").BoundingRectangle
+
+    def confere(anel, coisa):
+        x, y = (anel.left + anel.right) // 2, (anel.top + anel.bottom) // 2
+        caixa = coisa.BoundingRectangle
+        assert caixa.left <= x <= caixa.right and caixa.top <= y <= caixa.bottom, f"o circulo {anel} nao esta em {caixa}"
+
+    onde = passo(2, "Minha conta")
+    desde, usado = time.time(), processador()
+    confere(onde, na_loja("Minha conta", "HyperlinkControl"))
+    print_da_tela("30-minha-conta")
+    # Ela clica no lugar errado, e nada de ruim acontece.
+    toca(na_loja("Início", "HyperlinkControl").BoundingRectangle)
+    ate(lambda: "Quase! É aqui." in balao(), 6, lambda: f"nao disse que era outro: {balao()}")
+    print_da_tela("30-quase")
+    time.sleep(1)
+    toca(janela_de("Navi, aqui").BoundingRectangle)
+    toca(passo(3, "E-mail"))
+    digita("bia@loja.com")
+    onde = passo(4, "Senha")
+    print_da_tela("30-senha")
+    toca(onde)
+    digita("margarida7")
+    toca(passo(5, "Entrar"))
+    toca(passo(6, "Pedidos"))
+    toca(passo(7, "Buscar"))
+    digita("dez")
+    aperta("enter")
+    onde = passo(8, "Baixar")
+    gasto("levando alguem por uma aula", desde, usado)
+    confere(onde, na_loja("Baixar", "ButtonControl"))
+    print_da_tela("30-baixar")
+    toca(onde)
+    ate(lambda: "Pronto! Você fez tudo." in na_barra(), 8, lambda: f"nao terminou: {na_barra()}")
+    assert loja().Name.startswith("Baixou Dezembro"), f"nao foi ela que baixou: {loja().Name}"
+    time.sleep(1.5)
+    print_da_tela("30-pronto")
+    toca(barra().ButtonControl(Name="Fechar").BoundingRectangle)
+    ate(lambda: not a_vista("Navi, aula") and not a_vista("Navi, aqui"), 5, "a barra ficou")
+    assert len(brain.visto) == vistos, "gastou IA para ensinar"
+    textos = [arquivo.read_text(encoding="utf-8", errors="replace") for arquivo in PASTA.glob("*.json")]
+    assert not any("margarida7" in texto for texto in textos), "a senha dela foi guardada"
+
+
+@cena("31. Outro dia, ela só pergunta: a IA sabe que existe a aula, e começa")
+def lembra_da_aula():
+    def para():
+        toca(barra().ButtonControl(Name="Parar a aula").BoundingRectangle)
+        ate(lambda: not a_vista("Navi, aula") and not a_vista("Navi, aqui"), 6, "a aula nao parou")
+
+    def no_passo(numero, segundos=15):
+        ate(lambda: f"{numero} de 8" in na_barra(), segundos, lambda: f"nao foi para o passo {numero}: {na_barra()} | {balao()}")
+
+    na_frente()
+    aperta("ctrl", "n")
+    pede("não lembro como tira aquele relatório da loja")
+    # O site ja esta aberto.
+    no_passo(2, 20)
+    time.sleep(1.5)
+    # Ela ja entrou na conta hoje, e diz isso. Ele ve que a senha tambem nao precisa, e vai direto aos pedidos.
+    toca(barra().ButtonControl(Name="Pular").BoundingRectangle)
+    ate(lambda: "6 de 8" in na_barra() and "Pedidos" in balao(), 15,
+        lambda: f"nao pulou o que ja estava feito: {na_barra()} | {balao()}")
+    time.sleep(1.5)
+    print_da_tela("31-ja-entrou")
+    # Sem tirar a mao do teclado.
+    aperta("win", "alt", "v")
+    no_passo(5)
+    aperta("win", "alt", "p")
+    no_passo(6)
+    para()
+    # Parou no meio: da para continuar dali.
+    na_frente()
+    aperta("ctrl", "l")
+    espera("Continuar do passo 6")
+    time.sleep(1.2)
+    print_da_tela("31-continuar")
+    clica("Continuar do passo 6")
+    ate(lambda: "6 de 8" in na_barra() and "Pedidos" in balao(), 15, lambda: f"nao continuou: {na_barra()} | {balao()}")
+    para()
+    # Dois cliques no arquivo abrem no Navi que ja esta aberto.
+    vira_so_o_mascote()
+    os.startfile(RECEBIDA)
+    espera("Você já tem esta aula", 20)
+    time.sleep(1.5)
+    print_da_tela("31-dois-cliques")
+    clica("Agora não")
+    for programa in ("chrome.exe", "msedge.exe"):
+        subprocess.run(["taskkill", "/f", "/im", programa], capture_output=True)
+
+
+@cena("32. As licenças do que vai dentro dele, num clique")
 def licencas():
     aperta("ctrl", ",")
     clica("Aparência", None)
@@ -896,7 +1141,7 @@ def licencas():
     aperta("esc")
 
 
-@cena("29. Esquecido, ele dorme no canto dele")
+@cena("33. Esquecido, ele dorme no canto dele")
 def dorme():
     for _ in range(3):
         if mascote().Exists(1, 0.2):
@@ -914,7 +1159,7 @@ processo.kill()
 gravando = False
 camera.join()
 relatorio = "\n".join(notas) + "\n\nO que chegou na IA:\n" + "\n".join(brain.visto)
-for arquivo in ("memoria.json", "licoes.json", "rotinas.json", "projetos.json", "uso.json"):
+for arquivo in ("memoria.json", "licoes.json", "rotinas.json", "projetos.json", "uso.json", "aulas.json"):
     if (PASTA / arquivo).exists():
         relatorio += f"\n\n{arquivo}:\n" + (PASTA / arquivo).read_text(encoding="utf-8")
 (SAIDA / "relatorio.txt").write_text(relatorio, encoding="utf-8")

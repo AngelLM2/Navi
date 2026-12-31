@@ -1,0 +1,561 @@
+// The lessons: the ones there are, one that somebody sent, and one being looked over before it is kept.
+import { Theme, Metrics } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Button, IconButton, LineEdit, Segmented, Switch } from "controls.slint";
+import { Card, Middle, Problem, Quiet, Row, ShownEdit } from "settings/parts.slint";
+
+export struct GuideView {
+    name: string,
+    about: string,          // "5 passos em loja.com. Feita por Ana"
+    mine: bool,             // nobody sent it: an AI may do it too
+    step: int,              // where they stopped, from 1; 0, nowhere
+}
+
+// A step of the one being looked over.
+export struct StageView {
+    say: string,            // what the one who learns will read
+    hint: string,           // and what it is if they write nothing
+    place: string,          // where, if it is not where the one before was
+    typed: string,          // what was written while it was recorded
+    always: bool,           // everybody writes that
+    can-any: bool,          // it is one of a list
+    any: bool,              // each one chooses theirs
+    nameless: bool,
+    writes: bool,
+    secret: bool,
+    carried: string,        // the name of the thing, when it goes in the file and nobody would notice
+    twins: int,             // how many others there have the same name
+}
+
+export struct GuidesView {
+    can: bool,              // this system has what it takes
+    does: bool,             // an AI may use the computer
+    guides: [GuideView],
+    said: string,           // what came of the last thing they did here
+    problem: string,
+    arrivals: bool,
+    has-received: bool,
+    received: GuideView,
+    secrets: string,        // where it asks for something that is only theirs
+    warning: string,
+    is-kept: bool,          // it was kept already, and is about to begin
+    drafting: bool,
+    changing: bool,         // one that was kept already
+    replaces: bool,         // there is one with this name
+    can-speak: bool,
+    speaks: bool,
+    opens: bool,            // the files of lessons, with Navi
+}
+
+component Title inherits Text {
+    color: Theme.ink;
+    font-family: Theme.title-font;
+    font-size: Metrics.section-text;
+    font-weight: 700;
+    vertical-alignment: center;
+}
+
+component GuideCard inherits Card {
+    in property <GuideView> guide;
+    in property <bool> does;
+    in property <bool> can;
+    callback begin;
+    callback restart;
+    callback do-it;
+    callback change;
+    callback send;
+    callback remove;
+    private property <bool> sure;           // it was asked to go: once more, and it goes
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 20px;
+        spacing: 12px;
+        VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: root.guide.name;
+                color: Theme.ink;
+                font-size: 15px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+
+            Quiet {
+                text: root.guide.about;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            if !root.sure && root.can: Middle {
+                Button {
+                    text: root.guide.step > 0 ? "Continuar do passo " + root.guide.step : "Começar";
+                    label: self.text + ": " + root.guide.name;
+                    clicked => { root.begin(); }
+                }
+            }
+
+            if !root.sure && root.can && root.guide.step > 0: Middle {
+                Button {
+                    text: "Do começo";
+                    label: "Do começo: " + root.guide.name;
+                    clicked => { root.restart(); }
+                }
+            }
+
+            if !root.sure: Middle {
+                Button {
+                    text: "Mandar";
+                    icon: Icons.share;
+                    label: "Mandar para alguém: " + root.guide.name;
+                    clicked => { root.send(); }
+                }
+            }
+
+            if !root.sure: Rectangle { horizontal-stretch: 1; }
+
+            if !root.sure && root.does && root.guide.mine: Middle {
+                IconButton {
+                    icon: Icons.bolt;
+                    label: "Pedir para a IA fazer por mim";
+                    clicked => { root.do-it(); }
+                }
+            }
+
+            if !root.sure: Middle {
+                IconButton {
+                    icon: Icons.edit;
+                    label: "Mudar a aula";
+                    clicked => { root.change(); }
+                }
+            }
+
+            if root.sure: Text {
+                horizontal-stretch: 1;
+                text: "Apagar esta aula? Ela não volta.";
+                color: Theme.ink;
+                font-size: Metrics.body-text;
+                vertical-alignment: center;
+            }
+
+            if root.sure: Middle {
+                Button {
+                    text: "Apagar";
+                    primary: true;
+                    clicked => { root.remove(); }
+                }
+            }
+
+            // It stays, so that the keyboard has where to be.
+            Middle {
+                IconButton {
+                    icon: root.sure ? Icons.close : Icons.trash;
+                    label: root.sure ? "Não apagar" : "Apagar a aula";
+                    clicked => { root.sure = !root.sure; }
+                }
+            }
+        }
+    }
+}
+
+component StageRow inherits HorizontalLayout {
+    in property <StageView> stage;
+    in property <int> number;
+    callback say(string);
+    callback set-always(bool);
+    callback set-any(bool);
+    callback drop-name;
+    callback explain;
+    callback remove;
+    spacing: 8px;
+
+    VerticalLayout {
+        alignment: start;
+        padding-top: root.stage.place != "" ? 28px : 7px;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.panel;
+            Text {
+                text: root.number;
+                color: Theme.accent;
+                font-size: Metrics.small-text;
+                font-weight: 700;
+            }
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        if root.stage.place != "": Quiet {
+            height: 15px;
+            text: root.stage.place;
+            font-weight: 600;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        ShownEdit {
+            shown: root.stage.say;
+            placeholder-text: root.stage.hint;
+            accessible-label: "Passo " + root.number;
+            edited(text) => { root.say(text); }
+        }
+
+        if root.stage.nameless: Problem {
+            text: root.stage.writes ? "Este campo não tem nome. Diga com as suas palavras onde escrever."
+                : "Este botão não tem nome. Diga com as suas palavras onde clicar.";
+        }
+
+        if root.stage.twins > 0: Quiet {
+            text: "Há " + (root.stage.twins + 1) + " com esse nome aqui. O círculo vai no certo, mas ajuda dizer qual é, como “o de dezembro”.";
+        }
+
+        if root.stage.carried != "": HorizontalLayout {
+            spacing: 10px;
+            Middle {
+                horizontal-stretch: 1;
+                Quiet {
+                    text: "Para achar na tela, a aula leva o nome “" + root.stage.carried + "”.";
+                }
+            }
+
+            Middle {
+                Button {
+                    text: "Tirar o nome";
+                    label: "Tirar o nome do passo " + root.number;
+                    clicked => { root.drop-name(); }
+                }
+            }
+        }
+
+        if root.stage.typed != "" && !root.stage.secret: Segmented {
+            model: ["Cada um escreve o seu", "Sempre “" + root.stage.typed + "”"];
+            current-index: root.stage.always ? 1 : 0;
+            selected => { root.set-always(self.current-index == 1); }
+        }
+
+        if root.stage.can-any: Segmented {
+            model: ["É este mesmo", "Cada um escolhe o seu"];
+            current-index: root.stage.any ? 1 : 0;
+            selected => { root.set-any(self.current-index == 1); }
+        }
+
+        if root.stage.secret: HorizontalLayout {
+            spacing: 7px;
+            Middle {
+                Icon {
+                    size: 15px;
+                    source: Icons.lock;
+                    color: Theme.accent;
+                }
+            }
+
+            Quiet {
+                horizontal-stretch: 1;
+                text: "Cada um põe o seu. O Navi não viu o que você escreveu aqui.";
+            }
+        }
+    }
+
+    VerticalLayout {
+        alignment: start;
+        padding-top: root.stage.place != "" ? 24px : 3px;
+        HorizontalLayout {
+            IconButton {
+                icon: Icons.plus;
+                label: "Explicar algo antes deste passo";
+                clicked => { root.explain(); }
+            }
+
+            IconButton {
+                icon: Icons.trash;
+                label: "Tirar este passo";
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
+export component GuidesPage inherits VerticalLayout {
+    in property <GuidesView> view;
+    in property <[StageView]> stages;
+    in-out property <string> name;
+    in-out property <string> by;
+    callback record;
+    callback begin(string);
+    callback restart(string);
+    callback do-it(string);
+    callback change(string);
+    callback send(string);
+    callback remove(string);
+    callback open-file;
+    callback set-arrivals(bool);
+    callback set-speaks(bool);
+    callback set-opens(bool);
+    callback keep-received(bool);       // and begin it
+    callback refuse-received;
+    callback say-stage(int, string);
+    callback set-always(int, bool);
+    callback set-any(int, bool);
+    callback drop-name(int);
+    callback explain(int);              // before this one; after the last, how many there are
+    callback remove-stage(int);
+    callback name-changed(string);
+    callback try-it;
+    callback keep;
+    callback throw-away;
+    private property <bool> sure;           // it was asked to be thrown away: once more, and it is
+    // Whoever got one has no use for how to teach, for now.
+    private property <bool> is-new: root.view.guides.length == 0 && !root.view.has-received;
+    padding: 24px;
+    padding-top: 18px;
+    spacing: 14px;
+    alignment: start;
+
+    // ---- the ones there are ----
+    if !root.view.drafting: HorizontalLayout {
+        spacing: 12px;
+        Title {
+            horizontal-stretch: 1;
+            text: root.is-new ? "Ensine uma vez, para sempre" : "Aulas";
+        }
+
+        if root.view.can: Button {
+            text: "Ensinar uma tarefa";
+            icon: Icons.cap;
+            primary: !root.view.has-received;
+            clicked => { root.record(); }
+        }
+    }
+
+    if !root.view.drafting && root.is-new: Quiet {
+        text: "Quem sabe faz a tarefa uma vez, do jeito de sempre, e o Navi anota cada passo. Depois ele mostra na tela de qualquer pessoa onde clicar, um passo de cada vez, e espera. Não precisa de IA, e nada sai deste computador.";
+        font-size: Metrics.body-text;
+    }
+
+    if !root.view.drafting && root.view.has-received: Card {
+        border-width: 2px;
+        border-color: root.view.warning != "" ? Theme.alert : Theme.accent;
+        VerticalLayout {
+            padding: 18px;
+            padding-left: 20px;
+            spacing: 8px;
+            Text {
+                text: !root.view.is-kept ? "Chegou uma aula" : root.view.warning != "" ? "Antes de começar" : "Você já tem esta aula";
+                color: Theme.accent;
+                font-size: Metrics.small-text;
+                font-weight: 700;
+            }
+
+            Text {
+                text: root.view.received.name;
+                color: Theme.ink;
+                font-size: 18px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+
+            Quiet {
+                text: root.view.received.about;
+                font-size: Metrics.body-text;
+            }
+
+            if root.view.warning != "": Problem {
+                text: root.view.warning;
+            }
+
+            if root.view.secrets != "": Quiet {
+                text: "Ela pede um dado só seu em " + root.view.secrets + ". Você digita direto lá: o Navi não vê.";
+                font-size: Metrics.body-text;
+            }
+
+            Quiet {
+                text: "O Navi só mostra onde clicar, e quem faz é você. Siga apenas aulas de quem você conhece.";
+                font-size: Metrics.body-text;
+            }
+
+            HorizontalLayout {
+                padding-top: 6px;
+                spacing: 8px;
+                alignment: start;
+                if root.view.can: Button {
+                    text: root.view.warning != "" ? "Confio, começar" : "Começar";
+                    primary: root.view.warning == "";
+                    clicked => { root.keep-received(true); }
+                }
+
+                if !root.view.is-kept: Button {
+                    text: "Só guardar";
+                    clicked => { root.keep-received(false); }
+                }
+
+                Button {
+                    text: root.view.is-kept ? "Agora não" : "Não quero";
+                    primary: root.view.warning != "";
+                    clicked => { root.refuse-received(); }
+                }
+            }
+        }
+    }
+
+    if root.view.problem != "": Problem {
+        text: root.view.problem;
+    }
+
+    if root.view.said != "": Text {
+        text: root.view.said;
+        color: Theme.ink;
+        font-size: Metrics.body-text;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+
+    for guide in root.view.drafting ? [] : root.view.guides: GuideCard {
+        guide: guide;
+        can: root.view.can;
+        does: root.view.does;
+        begin => { root.begin(guide.name); }
+        restart => { root.restart(guide.name); }
+        do-it => { root.do-it(guide.name); }
+        change => { root.change(guide.name); }
+        send => { root.send(guide.name); }
+        remove => { root.remove(guide.name); }
+    }
+
+    if !root.view.drafting: HorizontalLayout {
+        padding-top: 4px;
+        spacing: 14px;
+        Middle {
+            Button {
+                text: "Abrir uma aula";
+                icon: Icons.folder;
+                clicked => { root.open-file(); }
+            }
+        }
+
+        Middle {
+            horizontal-stretch: 1;
+            Quiet {
+                text: "Recebeu um arquivo “.aula”? Abra aqui, ou arraste para o Navi.";
+            }
+        }
+    }
+
+    if !root.view.drafting: VerticalLayout {
+        spacing: 2px;
+        if root.view.can && root.view.can-speak: Switch {
+            text: "Falar cada passo em voz alta";
+            checked: root.view.speaks;
+            toggled => { root.set-speaks(self.checked); }
+        }
+
+        Switch {
+            text: "Avisar quando chegar uma aula nos Downloads";
+            checked: root.view.arrivals;
+            toggled => { root.set-arrivals(self.checked); }
+        }
+
+        if root.view.can: Switch {
+            text: "Abrir arquivos de aula com dois cliques";
+            checked: root.view.opens;
+            toggled => { root.set-opens(self.checked); }
+        }
+    }
+
+    // ---- the one being looked over ----
+    if root.view.drafting: Title { text: "Confira a aula"; }
+
+    if root.view.drafting: Row {
+        label: "Nome";
+        LineEdit {
+            text <=> root.name;
+            placeholder-text: "Ex.: baixar o relatório do mês";
+            accessible-label: "Nome da aula";
+            edited(text) => { root.name-changed(text); }
+        }
+    }
+
+    if root.view.drafting: Row {
+        label: "Quem ensina";
+        LineEdit {
+            text <=> root.by;
+            placeholder-text: "Seu nome, se quiser";
+            accessible-label: "Quem ensina";
+        }
+    }
+
+    if root.view.drafting: Quiet {
+        text: "É isto que a pessoa vai ler em cada passo. Mude as palavras à vontade, e tire o que for só seu.";
+        font-size: Metrics.body-text;
+    }
+
+    for stage[i] in root.view.drafting ? root.stages : []: StageRow {
+        stage: stage;
+        number: i + 1;
+        say(text) => { root.say-stage(i, text); }
+        set-always(on) => { root.set-always(i, on); }
+        set-any(on) => { root.set-any(i, on); }
+        drop-name => { root.drop-name(i); }
+        explain => { root.explain(i); }
+        remove => { root.remove-stage(i); }
+    }
+
+    if root.view.drafting: HorizontalLayout {
+        padding-left: 36px;
+        alignment: start;
+        Button {
+            text: "Explicar algo no fim";
+            icon: Icons.plus;
+            clicked => { root.explain(root.stages.length); }
+        }
+    }
+
+    if root.view.drafting && root.view.replaces: Quiet {
+        text: "Já existe uma aula com esse nome: ao guardar, esta fica no lugar dela.";
+        font-size: Metrics.body-text;
+    }
+
+    if root.view.drafting: HorizontalLayout {
+        padding-top: 4px;
+        spacing: 8px;
+        Button {
+            text: "Guardar";
+            primary: true;
+            enabled: root.name != "" && root.stages.length > 0;
+            clicked => { root.keep(); }
+        }
+
+        if root.view.can: Button {
+            text: "Testar agora";
+            enabled: root.stages.length > 0;
+            clicked => { root.try-it(); }
+        }
+
+        Button {
+            text: root.sure ? "Jogar fora mesmo?" : root.view.changing ? "Deixar como estava" : "Jogar fora";
+            clicked => {
+                // Of one that was kept, only what was changed now goes.
+                if (root.sure || root.view.changing) {
+                    root.throw-away();
+                }
+                root.sure = !root.sure && !root.view.changing;
+            }
+        }
+
+        Quiet {
+            horizontal-stretch: 1;
+            text: root.stages.length == 0 ? "Falta pelo menos um passo." : root.name == "" ? "Falta dar um nome, lá em cima." : "";
+            vertical-alignment: center;
+        }
+    }
+
+    // Asked long ago, it is not a yes.
+    Timer {
+        interval: 6s;
+        running: root.sure;
+        triggered => { root.sure = false; }
+    }
+}

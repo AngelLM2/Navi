@@ -249,6 +249,7 @@ impl App {
             lessons: if settings.memory { lock(&self.lessons).told() } else { String::new() },
             skills: skills::told(&skills::all(Some(&self.skills_folder()))),
             routines: lock(&self.routines).told(),
+            guides: if self.computer.is_some() { lock(&self.guides).told() } else { String::new() },
             alone: settings.trust == Trust::Full,
             shows: settings.access.shows && settings.computer,
         })

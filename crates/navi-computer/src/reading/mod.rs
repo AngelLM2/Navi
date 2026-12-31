@@ -15,6 +15,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
+#[cfg(windows)]
+pub(crate) use windows::documents_in;
 
 /// Between one look at the voice and the next.
 const TICK: Duration = Duration::from_millis(40);

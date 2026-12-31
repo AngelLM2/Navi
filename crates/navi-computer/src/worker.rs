@@ -8,6 +8,8 @@ use base64::Engine as _;
 use image::RgbaImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
+use navi_core::data::guides::app_in_words;
+use navi_core::data::store::plain;
 use navi_core::tools::{Picture, ToolOutput, called};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -80,6 +82,8 @@ pub(crate) fn work<H: Hands>(
                 | Job::Picture(answer)
                 | Job::Reading(answer)
                 | Job::Open(_, answer)
+                | Job::GoTo(_, answer)
+                | Job::GoBack(_, answer)
                 | Job::Zoom { answer, .. },
                 Err(why),
             ) => {
@@ -102,6 +106,12 @@ pub(crate) fn work<H: Hands>(
             }
             (Job::Open(what, answer), Ok(desk)) => {
                 let _ = answer.send(desk.open(&what).unwrap_or_else(ToolOutput::failure));
+            }
+            (Job::GoTo(app, answer), Ok(desk)) => {
+                let _ = answer.send(desk.go_to(&app).unwrap_or_else(ToolOutput::failure));
+            }
+            (Job::GoBack(window, answer), Ok(desk)) => {
+                let _ = answer.send(desk.go_back(window).unwrap_or_else(ToolOutput::failure));
             }
             (job @ (Job::Context(_) | Job::Zoom { .. }), Ok(desk)) => desk.do_for_the_person(job),
         }
@@ -697,6 +707,26 @@ impl<H: Hands> Desk<H> {
         // Something new takes longer to show than a click.
         self.hands.wait(1200);
         Ok(ToolOutput::text(format!("Opened {name}. It may still be loading: look before going on.")))
+    }
+
+    fn go_to(&mut self, app: &str) -> Result<ToolOutput, String> {
+        if app.contains(['\\', '/', ':']) {
+            return Err("that is not the name of an app".to_owned());
+        }
+        let wanted = plain(app);
+        let is_it = |window: &WindowInfo| plain(&app_in_words(&window.app)) == wanted || plain(&window.app) == wanted;
+        let Some(window) = self.hands.windows()?.into_iter().find(is_it) else { return self.open(app) };
+        self.hands.switch_to(window.id)?;
+        self.forget();
+        Ok(ToolOutput::text(format!("In front: {}", window.title)))
+    }
+
+    fn go_back(&mut self, window: isize) -> Result<ToolOutput, String> {
+        let is_there = self.hands.windows()?.into_iter().find(|other| other.id == window);
+        let window = is_there.ok_or("that window is closed")?;
+        self.hands.switch_to(window.id)?;
+        self.forget();
+        Ok(ToolOutput::text(format!("In front: {}", window.title)))
     }
 
     /// By its name it is looked for in the window as it is now.

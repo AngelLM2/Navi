@@ -462,7 +462,7 @@ fn area_of(element: &UIElement) -> Option<Area> {
 }
 
 /// The documents of a window that are in sight, the largest first.
-fn documents_in(automation: &UIAutomation, window: isize) -> Uia<Vec<UIElement>> {
+pub(crate) fn documents_in(automation: &UIAutomation, window: isize) -> Uia<Vec<UIElement>> {
     let kind = Variant::from(ControlType::Document as i32);
     let is_document = automation.create_property_condition(UIProperty::ControlType, kind, None)?;
     let root = automation.element_from_handle(Handle::from(system::handle(window)))?;

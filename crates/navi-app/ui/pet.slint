@@ -120,6 +120,7 @@ export component PetWindow inherits Window {
         background: Theme.bg;
         accessible-role: AccessibleRole.text;
         accessible-label: root.balloon;
+        accessible-live-region: AccessibleLiveness.polite;
 
         if root.listening: Waves {
             x: (parent.width - self.width) / 2;

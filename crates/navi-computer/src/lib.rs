@@ -4,6 +4,7 @@
 //! What Windows does is behind [`Hands`], so everything that decides is tested without it.
 
 mod access;
+pub mod guide;
 mod keys;
 pub mod reading;
 mod risk;
@@ -155,6 +156,8 @@ pub(crate) enum Job {
     Picture(oneshot::Sender<ToolOutput>),
     Reading(oneshot::Sender<ToolOutput>),
     Open(String, oneshot::Sender<ToolOutput>),
+    GoTo(String, oneshot::Sender<ToolOutput>),
+    GoBack(isize, oneshot::Sender<ToolOutput>),
     Zoom {
         to: Size,
         whole_screen: bool,
@@ -236,6 +239,16 @@ impl Computer {
     /// Opens an app, a page, a file or a folder that the person chose themselves.
     pub async fn open(&self, what: String) -> ToolOutput {
         self.ask(|answer| Job::Open(what, answer)).await.unwrap_or_else(gone)
+    }
+
+    /// To a window of this app, by its name; it is opened if there is none.
+    pub async fn go_to(&self, app: String) -> ToolOutput {
+        self.ask(|answer| Job::GoTo(app, answer)).await.unwrap_or_else(gone)
+    }
+
+    /// To this very window. A failure if it is gone.
+    pub async fn go_back(&self, window: isize) -> ToolOutput {
+        self.ask(|answer| Job::GoBack(window, answer)).await.unwrap_or_else(gone)
     }
 
     /// Makes what the person is looking at larger or smaller. `times`: how many steps, if not the usual.

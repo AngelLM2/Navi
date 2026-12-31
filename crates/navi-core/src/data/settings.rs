@@ -62,6 +62,7 @@ pub struct Settings {
     pub voice: Voice,
     pub pet: Pet,
     pub access: Access,
+    pub teaching: Teaching,
 }
 
 /// Who works in the person's projects, and how.
@@ -198,6 +199,30 @@ impl Default for Access {
     }
 }
 
+/// The lessons one person records and another is taken through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Teaching {
+    /// Each step is said aloud too.
+    pub speaks: bool,
+    /// One that comes in the folder of the downloads is offered.
+    pub arrivals: bool,
+    /// The ones that came until then were offered already, in seconds.
+    pub seen: u64,
+    /// What the person signs theirs with.
+    pub by: String,
+    /// The files of lessons open with Navi.
+    pub opens: bool,
+    /// The ones they stopped in the middle, by name, and in which step.
+    pub halfway: BTreeMap<String, usize>,
+}
+
+impl Default for Teaching {
+    fn default() -> Self {
+        Self { speaks: false, arrivals: true, seen: 0, by: String::new(), opens: true, halfway: BTreeMap::new() }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -226,6 +251,7 @@ impl Default for Settings {
             voice: Voice::default(),
             pet: Pet::default(),
             access: Access::default(),
+            teaching: Teaching::default(),
         }
     }
 }

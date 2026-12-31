@@ -1,6 +1,7 @@
 //! What stays on this computer.
 
 pub mod base;
+pub mod guides;
 pub mod history;
 pub mod lessons;
 pub mod memory;

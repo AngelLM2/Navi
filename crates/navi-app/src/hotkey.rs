@@ -26,6 +26,9 @@ pub enum Which {
     Skip,
     /// Esc, while a voice speaks: it is for the voice, and not for the window it reads.
     Stop,
+    /// In a lesson, to the next step and back to the one before: who learns has their hands in another window.
+    Next,
+    Before,
 }
 
 const OF_MUSIC: [(Which, Code); 3] = [
@@ -33,6 +36,9 @@ const OF_MUSIC: [(Which, Code); 3] = [
     (Which::Back, Code::MediaTrackPrevious),
     (Which::Skip, Code::MediaTrackNext),
 ];
+
+/// Kept only while a lesson is on: “próximo” and “voltar”. With the arrows, Windows puts the window on one side.
+pub const OF_A_LESSON: [(Which, &str); 2] = [(Which::Next, "Win+Alt+P"), (Which::Before, "Win+Alt+V")];
 
 type Known = Arc<Mutex<BTreeMap<u32, Which>>>;
 
@@ -102,6 +108,17 @@ impl Hotkeys {
         }
     }
 
+    pub fn take_the_lesson_keys(&mut self, on: bool) {
+        for (which, keys) in OF_A_LESSON {
+            if on {
+                // Another program may have them: the buttons are still there.
+                let _ = self.take(which, keys);
+            } else {
+                self.let_go(which);
+            }
+        }
+    }
+
     pub fn take_the_music_keys(&mut self, on: bool) {
         for (which, code) in OF_MUSIC {
             if on {
@@ -165,6 +182,7 @@ mod tests {
         for keys in [DEFAULT_HOTKEY, &Access::default().hotkey, "Alt+N", "F9", " ctrl+alt+k ", "Super+J", "windows+j"] {
             assert!(parse(keys).is_ok(), "{keys}");
         }
+        assert!(OF_A_LESSON.iter().all(|(_, keys)| parse(keys).is_ok()));
         assert_eq!(parse("Win+J"), parse("Super+J"));
     }
 }

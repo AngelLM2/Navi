@@ -249,6 +249,8 @@ impl App {
             lessons: self.lessons.clone(),
             places: self.places.clone(),
             tables: own::tables_folder(),
+            guides: self.guides.clone(),
+            teach: self.computer.is_some().then(|| self.teach.clone()),
         })];
         if settings.internet {
             own.push(self.internet.clone());

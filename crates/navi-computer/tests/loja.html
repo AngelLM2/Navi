@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>Minha loja</title>
+<style>
+  body { margin: 0; font: 17px system-ui, sans-serif; color: #22303c; background: #f4f6f8 }
+  nav { background: #1f6f5c; padding: 14px 28px; display: flex; gap: 26px }
+  nav a { color: #fff; text-decoration: none; font-weight: 600 }
+  main { max-width: 820px; margin: 26px auto; padding: 26px 30px; background: #fff; border-radius: 14px }
+  input, select, button { font: inherit; padding: 9px 14px; margin: 6px 8px 6px 0; border-radius: 9px; border: 1px solid #a9b6c0 }
+  button { background: #1f6f5c; color: #fff; border: 0; cursor: pointer }
+  li { padding: 9px 0; list-style: none; border-bottom: 1px solid #e3e8ec }
+  .longe { height: 1500px }
+</style>
+<nav><a href="/">Início</a><a href="/pedidos">Pedidos</a><a href="/entrar">Minha conta</a></nav>
+<main id="tudo"></main>
+<script>
+  const paginas = {
+    "/": `<h1>Minha loja</h1><p>Bem-vinda de volta. Escolha no alto o que você quer fazer.</p>`,
+    "/entrar": `<h1>Minha conta</h1><form action="/painel" method="post"><label>E-mail <input name="e" type="text"></label>
+      <label>Senha <input name="s" type="password"></label><button>Entrar</button></form>`,
+    "/painel": `<h1>Olá!</h1><p>Você entrou.</p>`,
+    "/pedidos": `<h1>Pedidos</h1><label>Buscar <input id="b" role="combobox" aria-expanded="false"></label>
+      <label>Ano <select id="ano"><option>2024</option><option>2025</option><option selected>2026</option></select></label>
+      <ul id="lista"></ul><p id="disse"></p>
+      <div class="longe"></div><button onclick="disse('Exportado')">Exportar tudo</button>`,
+  };
+  const disse = (texto) => { document.title = texto + " - Minha loja"; document.getElementById("disse").textContent = texto };
+  // Each part comes a little after, as in the pages people really use.
+  setTimeout(() => {
+    document.getElementById("tudo").innerHTML = paginas[location.pathname] || paginas["/"];
+    const busca = document.getElementById("b");
+    if (!busca) return;
+    const mostra = (o) => document.getElementById("lista").innerHTML = ["Outubro", "Novembro", "Dezembro"]
+      .filter((mes) => mes.toLowerCase().includes(o.toLowerCase()))
+      .map((mes) => `<li>Relatório de ${mes} <button onclick="disse('Baixou ${mes}')">Baixar</button></li>`).join("");
+    mostra("");
+    busca.addEventListener("keydown", (tecla) => { if (tecla.key === "Enter") mostra(busca.value) });
+    document.getElementById("ano").addEventListener("change", (mudou) => disse("Ano " + mudou.target.value));
+  }, 350);
+</script>
+</html>

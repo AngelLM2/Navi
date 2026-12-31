@@ -112,6 +112,10 @@ mod system {
     pub fn start_with_system(_on: bool) -> Result<(), String> {
         Err("só no Windows".to_owned())
     }
+
+    pub fn opens_guides(_on: bool) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -128,12 +132,14 @@ mod system {
     };
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
     use windows::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+        HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
+        RegSetKeyValueW,
     };
     use windows::Win32::System::StationsAndDesktops::{
         CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
         SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
@@ -271,26 +277,81 @@ mod system {
     }
 
     pub fn start_with_system(on: bool) -> Result<(), String> {
-        let done = if on {
+        if on {
             let program = std::env::current_exe().map_err(|error| error.to_string())?;
-            let command = format!("\"{}\" {}", program.display(), crate::QUIETLY);
-            let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
-            // SAFETY: `wide` ends in a zero and lives through the call; its size is given in bytes.
-            unsafe {
-                RegSetKeyValueW(
-                    HKEY_CURRENT_USER,
-                    RUN,
-                    NAME,
-                    REG_SZ.0,
-                    Some(wide.as_ptr().cast()),
-                    (wide.len() * size_of::<u16>()) as u32,
-                )
-            }
-        } else {
-            // SAFETY: names that end in a zero, and live as long as the program.
-            unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) }
+            return write_down(RUN, NAME, &format!("\"{}\" {}", program.display(), crate::QUIETLY));
+        }
+        // SAFETY: names that end in a zero, and live as long as the program.
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) }.ok().map_err(|error| error.message())
+    }
+
+    /// Of the person, and not of everybody who uses this computer.
+    fn write_down(key: PCWSTR, name: PCWSTR, text: &str) -> Result<(), String> {
+        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` ends in a zero and lives through the call; its size is given in bytes.
+        let done = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key,
+                name,
+                REG_SZ.0,
+                Some(wide.as_ptr().cast()),
+                (wide.len() * size_of::<u16>()) as u32,
+            )
         };
         done.ok().map_err(|error| error.message())
+    }
+
+    fn written(key: PCWSTR, name: PCWSTR) -> Option<String> {
+        let mut text = [0_u16; 1024];
+        let mut size = size_of_val(&text) as u32;
+        // SAFETY: it writes no more than `size` bytes, which is what `text` has.
+        let found = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key,
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(text.as_mut_ptr().cast()),
+                Some(&raw mut size),
+            )
+        };
+        let length = (size as usize / size_of::<u16>()).saturating_sub(1);
+        found.is_ok().then(|| String::from_utf16_lossy(text.get(..length).unwrap_or_default()))
+    }
+
+    /// The files of lessons open with this Navi, wherever it is now; or with nothing, as before it.
+    pub fn opens_guides(on: bool) -> Result<(), String> {
+        const FILES: PCWSTR = w!(r"Software\Classes\.aula");
+        const KIND: PCWSTR = w!(r"Software\Classes\Navi.Aula");
+        const ICON: PCWSTR = w!(r"Software\Classes\Navi.Aula\DefaultIcon");
+        const OPENS: PCWSTR = w!(r"Software\Classes\Navi.Aula\shell\open\command");
+        const ITSELF: PCWSTR = PCWSTR::null();
+        let before = written(OPENS, ITSELF);
+        if on {
+            let program = std::env::current_exe().map_err(|error| error.to_string())?;
+            let opens = format!("\"{}\" \"%1\"", program.display());
+            if before.as_ref() == Some(&opens) && written(FILES, ITSELF).is_some() {
+                return Ok(());
+            }
+            write_down(KIND, ITSELF, "Aula do Navi")?;
+            write_down(ICON, ITSELF, &format!("\"{}\",0", program.display()))?;
+            write_down(OPENS, ITSELF, &opens)?;
+            write_down(FILES, ITSELF, "Navi.Aula")?;
+        } else {
+            if before.is_none() {
+                return Ok(());
+            }
+            let is_navis = written(FILES, ITSELF).is_some_and(|kind| kind == "Navi.Aula");
+            for key in [Some(KIND), is_navis.then_some(FILES)].into_iter().flatten() {
+                // SAFETY: a name that ends in a zero, and lives as long as the program. What is under it is Navi's own.
+                unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key) }.ok().map_err(|error| error.message())?;
+            }
+        }
+        // SAFETY: it only says that this changed, and takes nothing more for it.
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+        Ok(())
     }
 
     /// Nobody can be told from anybody else: the computer is locked, or asks for a password.
@@ -324,6 +385,6 @@ mod system {
 }
 
 pub use system::{
-    front, give_front, in_taskbar, is_locked, leave_the_keyboard, motion, place, place_at, screen_at, show_quietly,
-    start_with_system, starts_with_system, text_size, undress,
+    front, give_front, in_taskbar, is_locked, leave_the_keyboard, motion, opens_guides, place, place_at, screen_at,
+    show_quietly, start_with_system, starts_with_system, text_size, undress,
 };

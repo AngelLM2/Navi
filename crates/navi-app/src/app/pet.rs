@@ -2,6 +2,7 @@
 //! becomes the window again when it is called.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -184,9 +185,12 @@ impl App {
         let fit = self.then(|app| app.place_pet());
         pet.on_fit(move |_, _| fit());
         let moved = self.with(|app, to: winit::dpi::PhysicalPosition<i32>| app.pet_moved([to.x, to.y]));
+        let dropped = self.with(|app, path: PathBuf| app.dropped(&path));
         pet.window().on_winit_window_event(move |_, event| {
-            if let winit::event::WindowEvent::Moved(to) = event {
-                moved(*to);
+            match event {
+                winit::event::WindowEvent::Moved(to) => moved(*to),
+                winit::event::WindowEvent::DroppedFile(path) => dropped(path.clone()),
+                _ => {}
             }
             EventResult::Propagate
         });
@@ -516,11 +520,13 @@ impl App {
             self.corner.came_out.set(true);
             self.show_pet();
         }
-        self.corner.showing.replace(Some((area, say.into())));
-        self.go_there(area, say);
+        let before = self.corner.showing.replace(Some((area, say.into())));
+        // The page went up or down under it: it goes along, still saying the same.
+        let is_same = before.is_some_and(|(_, before)| before == say) && self.corner.visiting.get().is_some();
+        self.go_there(area, say, is_same);
     }
 
-    fn go_there(self: &Rc<Self>, area: Area, say: &str) {
+    fn go_there(self: &Rc<Self>, area: Area, say: &str, is_same: bool) {
         let point = [i32::midpoint(area.left, area.right), i32::midpoint(area.top, area.bottom)];
         let (face, screen) = (self.face(), self.screen_at(Some(point)));
         let (Some((face, _, _)), Some(screen)) = (face, screen) else {
@@ -528,7 +534,7 @@ impl App {
             let again = self.then(|app| {
                 let showing = app.corner.showing.borrow().clone();
                 if let Some((area, say)) = showing {
-                    app.go_there(area, &say);
+                    app.go_there(area, &say, false);
                 }
             });
             return Timer::single_shot(Duration::from_millis(80), again);
@@ -543,9 +549,22 @@ impl App {
         // As large as it is there, which may not be the screen it comes from.
         let size = [1.0, 66.0 / 96.0].map(|part| (pet.get_size() * part * screen.scale).round() as i32);
         let to = beside(area, size, window, screen);
-        pet.set_balloon(SharedString::new());
+        if !is_same {
+            pet.set_balloon(SharedString::new());
+        }
         let say = SharedString::from(say);
         self.fly(face, to, move |app| app.corner.window.set_balloon(say.clone()));
+    }
+
+    /// They did it: the mark goes at once, since something else may already be in that place.
+    pub(super) fn has_done_it(&self) {
+        self.corner.ring.window.set_seen(false);
+        self.corner.ring.hide();
+        // On its way there, it says nothing yet.
+        if self.corner.showing.borrow().is_some() && !self.corner.flying.running() {
+            self.corner.window.set_mood(Mood::Happy);
+            self.corner.window.set_balloon("Isso!".into());
+        }
     }
 
     pub(super) fn come_back(self: &Rc<Self>) {
@@ -598,8 +617,12 @@ impl App {
 
     fn look_around(self: &Rc<Self>) {
         self.run_what_is_due();
+        // A test never touches what the person has.
+        let folders = directories::UserDirs::new().filter(|_| !cfg!(test));
+        self.look_for_arrivals(folders.and_then(|folders| folders.download_dir().map(PathBuf::from)));
         let after = Duration::from_secs(60 * u64::from(self.settings.borrow().pet.sleeps_after));
-        let forgotten = !after.is_zero() && self.corner.used.get().elapsed() >= after && !self.is_at_work();
+        let is_busy = self.is_at_work() || self.lesson.is_on();
+        let forgotten = !after.is_zero() && self.corner.used.get().elapsed() >= after && !is_busy;
         if self.is_a_pet_now() {
             return self.corner.window.set_asleep(forgotten);
         }
@@ -628,7 +651,8 @@ impl App {
         let speaking = self.window.get_speech() != Speech::None;
         // What the person is writing now is not taken from under them.
         let writing = self.is_in_front() && !self.window.get_question().is_empty();
-        if self.talk().is_running() || speaking || writing {
+        // Nor is a screen that somebody is learning on, or teaching from.
+        if self.talk().is_running() || speaking || writing || self.lesson.is_on() {
             return;
         }
         let now = jiff::ZonedDateTime::now();

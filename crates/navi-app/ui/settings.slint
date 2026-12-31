@@ -78,6 +78,7 @@ export component SettingsPage inherits VerticalLayout {
     callback forget-all;
     callback set-history(bool);
     callback clear-history;
+    callback guides;
     callback run-routine(string);
     callback remove-routine(string);
     callback save-routine(string, string, string, string);
@@ -188,6 +189,7 @@ export component SettingsPage inherits VerticalLayout {
         opens <=> root.routine-opens;
         asks <=> root.routine-asks;
         when <=> root.routine-when;
+        guides => { root.guides(); }
         run(name) => { root.run-routine(name); }
         remove(name) => { root.remove-routine(name); }
         save(name, opens, asks, when) => { root.save-routine(name, opens, asks, when); }

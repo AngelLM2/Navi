@@ -261,7 +261,8 @@ impl App {
                 None => self.window.set_notice(format!("Ouvi “{said}”. Diga sim ou não.").into()),
             };
         }
-        if self.does_at_once(said) {
+        // “Já fiz”, in the middle of a lesson, is not something to be read before it is sent.
+        if self.does_at_once(said) || ((at_once || self.lesson.is_on()) && self.takes_as_a_lesson(said)) {
             return;
         }
         self.stay_hushed();

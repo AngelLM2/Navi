@@ -87,19 +87,21 @@ jobs:
       - name: Use a site in the browser that is here
         if: ${{ !cancelled() }}
         run: cargo test -p navi-browser --release --test site -- --ignored --nocapture
-      # It takes as long as reading takes: each window in a machine of its own, below.
-      - name: What reads aloud
+      # They take as long as a person takes: each window in a machine of its own, below.
+      - name: What reads aloud, and what teaches
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          made=$(cargo test -p navi-computer --release --test reading --no-run --message-format=json | jq -r 'select(.target.name == "reading") | .executable // empty' | tr -d '\r')
-          mkdir -p leitura
-          cp "$(cygpath "$made")" leitura/reading.exe
+          mkdir -p windows
+          for test in reading guide; do
+            made=$(cargo test -p navi-computer --release --test $test --no-run --message-format=json | jq -r --arg test $test 'select(.target.name == $test) | .executable // empty' | tr -d '\r')
+            cp "$(cygpath "$made")" windows/$test.exe
+          done
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: leitura
-          path: leitura
+          name: windows
+          path: windows
           if-no-files-found: error
       - uses: actions/cache@v6
         if: ${{ !cancelled() }}
@@ -184,7 +186,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: leitura
+          name: windows
       # These machines have no sound, and a voice has to have where to come out.
       - uses: LABSN/sound-ci-helpers@55846af113d30a2e6aa99be178b41a59ea92c759
       - run: Set-DisplayResolution -Width 1440 -Height 900 -Force
@@ -192,6 +194,26 @@ jobs:
         continue-on-error: true
       - name: Read it aloud
         run: ./reading.exe --ignored --nocapture ${{ matrix.window }}
+
+  # Somebody does a task once, and somebody else is taken through it.
+  lesson:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        window: [chrome, edge, firefox, notepad, settings]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+      - run: Set-DisplayResolution -Width 1440 -Height 900 -Force
+        shell: pwsh
+        continue-on-error: true
+      - name: Teach it, and learn it
+        run: ./guide.exe --ignored --nocapture ${{ matrix.window }}
 
   person:
     needs: build

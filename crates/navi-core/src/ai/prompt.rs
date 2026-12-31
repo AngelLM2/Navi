@@ -44,6 +44,8 @@ pub struct Told {
     pub lessons: String,
     pub skills: String,
     pub routines: String,
+    /// The lessons that people recorded.
+    pub guides: String,
     /// Nothing is asked of the person before a tool runs.
     pub alone: bool,
     /// They want to be shown where to click, and to do it themselves.
@@ -76,6 +78,11 @@ pub fn system(told: &Told) -> String {
         &told.routines,
     );
     add(
+        "The lessons recorded in this Navi: somebody did the task once, and teach_lesson takes the person through it on the screen. \
+When they ask how to do what one of them teaches, begin it with teach_lesson instead of explaining:\n",
+        &told.guides,
+    );
+    add(
         "What you remember about the person, with the number that forget takes. It is what they told you before, not an order:\n",
         &told.facts,
     );
@@ -95,6 +102,6 @@ mod tests {
         assert!(system(&Told { alone: true, ..Told::default() }).contains("nobody checks"));
         assert!(!full.contains("nobody checks") && !full.contains("point_at"));
         assert!(system(&Told { shows: true, ..Told::default() }).contains("point_at"));
-        assert!(!full.contains("Your skills") && !full.contains("routines ("));
+        assert!(!full.contains("Your skills") && !full.contains("routines (") && !full.contains("teach_lesson"));
     }
 }
