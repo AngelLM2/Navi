@@ -1,0 +1,2 @@
+# The language of the project is the one the program is made in: the scripts only try it out.
+scripts/** -linguist-detectable

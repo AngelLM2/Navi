@@ -111,5 +111,15 @@ Quer mexer? Comece por [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licença
 
-MIT. Os modelos de voz são o Cohere Transcribe 2 (Apache 2.0), baixados só quando você pede. As fontes Onest, Familjen Grotesk e JetBrains Mono são OFL (textos em `crates/navi-app/ui/fonts`).
-Interface feita com [Slint](https://slint.dev), pela licença royalty-free.
+O Navi é [MIT](LICENSE), de [Angel](https://github.com/AngelLM2): pode usar, mudar e distribuir, mantendo o aviso de direitos.
+
+O que vem de outras pessoas segue a licença delas:
+
+| O quê | Licença |
+|---|---|
+| [Slint](https://slint.dev), que desenha a janela | Royalty-free 2.0, com o selo abaixo |
+| Fontes Onest, Familjen Grotesk e JetBrains Mono | OFL 1.1, com os textos em [`crates/navi-app/ui/fonts`](crates/navi-app/ui/fonts) |
+| Modelos de voz Cohere Transcribe 2, baixados só quando você pede | Apache 2.0 |
+| Bibliotecas em Rust | MIT, Apache 2.0 e outras livres, dita na página de cada uma |
+
+<a href="https://madewithslint.com"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Feito com Slint" width="200"></a>
