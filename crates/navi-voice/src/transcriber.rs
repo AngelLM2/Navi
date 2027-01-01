@@ -15,7 +15,7 @@ use crate::call::Call;
 use crate::sound;
 
 /// After this long unused, the memory goes back to the computer.
-const REST: Duration = Duration::from_secs(180);
+const REST: Duration = Duration::from_secs(60);
 
 enum Job {
     Prepare(PathBuf),
@@ -93,7 +93,12 @@ impl Transcriber {
         said: &Said,
         language: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let all = self.transcribe(model, said.samples.clone(), language).await?;
+        let all = match self.transcribe(model, said.samples.clone(), language).await {
+            Ok(all) => all,
+            // It is their call, whatever the model made of it.
+            Err(_) if said.surely => String::new(),
+            Err(why) => return Err(why),
+        };
         if let Some(asked) = call.after_it(&all) {
             return Ok(Some(asked.to_owned()));
         }
@@ -154,10 +159,18 @@ fn work(inbox: &mpsc::Receiver<Job>, rest: Duration) {
                 let said = load(&mut loaded, &model).and_then(|session| {
                     let options =
                         RunOptions { language, transcript_style: TranscriptStyle::Clean, ..RunOptions::default() };
-                    session
-                        .run(&samples, &options)
-                        .map(|said| said.text.trim().to_owned())
-                        .map_err(|error| error.to_string())
+                    let mut write = |samples: &[f32]| {
+                        session
+                            .run(samples, &options)
+                            .map(|said| said.text.trim().to_owned())
+                            .map_err(|error| error.to_string())
+                    };
+                    // In some noises it loses itself, and goes on writing without end. With a little silence around the
+                    // same sound, it usually does not.
+                    write(&samples).or_else(|_| {
+                        let silence = [0.0; sound::RATE as usize / 2];
+                        write(&[&silence, samples.as_slice(), &silence].concat())
+                    })
                 });
                 // The person may have given up waiting.
                 let _ = answer.send(said);

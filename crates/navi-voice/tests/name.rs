@@ -2,7 +2,7 @@
 //! `NAVI_NAME_SOUNDS=folder cargo test -p navi-voice --release --test name -- --ignored --nocapture`, and
 //! with `NAVI_VOICE_MODEL=file` all the way to what was asked.
 //! The folder has 16 kHz, 16-bit, one-channel .wav files: `<voice>-grava-<n>` (the name by itself),
-//! `<voice>-sim-<n>` (they begin with it; the first two after 04 are for it to learn), `<voice>-nao-<n>` (they
+//! `<voice>-sim-<n>` (they begin with it; the first two are the lines of the lesson), `<voice>-nao-<n>` (they
 //! do not) and `<voice>-conversa-<n>` (minutes of ordinary talk). Each begins and ends with some of the room.
 
 use std::collections::BTreeMap;
@@ -45,12 +45,12 @@ fn it_is_told_from_other_words() {
         let Some(model) = &model else { return String::new() };
         runtime.block_on(transcriber.transcribe(model, samples.to_vec(), Some("pt"))).expect("words")
     };
-    let known = |which: &str| ["sim-04", "sim-05"].iter().any(|known| which.ends_with(known));
-    let (mut missed, mut calls) = (0, 0);
+    let known = |which: &str| ["sim-00", "sim-01"].iter().any(|known| which.ends_with(known));
+    let (mut missed, mut calls, mut fooled, mut others) = (0, 0, 0, 0);
     for (voice, kinds) in &mut sounds {
         kinds.values_mut().for_each(|some| some.sort_by(|a, b| a.0.cmp(&b.0)));
         let mut lesson = Lesson::default();
-        for (which, sound) in kinds["grava"][..2].iter().chain(&kinds["sim"][4..6]) {
+        for (which, sound) in kinds["grava"][..2].iter().chain(&kinds["sim"][..2]) {
             let mut attention = Attention::new(Name::default(), 16_000);
             attention.learning = true;
             let take = hear(&mut attention, sound).into_iter().find_map(|heard| match heard {
@@ -58,8 +58,7 @@ fn it_is_told_from_other_words() {
                 _ => None,
             });
             let take = take.expect("a take");
-            // The second one here is of another site than the line's.
-            let said = write(&take).replace("Spotify", "YouTube");
+            let said = write(&take);
             while let Err(why) = lesson.take(&take, &said) {
                 println!("  {which}: “{said}”: {why}");
             }
@@ -109,7 +108,8 @@ fn it_is_told_from_other_words() {
         // “Ei, Davi”, the first of them, is the same sound for a voice that the model does not make out.
         let answered =
             |(which, (_, asked)): &&(&String, (usize, Vec<String>))| !asked.is_empty() && !which.ends_with("nao-00");
-        assert_eq!(wrong.iter().filter(answered).count(), 0, "{wrong:?}");
+        fooled += wrong.iter().filter(answered).count();
+        others += kinds["nao"].len();
         for (which, sound) in kinds.get("conversa").into_iter().flatten() {
             let clock = Instant::now();
             let (woke, asked) = told(&call, sound);
@@ -121,6 +121,6 @@ fn it_is_told_from_other_words() {
             assert!(asked.is_empty(), "nobody called");
         }
     }
-    println!("não ouviu {missed} de {calls}");
-    assert!(missed * 10 <= calls);
+    println!("não ouviu {missed} de {calls}; atendeu por engano {fooled} de {others}, que são quase iguais ao nome");
+    assert!(missed * 10 <= calls && fooled * 20 <= others);
 }

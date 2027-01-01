@@ -1,4 +1,4 @@
-//! The sound of “Ei, Navi” as this person says it. It is compared by its shape, with next to no work, so
+//! The sound of its name as this person says it: “Navi”, or what they chose to call it. It is compared by its shape, with next to no work, so
 //! that the heavy model rests until somebody calls. It never keeps the voice itself: only the shapes.
 
 use std::f32::consts::{PI, TAU};
@@ -24,8 +24,9 @@ type Moment = [f32; SIDES];
 /// Nobody says it faster or slower than this, in moments.
 const SHORTEST: usize = 25;
 const LONGEST: usize = 150;
-/// How many moments a breath may take before it.
-const BREATH: usize = 12;
+/// How many moments may come before it: a breath, or an “ei”, which nobody has to record. Measured with ten voices:
+/// with room for only a breath, one call in seven was not heard.
+const BREATH: usize = 60;
 /// Said slower, it is up to so many times as long.
 const LONGER: f32 = 1.6;
 /// So much weaker than its loudest moment, in decibels, it is not the voice any more.
@@ -37,8 +38,9 @@ const UNLIKE: f32 = 12.0;
 const UNLIKE_INSIDE: f32 = 35.0;
 /// The least and the most that it may differ, for who says it always the same and for who never does. It
 /// is a lot: what passes by mistake (once in a minute or two of talk) is told apart by the voice model.
-const FREEDOM: (f32, f32) = (12.5, 17.0);
-const SURE: f32 = 7.0;
+const FREEDOM: (f32, f32) = (11.0, 15.0);
+/// In 13 minutes of talk nothing came as near as this by mistake; 98 of 100 calls did.
+const SURE: f32 = 6.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotAName {
@@ -56,6 +58,9 @@ pub enum NotAName {
 pub struct Name {
     alone: Vec<Vec<Moment>>,
     inside: Vec<Vec<Moment>>,
+    /// How near to it came, at most, other things that they said. Some voices make all words more alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    others: Option<f32>,
 }
 
 /// Every sound given to it is at [`RATE`], and begins with a little of the room (see [`ROOM`]).
@@ -84,7 +89,19 @@ impl Name {
         if place.end - place.begin < SHORTEST {
             return Err(NotAName::Short);
         }
+        // What comes after it is none of it.
+        let after =
+            self.takes().map(|take| nearest(take, &heard[place.end..], LONGER).away).fold(f32::INFINITY, f32::min);
+        if after.is_finite() {
+            self.others = Some(self.others.map_or(after, |before| before.min(after)));
+        }
         if place.away > UNLIKE_INSIDE {
+            return Err(NotAName::Unlike);
+        }
+        // What is also like the rest of the sentence is not the name, but some piece of a sound: with it, anything
+        // would be a call.
+        let (name, rest) = (&heard[place.begin..place.end], &heard[place.end..]);
+        if nearest(name, rest, LONGER).away < FREEDOM.1 {
             return Err(NotAName::Unlike);
         }
         // Of many, the last ones: they are how it is said now.
@@ -100,7 +117,7 @@ impl Name {
     }
 
     pub fn is_known(&self) -> bool {
-        self.alone.len() >= 2 && !self.inside.is_empty()
+        self.alone.len() >= 2
     }
 
     /// How much has to be heard for it to be told, in samples at [`RATE`].
@@ -126,7 +143,8 @@ impl Name {
             pairs.extend(self.alone[at + 1..].iter().map(|other| nearest(one, other, LONGER).away));
         }
         let usual = pairs.iter().sum::<f32>() / pairs.len().max(1) as f32;
-        (usual * 4.5).clamp(FREEDOM.0, FREEDOM.1)
+        let others = self.others.map_or(f32::INFINITY, |away| (away * 0.7).max(SURE));
+        (usual * 4.5).clamp(FREEDOM.0, FREEDOM.1).min(others)
     }
 
     /// As near as this, it cannot be anything else but a name that sounds the same.
@@ -386,10 +404,9 @@ pub(crate) mod tests {
         for (times, throat) in [(1.0, 120.0), (1.15, 126.0)] {
             assert_eq!(name.learn(&say(&slower(&EI_NAVI, times), throat, 0.8)), Ok(()));
         }
-        assert!(!name.is_known());
+        assert!(name.is_known());
         let sentence: Vec<_> = slower(&EI_NAVI, 0.85).into_iter().chain(OTHER).collect();
         assert_eq!(name.learn_inside(&say(&sentence, 122.0, 0.8)), Ok(()));
-        assert!(name.is_known());
         name
     }
 
@@ -410,8 +427,10 @@ pub(crate) mod tests {
             let found = name.find(&other);
             assert!(found.away > name.limit(), "{found:?} of {}", name.limit());
         }
-        // At the end of something else, it is not a call.
-        let after: Vec<_> = OTHER.into_iter().chain(EI_NAVI).collect();
+        // With something short before it, it is one; at the end of a sentence, it is not.
+        let greeted: Vec<_> = [OTHER[0], OTHER[1]].into_iter().chain(EI_NAVI).collect();
+        assert!(name.find(&say(&greeted, 120.0, 0.8)).away <= name.limit());
+        let after: Vec<_> = OTHER.into_iter().chain(OTHER).chain(EI_NAVI).collect();
         assert!(name.find(&say(&after, 120.0, 0.8)).away > name.limit());
     }
 
