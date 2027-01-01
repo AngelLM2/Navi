@@ -624,7 +624,14 @@ impl App {
                 }
                 winit::event::WindowEvent::ScaleFactorChanged { .. } => Some(settle.clone()),
                 winit::event::WindowEvent::Focused(true) => Some(back.clone()),
-                winit::event::WindowEvent::Resized(size) if size.width == 0 => Some(gone.clone()),
+                // Put away, it is moved out of the screen, or loses the keyboard: which of them is told varies.
+                winit::event::WindowEvent::Moved(_)
+                | winit::event::WindowEvent::Resized(_)
+                | winit::event::WindowEvent::Focused(false)
+                    if window.with_winit_window(|window| window.is_minimized()) == Some(Some(true)) =>
+                {
+                    Some(gone.clone())
+                }
                 winit::event::WindowEvent::Resized(size) => {
                     let is_other = (size.width as f32 - WIDTH * window.scale_factor()).abs() > 1.5;
                     // Put away, it has no size.
