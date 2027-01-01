@@ -256,7 +256,8 @@ export component PetWindow inherits Window {
                     clicked => { root.hush-it(); }
                 }
 
-                Button {
+                // Of what can wait, the other one says the same.
+                if root.serious: Button {
                     text: "Fechar";
                     clicked => { root.close-it(); }
                 }

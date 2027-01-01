@@ -939,6 +939,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("18-ajustes-rotinas.png"))?;
 
     ui.set_settings_tab(-1);
+    let (mut minds, mut voice) = (ui.get_minds(), ui.get_voice());
+    (minds.who, minds.who_note) = ("Gemini".into(), "Hoje: 3 pedidos, 4,1 mil tokens.".into());
+    voice.wake.called = "Navi".into();
+    ui.set_minds(minds);
+    ui.set_voice(voice);
     studio.picture(&folder.join("08-ajustes-simples.png"))?;
     ui.set_settings_tab(6);
     studio.picture(&folder.join("65-ajustes-acessibilidade.png"))?;

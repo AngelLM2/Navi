@@ -186,7 +186,9 @@ pub fn run() -> Result<(), Failure> {
         // It fails only when Navi is closing.
         let _ = called.send((which, press));
     });
-    let app = App::new(settings, path, hotkeys, Runtime::new()?, Computer::new())?;
+    // What it does is mostly to wait for others: a thread for each core of the computer would only take memory.
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let app = App::new(settings, path, hotkeys, runtime, Computer::new())?;
     let troubles = [
         keeps::lock(&app.memory).trouble.take(),
         keeps::lock(&app.routines).trouble.take(),
@@ -612,6 +614,7 @@ impl App {
         // And when its limits change, Slint gives the window a size in the system's measure, not in this one.
         let resize: Rc<dyn Fn()> = Rc::new(self.then(|app| app.resize(app.window.get_wanted_height())));
         let back: Rc<dyn Fn()> = Rc::new(self.then(App::is_back_from_the_taskbar));
+        let gone: Rc<dyn Fn()> = Rc::new(self.then(App::was_put_away));
         let dropped = self.with(|app, path: PathBuf| app.dropped(&path));
         self.window.window().on_winit_window_event(move |window, event| {
             let again = match event {
@@ -621,6 +624,7 @@ impl App {
                 }
                 winit::event::WindowEvent::ScaleFactorChanged { .. } => Some(settle.clone()),
                 winit::event::WindowEvent::Focused(true) => Some(back.clone()),
+                winit::event::WindowEvent::Resized(size) if size.width == 0 => Some(gone.clone()),
                 winit::event::WindowEvent::Resized(size) => {
                     let is_other = (size.width as f32 - WIDTH * window.scale_factor()).abs() > 1.5;
                     // Put away, it has no size.
@@ -746,6 +750,18 @@ impl App {
             }
         });
         debug_assert!(settled.is_ok(), "there is an event loop");
+    }
+
+    /// Windows put it away by itself: a click on its button in the taskbar while it was open.
+    fn was_put_away(self: &Rc<Self>) {
+        let is_away = self.window.window().with_winit_window(|window| window.is_minimized() == Some(true));
+        if is_away != Some(true) || self.away.replace(true) {
+            return;
+        }
+        if self.rests() == Rest::Pet {
+            self.show_pet();
+        }
+        self.rest_the_memory();
     }
 
     /// Somebody clicked on its button in the taskbar.

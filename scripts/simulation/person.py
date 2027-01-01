@@ -860,7 +860,7 @@ def aumenta():
     print_da_tela("25-navi-grande")
     caixa = navi().BoundingRectangle
     assert abs(caixa.width() - largura * 1.3) < 6, f"ele encolheu de novo: {caixa}"
-    fecha = controle("Fechar ajustes").BoundingRectangle
+    fecha = controle("Voltar").BoundingRectangle
     assert caixa.left < fecha.left and fecha.right < caixa.right, f"o conteudo nao cabe na janela: {fecha} em {caixa}"
     rola_ate("Como o Windows")
     clica("Como o Windows", None)
@@ -1245,6 +1245,11 @@ def barra_de_tarefas():
     ate(aberto, 6, "o clique na barra nao trouxe a janela")
     ate(lambda: not a_vista("Navi, mascote"), 4, "o mascote ficou junto da janela")
     time.sleep(1)
+    # Aberto, o mesmo botao recolhe; e de novo traz de volta.
+    toca(na_barra_de_tarefas().BoundingRectangle)
+    ate(lambda: not aberto() and a_vista("Navi, mascote"), 6, "o botao da barra nao recolheu")
+    toca(na_barra_de_tarefas().BoundingRectangle)
+    ate(aberto, 6, "o botao da barra nao trouxe de volta")
 
 
 @cena("36. As licenças do que vai dentro dele, num clique")
