@@ -6,7 +6,7 @@ Um workspace do Cargo com cinco partes. Cada uma só conhece as que estão abaix
 
 ```
 navi-app         a janela, o mascote e o que cada clique faz (Slint)
-  ├─ navi-voice      microfone, transcrição e o “Ei, Navi”, no próprio computador
+  ├─ navi-voice      microfone, transcrição e vir pelo nome, no próprio computador
   ├─ navi-computer   ver e usar as janelas do Windows, ler em voz alta, gravar e dar aulas
   ├─ navi-browser    usar sites, pelo protocolo DevTools
   └─ navi-core       a IA, as ferramentas, os projetos, as permissões e o que fica guardado
@@ -44,7 +44,7 @@ navi-app         a janela, o mascote e o que cada clique faz (Slint)
 | a barra da aula, a revisão, mandar e receber | `navi-app/src/app/guide.rs`, `ui/guide.slint` (a barra) e `ui/guides.slint` (a página) |
 | a guarda contra golpe: que endereço, comando ou programa é suspeito | `navi-core/src/data/guard.rs`; os sites oficiais em `navi-core/base/oficiais.toml` |
 | olhar o que está na frente, e avisar | `navi-computer/src/guard/`; o balão em `navi-app/src/app/guard.rs` |
-| o “Ei, Navi” | `navi-voice/src/name.rs` (o som), `attention.rs` (quando), `call.rs` (as palavras) |
+| vir quando é chamado pelo nome | `navi-voice/src/name.rs` (o som), `attention.rs` (quando), `call.rs` (as palavras) |
 | o mascote | `navi-app/src/app/pet.rs` e `ui/pet.slint`; as janelinhas que não tomam o teclado, em `aside.rs` |
 | os atalhos do teclado | `navi-app/src/hotkey.rs` |
 | várias conversas ao mesmo tempo | `navi-app/src/app/talk.rs` |
@@ -75,11 +75,29 @@ aumentar a letra, não espera o que só está esperando: um botão que o mascote
    duas vezes no máximo.
 5. O que mudou vira um cartão na conversa, com desfazer. Se o Navi fechar no meio, o cartão aparece na próxima vez.
 
-## O caminho do “Ei, Navi”
+## O que custa uma pergunta
+
+Tudo o que vai junto de uma pergunta é pago em todas. Por isso:
+
+- **Kits** (`tools/kits.rs`): a IA vê sempre poucas ferramentas (pesquisar, ler páginas, lembrar, aprender) e uma que traz as outras,
+  por assunto: computador, sites, leitura, rotinas, habilidades, equipe, projetos. Se a pergunta já diz o assunto (“abre a janela”), o
+  kit vem na hora, sem uma ida a mais. O que se sabe de fazer bem aquilo (`base/licoes.toml`) vai com a primeira ferramenta do kit.
+- **O limite por minuto** (`ai/pace.rs`) não está escrito em lugar nenhum que um programa leia: ele é aprendido da recusa (“Limit 8000,
+  Requested 9531. Try again in 7s”). Daí em diante o que é mandado cabe, e quem espera é o Navi.
+- **O que já foi lido** sai quando passa de 60 mil letras; as últimas leituras ficam.
+
+Um teste da janela trava o peso de uma pergunta simples em 6 mil letras. Uma ferramenta nova entra num kit.
+
+## O caminho de quem chama pelo nome
 
 O microfone só fica aberto se a pessoa ligou. `attention.rs` percebe quando alguém começa a falar e `name.rs` compara o
 começo com as gravações dela, em milésimos de segundo. Só o que parece um chamado acorda o modelo de voz, que confirma e
 escreve o pedido. O resto é jogado fora enquanto é ouvido. Com o computador bloqueado, ele não atende.
+
+O nome é gravado sem “ei”, que continua valendo na frente. Duas coisas protegem de gravação ruim: o pedaço tirado de uma frase não
+pode parecer com o resto dela, e o quanto se aceita de diferença cai para quem fala todas as palavras de um jeito parecido. Medido
+com dez vozes de computador num quarto com chiado: 37 de 40 chamados ouvidos, nenhum engano em 14 minutos de conversa comum e 7 em
+180 frases escolhidas por começarem quase igual (“Davi”, “na vida”). `tests/name.rs` refaz a conta com os seus sons.
 
 ## O caminho da leitura em voz alta
 
@@ -145,13 +163,27 @@ navegador inteiro (57 MB e 2 a 4% de um núcleo, na mesma página), e por isso l
 **Para afinar o que ela acusa**, rode contra uma lista grande de sites de verdade antes. Do milhão mais visitado (lista Tranco),
 ela acusa 5.
 
+## O caminho de uma versão nova
+
+`navi-core/src/update.rs` decide (há uma mais nova? é ela mesma? pode tentar de novo?) e `navi-app/src/app/update.rs` faz. Só vale a
+última versão do repositório, maior que esta, num arquivo `navi.exe` cujo SHA-256 o GitHub informa; os desvios só vão para endereços
+do GitHub, por HTTPS.
+
+Um programa aberto não pode ser sobrescrito no Windows, mas pode mudar de nome. Então: o arquivo novo é aberto com `--versao`, e só
+serve se disser a versão certa; o que está em uso vira `navi-anterior.exe`; o novo toma o lugar; este fecha e abre o outro, que apaga
+o anterior. Antes disso fica escrito em `atualizacao/estado.json` que foi tentado, para nunca tentar sem fim.
+
+Quem publica uma versão no repositório chega aos computadores de quem usa: a conta do GitHub precisa de verificação em duas etapas. O
+programa ainda não tem assinatura digital. Nos testes, `NAVI_ATUALIZA=http://127.0.0.1:<porta>/` troca a origem, só por este
+computador; `nunca` desliga.
+
 ## O que fica guardado
 
 Ajustes em `%APPDATA%\Navi\config`; o resto em `%LOCALAPPDATA%\Navi\data`, em arquivos que dá para ler e apagar:
 `memoria.json`, `licoes.json` (o que aprendeu), `rotinas.json`, `aulas.json`, `aula-aberta.json` (a que está sendo conferida),
 `lugares.json` (os mapas), `projetos.json`, `uso.json`,
 `conversas/`, `trabalhos/` (como os arquivos eram, para desfazer; some com a conversa), `habilidades/` e
-`voz/chamado.json` (a forma do som do seu “Ei, Navi”, não a gravação). Chaves ficam no Gerenciador de Credenciais do
+`voz/chamado.json` (a forma do som do nome, não a gravação). Chaves ficam no Gerenciador de Credenciais do
 Windows. Planilhas e aulas para mandar vão para `Documentos\Navi`. No registro do Windows, só da pessoa e só se ela quiser: abrir o
 Navi junto com o computador, e abrir arquivos `.aula` com dois cliques (vale depois da primeira aula guardada).
 

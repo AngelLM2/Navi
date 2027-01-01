@@ -10,7 +10,7 @@ nos programas, lê em voz alta e mostra onde clicar. Grátis, de código aberto 
 |---|---|
 | <img src="docs/imagens/aula.gif" alt="Uma aula: o mascote do Navi vai de um campo ao outro de uma loja, põe um anel em volta de cada um, e espera a pessoa escrever e clicar"> | <img src="docs/imagens/ler-comigo.gif" alt="O Navi aumenta a letra de uma página, vai até a parte pedida e lê, marcando cada palavra"> |
 
-**Estado: 3.0.0-alpha.5.** É uma versão de teste: experimente, e fique olhando quando ele mexer no seu computador.
+**Estado: 3.0.0-alpha.6.** É uma versão de teste: experimente, e fique olhando quando ele mexer no seu computador.
 
 ## Por que ele é útil
 
@@ -21,13 +21,15 @@ nos programas, lê em voz alta e mostra onde clicar. Grátis, de código aberto 
 - **Ajuda quando a tela atrapalha.** Lê a página com você, marca cada palavra, aumenta a letra e leva o mascote até o botão
   certo. É para quem enxerga pouco, para quem cansa de ler e para quem ainda está aprendendo
 - **Avisa quando parece golpe.** Se o site finge ser o seu banco, ou se vão fazer você colar um comando, o mascote fala na
-  hora. É conferido no seu computador, sem IA. Não pega todos (na próxima versão)
+  hora. É conferido no seu computador, sem IA. Não pega todos
 - **A IA é a que você já tem.** Uma chave grátis do Gemini, o seu plano do Claude ou do ChatGPT, qualquer uma de 18 empresas
   ou uma no seu próprio computador. Quando o limite de uma acaba, outra continua
 - **Faz uma vez e repete.** Dê uma lista de clientes: ele cadastra o primeiro, aprende o caminho e faz os outros sem gastar
   IA em cada um
+- **Gasta pouco da sua IA.** Uma pergunta simples leva cerca de 1.250 tokens junto, e não o manual inteiro. Se a chave grátis
+  tem limite por minuto, ele espera os segundos que faltam em vez de dar erro
 - **Dá para voltar atrás.** Nos seus projetos ele mostra o plano, faz, outra IA revisa, e cada mudança tem desfazer
-- **É leve, e é seu.** Um arquivo só, sem instalar, com 40 a 80 MB de memória quando está parado. Conversas, memória e chaves
+- **É leve, e é seu.** Um arquivo só, sem instalar, com uns 30 MB de memória quando está parado. Conversas, memória e chaves
   ficam no seu computador
 
 No Brasil, [7,9 milhões de pessoas](https://agenciabrasil.ebc.com.br/direitos-humanos/noticia/2025-05/brasil-tem-144-milhoes-de-pessoas-com-deficiencia)
@@ -110,7 +112,7 @@ se não confia em tudo que está instalado.
 | `Ctrl+L` | aulas |
 | `Esc` | recusa, para, fecha os ajustes ou volta a ser o mascote |
 | `Ctrl+N` | nova conversa |
-| `Ctrl+,` | ajustes |
+| `Ctrl+,` | ajustes: primeiro os poucos que quase todo mundo usa |
 | `Win+Alt+L` | lê em voz alta; de novo, pausa e continua. `Esc` para |
 | `Win+Alt+P` / `Win+Alt+V` | durante uma aula: próximo passo / voltar um passo |
 
@@ -136,7 +138,7 @@ cargo run -p navi-app --example preview -- prints   # desenha as telas em PNG, s
 | `crates/navi-core` | a IA, as ferramentas, os projetos, as permissões e o que fica guardado; não conhece janela nem Windows |
 | `crates/navi-computer` | ver e usar as janelas do Windows, ler em voz alta, gravar e dar aulas, a guarda contra golpe |
 | `crates/navi-browser` | usar sites no navegador da pessoa |
-| `crates/navi-voice` | microfone, transcrição e o “Ei, Navi” |
+| `crates/navi-voice` | microfone, transcrição e vir quando é chamado pelo nome |
 | `scripts` | o que abre o Navi num Windows de verdade e confere, com vídeo |
 | `docs` | [o que ele faz](docs/O-QUE-FAZ.md) e [como tudo se encaixa](docs/ARQUITETURA.md) |
 

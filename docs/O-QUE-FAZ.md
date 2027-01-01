@@ -20,10 +20,13 @@ Esta página é para quem usa. Cada parte diz o que pedir, o que acontece, o que
 - **Atalho:** um toque em `Ctrl+Shift+Space` chama ou esconde. Dá para trocar em Ajustes.
 - **Voz:** segure o atalho, fale e solte. O que você diz é escrito no seu computador, sem ir para a internet. Precisa baixar
   um modelo uma vez, em Ajustes > Voz: 335 MB o leve, 1,4 GB o mais preciso.
-- **“Ei, Navi”:** vem desligado. Ligue em Ajustes > Voz e grave o seu jeito de chamar. Ele compara só o som e joga fora o
-  resto enquanto ouve. Por aqui dá para dizer não; o sim de uma pergunta séria pede clique ou o atalho.
+- **Pelo nome:** diga “Navi” e peça, sem usar as mãos. Ou escolha outro nome para ele. Vem desligado: ligue nos Ajustes e grave
+  quatro frases curtas. Ele compara só o som, aqui no computador, e joga fora o resto enquanto ouve. Por aqui dá para dizer não; o
+  sim de uma pergunta séria pede clique ou o atalho.
 - **Mascote:** quando ninguém usa, o Navi vira um rostinho onde você deixar. Mostra num balão o que está fazendo e dorme
   quando é esquecido. Se preferir, é uma janela comum, ou some até ser chamado (Ajustes > Aparência).
+- **Barra de tarefas:** o botão dele fica lá, e um clique traz a janela. Na janela, **–** recolhe e **×** fecha o Navi de verdade.
+  Se ele estiver no meio de um trabalho, avisa antes e pede para fechar de novo.
 
 ## Ler, aumentar e apontar
 
@@ -96,8 +99,6 @@ avisa. Se o site mudar o nome de um botão, ele diz que não achou; regravar lev
 língua têm outros nomes: quem aprende precisa do programa na mesma língua de quem ensinou. Uma aula vai até 80 passos.
 
 ## Guarda contra golpe
-
-> Ainda não está na alpha.5: chega na próxima versão.
 
 <img src="imagens/golpe.png" width="640" alt="Uma página pede CPF e senha no endereço itau-seguranca. No canto, o mascote do Navi avisa que o endereço não é o oficial, com os botões Abrir o site oficial, Não avisar aqui e Fechar">
 
@@ -182,6 +183,10 @@ segundo é feito numa cópia, e só entra quando você mandar.
 
 - **Um campo só:** cole a chave e ele descobre de quem ela é, entre 18 empresas, e testa só com a dona dela.
 - **Uma equipe:** ligue mais de uma IA e peça “o que o Gemini acha?” ou “faça o Claude e o GPT discutirem isto”.
+- **Gasta pouco:** numa pergunta simples vão junto cerca de 1.250 tokens de instruções. As ferramentas de usar o computador, sites,
+  planilhas e o resto só entram quando o pedido precisa delas.
+- **Limite por minuto:** as chaves grátis têm um (no Groq, uns 8 mil tokens). Quando ele acaba, o Navi espera os segundos que a
+  empresa diz e continua sozinho. Se for demorar, avisa quanto.
 - **Limites à vista:** ele mostra quanto resta de cada plano e, quando um acaba, continua com outra IA.
 
 <img src="imagens/equipe.png" width="480" alt="Duas IAs discutindo na janela do Navi se um plano mensal ou anual é melhor">
@@ -201,6 +206,21 @@ Em Ajustes > Aparência:
   dorme.
 - **Abrir junto com o Windows**, se você quiser.
 
+A primeira tela dos ajustes tem só o que quase todo mundo usa: quem responde, as cores, o tamanho das letras, a voz e se ele pode
+mexer no computador. O resto está em **Todos os ajustes**.
+
+## Versões novas
+
+O Navi procura uma versão nova no GitHub a cada 4 horas, baixa e avisa num balão. Ela entra quando você clica em **Atualizar agora**,
+ou sozinha, depois de 10 minutos sem ninguém no computador. Em Ajustes > Aparência dá para ele só perguntar, ou nunca procurar.
+
+- Antes de trocar, ele confere se o arquivo é o que o GitHub diz (SHA-256) e se ele abre neste computador. Suas conversas, chaves
+  e ajustes ficam como estão.
+- Se uma versão não abrir, ele tenta mais uma vez outro dia e depois só se você pedir.
+- Se o `navi.exe` está numa pasta em que só o administrador escreve, ele não se atualiza sozinho: baixe de novo.
+- O pedido é igual para todo mundo: não leva nada seu, nem a versão que você usa. O GitHub vê o endereço de internet, como em
+  qualquer visita.
+
 ## Ligar outras coisas nele
 
 Ferramentas **MCP**: cole o endereço, o comando ou o JSON do servidor em Ajustes > Ferramentas.
@@ -216,6 +236,7 @@ Ferramentas **MCP**: cole o endereço, o comando ou o JSON do servidor em Ajuste
 | O que ele lê em voz alta | para lugar nenhum |
 | As aulas | para lugar nenhum, a não ser que você mande. Das suas, a IA sabe só o nome e onde acontecem; das que você recebeu, só quantas são |
 | O que ele lembra de você e as suas regras | ficam guardados aqui, e vão junto das perguntas para a IA que você escolheu |
+| Se há uma versão nova | pergunta ao GitHub, sem dizer quem é você |
 | Os sites que você abre, para a guarda contra golpe | para lugar nenhum |
 | Conversas e rotinas guardadas | para lugar nenhum |
 | Chaves | ficam no Gerenciador de Credenciais do Windows, e só vão para a dona de cada uma |
