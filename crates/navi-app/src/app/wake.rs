@@ -1,4 +1,4 @@
-//! “Ei, Navi”: calling it without the hands, only if the person turned that on. The microphone is open all
+//! “Navi”, said aloud: calling it without the hands, only if the person turned that on. The microphone is open all
 //! that time. What it hears is compared, on this computer, with how they say the name, and thrown away.
 
 use std::cell::{Cell, RefCell};
@@ -112,6 +112,16 @@ impl App {
             app.settle_ears();
         }));
         window.on_learn_name(self.then(App::learn_the_name));
+        window.on_name_it(self.with(|app, called: SharedString| {
+            let called: String = called.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(24).collect();
+            // What is not a word nobody can say.
+            if plain(&called).is_empty() {
+                return app.show_voice();
+            }
+            app.settings.borrow_mut().voice.called = called;
+            app.settings_changed();
+            app.learn_the_name();
+        }));
         window.on_cancel_learning(self.then(App::give_up_learning));
     }
 
@@ -189,7 +199,7 @@ impl App {
     fn learn_the_name(self: &Rc<Self>) {
         self.wake.note.replace(String::new());
         self.wake.taught.set(self.wake.taught.get() + 1);
-        self.wake.lesson.replace(Some(Lesson::default()));
+        self.wake.lesson.replace(Some(Lesson::of(&self.settings.borrow().voice.called)));
         self.prepare_the_voice();
         self.settle_ears();
     }
@@ -226,7 +236,7 @@ impl App {
         self.settle_ears();
         let kept = self.keep_the_call();
         self.wake_note(&match kept {
-            Ok(()) => "Pronto! Experimente agora: “Ei, Navi, que horas são?”".to_owned(),
+            Ok(()) => format!("Pronto! Experimente agora: “{}, que horas são?”", self.wake.call.borrow().called()),
             Err(error) => format!("Aprendi, mas só até você fechar o Navi. Não consegui guardar: {error}"),
         });
     }
@@ -328,7 +338,8 @@ impl App {
         } else if self.does_at_once(said) {
             // It needs no AI, not even one that is free.
         } else if talk.is_running() {
-            self.tell_the_person("Ainda estou no outro pedido. Para eu parar, diga “Ei, Navi, para”.");
+            let called = self.wake.call.borrow().called().to_owned();
+            self.tell_the_person(&format!("Ainda estou no outro pedido. Para eu parar, diga “{called}, para”."));
         } else {
             self.take_down(said, true);
         }
@@ -338,7 +349,7 @@ impl App {
     pub(super) fn tell_the_person(self: &Rc<Self>, what: &str) {
         self.window.set_notice(what.into());
         let window = self.window.window();
-        let is_seen = window.is_visible() && !window.is_minimized() && (self.window.get_on_top() || self.is_in_front());
+        let is_seen = self.is_in_sight() && !window.is_minimized() && (self.window.get_on_top() || self.is_in_front());
         if self.is_a_pet_now() {
             self.balloon(what, false);
         } else if !is_seen {
@@ -374,6 +385,12 @@ impl App {
         WakeView {
             on,
             can,
+            known: self.wake.call.borrow().is_known(),
+            called: if settings.voice.called.is_empty() {
+                "Navi".into()
+            } else {
+                settings.voice.called.as_str().into()
+            },
             line: line.into(),
             step: if of > 0 { format!("{at} de {of}").into() } else { SharedString::new() },
             note: note.into(),

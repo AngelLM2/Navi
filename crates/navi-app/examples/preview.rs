@@ -583,6 +583,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_welcome_step(2);
     studio.picture(&folder.join("01-qualquer-chave.png"))?;
     ui.set_minds(MindsView {
+        who: "Gemini".into(),
+        who_note: "Hoje: 3 pedidos, 4,1 mil tokens.".into(),
         said: "De quem é essa chave? Mais de uma empresa usa chaves assim, e eu só mostro a sua para a dona dela."
             .into(),
         candidates: offers(&[
@@ -725,6 +727,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     projects(&studio, folder, &show)?;
 
     show(Vec::new(), Phase::Rest);
+    ui.set_update(navi_app::ui::UpdateView {
+        can: true,
+        mode: 0,
+        said: "É a mais nova.".into(),
+        ready: false,
+        busy: false,
+    });
+    ui.set_settings_tab(0);
     ui.set_in_settings(true);
     ui.set_settings(settings("tokyo-midnight"));
     let mut claude = member("claude", "Claude", "chave", "Hoje: 31 pedidos, 212 mil tokens.", MemberState::Ready);
@@ -824,13 +834,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     studio.picture(&folder.join("15-ajustes-voz.png"))?;
     let voice = ui.get_voice();
     let wake = |on, line: &str, note: &str| WakeView {
+        known: true,
+        called: "Navi".into(),
         on,
         can: true,
         line: line.into(),
         step: if line.is_empty() { SharedString::new() } else { "3 de 4".into() },
         note: note.into(),
     };
-    let teaching = wake(false, "Ei, Navi, que horas são?", "Foi curto demais. Fale de novo.");
+    let teaching = wake(false, "Navi, que horas são?", "Foi curto demais. Fale de novo.");
     ui.set_level(0.7);
     ui.set_voice(VoiceView { wake: teaching, ..voice.clone() });
     studio.picture(&folder.join("15-ei-navi-gravando.png"))?;
@@ -926,6 +938,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     studio.picture(&folder.join("18-ajustes-rotinas.png"))?;
 
+    ui.set_settings_tab(-1);
+    studio.picture(&folder.join("08-ajustes-simples.png"))?;
     ui.set_settings_tab(6);
     studio.picture(&folder.join("65-ajustes-acessibilidade.png"))?;
     let voices = ["Automática, pela língua do texto", "Zira, inglês"].map(SharedString::from);

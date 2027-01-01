@@ -173,7 +173,7 @@ impl App {
         pet.on_open(self.then(App::show));
         pet.on_open_settings(self.then(|app| {
             app.show_the_conversation();
-            app.window.set_settings_tab(1);
+            app.window.set_settings_tab(-1);
             app.window.set_in_settings(true);
             app.show();
         }));
@@ -217,6 +217,7 @@ impl App {
             app.change_pet(|pet| pet.sleeps_after = after.unwrap_or(pet.sleeps_after));
         }));
         window.on_set_talks(self.with(|app, on: bool| app.change_pet(|pet| pet.talks = on)));
+        window.on_set_on_taskbar(self.with(|app, on: bool| app.change_pet(|pet| pet.taskbar = on)));
         window.on_set_starts(self.with(|app, on: bool| {
             if let Err(why) = desktop::start_with_system(on) {
                 app.window.set_notice(format!("Não consegui mudar isso no Windows: {why}").into());
@@ -237,7 +238,7 @@ impl App {
         self.settings_changed();
         self.show_pet_settings();
         // The window is open, and goes to the taskbar or leaves it at once.
-        self.window.window().with_winit_window(|window| desktop::in_taskbar(window, self.rests() == Rest::Window));
+        self.window.window().with_winit_window(|window| desktop::in_taskbar(window, self.is_in_the_taskbar()));
     }
 
     pub(super) fn rests(&self) -> Rest {
@@ -257,6 +258,7 @@ impl App {
             talks: chosen.talks,
             starts: starts == Some(true),
             can_start: starts.is_some(),
+            on_taskbar: chosen.taskbar,
         });
         self.window.set_on_top(chosen.on_top);
         let pet = &self.corner.window;
@@ -497,7 +499,7 @@ impl App {
 
     /// What is under its window is what matters now.
     pub(super) fn step_out_of_the_way(self: &Rc<Self>) {
-        if self.window.window().is_visible() {
+        if self.is_in_sight() {
             self.hide();
         }
     }
@@ -649,7 +651,7 @@ impl App {
             return self.corner.window.set_asleep(forgotten);
         }
         let window = &self.window;
-        let left_alone = window.window().is_visible()
+        let left_alone = self.is_in_sight()
             && !self.is_in_front()
             && window.get_question().is_empty()
             && !window.get_in_settings()

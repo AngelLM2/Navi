@@ -66,7 +66,7 @@ impl App {
             app.wear();
         }));
         window.on_save_hotkey(self.with(|app, keys: SharedString| app.save_hotkey(&keys)));
-        window.on_quit(self.then(App::quit));
+        window.on_quit(self.then(App::close));
         window.on_open_licenses(self.then(|app| {
             let opened = write_licenses(&app.folder).and_then(open::that_detached);
             if let Err(error) = opened {

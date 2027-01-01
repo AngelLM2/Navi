@@ -1,0 +1,213 @@
+// What most people need to choose, and nothing more. The rest is behind one button.
+import { Theme, Metrics } from "../theme.slint";
+import { Button, Segmented, Switch } from "../controls.slint";
+import { Middle, Quiet, Row, UpdateView } from "parts.slint";
+import { RiceTile, RiceView, SettingsView } from "looks.slint";
+import { MindsView } from "minds.slint";
+import { VoiceView } from "voice.slint";
+import { ToolsView } from "tools.slint";
+import { PetView } from "mascot.slint";
+
+// It follows what is so: a switch that somebody used stops following a plain binding.
+component ShownSwitch inherits Switch {
+    in property <bool> shown;
+    checked: root.shown;
+    changed shown => {
+        root.checked = root.shown;
+    }
+}
+
+export component SimplePage inherits VerticalLayout {
+    in property <SettingsView> view;
+    in property <MindsView> minds;
+    in property <VoiceView> voice;
+    in property <ToolsView> tools;
+    in property <PetView> pet;
+    in property <UpdateView> update;
+    in property <[RiceView]> rices;
+    in property <int> letters;              // how large they are, as the page of accessibility counts them
+    callback go-to(int);                    // one of the other pages
+    callback pick-rice(string);
+    callback pick-own-size(int);
+    callback download-voice(string);
+    callback cancel-download;
+    callback set-wake(bool);
+    callback set-computer(bool);
+    callback set-starts(bool);
+    callback look-for-update;
+    callback install-update;
+    callback quit;
+    private property <bool> has-voice: root.voice.wake.can;
+    private property <bool> voice-comes: root.voice.models.length > 0 && root.voice.models[0].coming;
+    spacing: 18px;
+
+    Row {
+        label: "IA";
+        HorizontalLayout {
+            spacing: 12px;
+            Middle {
+                horizontal-stretch: 1;
+                Text {
+                    text: root.minds.who == "" ? "Ninguém ainda" : root.minds.who;
+                    color: Theme.ink;
+                    font-size: 16px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+
+                if root.minds.who-note != "": Quiet {
+                    text: root.minds.who-note;
+                }
+            }
+
+            Middle {
+                Button {
+                    text: root.minds.who == "" ? "Escolher" : "Trocar";
+                    primary: root.minds.who == "";
+                    clicked => {
+                        root.go-to(0);
+                    }
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Cores";
+        HorizontalLayout {
+            height: Metrics.control;
+            spacing: 7px;
+            alignment: start;
+            for rice in root.rices: Middle {
+                RiceTile {
+                    rice: rice;
+                    selected: rice.id == root.view.rice;
+                    clicked => {
+                        root.pick-rice(rice.id);
+                    }
+                }
+            }
+        }
+    }
+
+    Row {
+        label: "Letras";
+        Segmented {
+            horizontal-stretch: 1;
+            model: ["Normais", "Maiores", "Grandes"];
+            current-index: root.letters < 2 ? 0 : min(root.letters - 1, 2);
+            selected => {
+                root.pick-own-size(self.current-index == 0 ? 0 : self.current-index + 1);
+            }
+        }
+    }
+
+    if root.voice.models.length > 0: Row {
+        label: "Voz";
+        if !root.has-voice: HorizontalLayout {
+            spacing: 12px;
+            Middle {
+                horizontal-stretch: 1;
+                Quiet {
+                    text: "Para falar em vez de digitar. Baixa uma vez só (335 MB), e a sua voz não sai deste computador.";
+                }
+            }
+
+            Middle {
+                Button {
+                    text: root.voice-comes ? Math.round(root.voice.models[0].progress * 100) + "%  Parar" : "Ligar a voz";
+                    clicked => {
+                        if (root.voice-comes) {
+                            root.cancel-download();
+                        } else {
+                            root.download-voice(root.voice.models[0].id);
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.has-voice: Quiet {
+            text: "Segure " + root.view.hotkey + " e fale. Solte, e ele responde.";
+            font-size: Metrics.body-text;
+        }
+
+        if root.has-voice: ShownSwitch {
+            text: "Vir quando eu chamar: “" + root.voice.wake.called + "”";
+            shown: root.voice.wake.on;
+            toggled => {
+                root.set-wake(self.checked);
+            }
+        }
+    }
+
+    Row {
+        label: "Ajuda";
+        if root.tools.can-use-computer: ShownSwitch {
+            text: "Mexer no computador por mim";
+            shown: root.tools.computer;
+            toggled => {
+                root.set-computer(self.checked);
+            }
+        }
+
+        if root.tools.can-use-computer: Quiet {
+            text: "Ele abre programas, clica e digita quando você pede, e pergunta antes do que é sério.";
+        }
+
+        if root.pet.can-start: ShownSwitch {
+            text: "Abrir junto com o Windows";
+            shown: root.pet.starts;
+            toggled => {
+                root.set-starts(self.checked);
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Middle {
+            horizontal-stretch: 1;
+            Quiet {
+                text: "Navi " + root.view.version + (root.update.said != "" ? ". " + root.update.said : "");
+            }
+        }
+
+        if root.update.can: Button {
+            text: root.update.ready ? "Atualizar agora" : "Procurar versão nova";
+            primary: root.update.ready;
+            enabled: !root.update.busy;
+            clicked => {
+                if (root.update.ready) {
+                    root.install-update();
+                } else {
+                    root.look-for-update();
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Button {
+            horizontal-stretch: 1;
+            text: "Todos os ajustes";
+            clicked => {
+                root.go-to(0);
+            }
+        }
+
+        Button {
+            horizontal-stretch: 1;
+            text: "Fechar o Navi";
+            clicked => {
+                root.quit();
+            }
+        }
+    }
+}

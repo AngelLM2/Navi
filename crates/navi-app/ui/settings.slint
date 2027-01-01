@@ -1,9 +1,10 @@
 // The settings: a page for each subject, in `settings/`.
 import { Segmented } from "controls.slint";
+import { SimplePage } from "settings/simple.slint";
 import { AccessPage, AccessView } from "settings/access.slint";
 import { LooksPage, RiceView, SettingsView } from "settings/looks.slint";
 import { MemberState, MemberView, MindsPage, MindsView } from "settings/minds.slint";
-import { MeterView, OfferView } from "settings/parts.slint";
+import { MeterView, OfferView, UpdateView } from "settings/parts.slint";
 import { VoiceModelView, VoiceView, VoicePage, WakeView } from "settings/voice.slint";
 import { GuardView, ServerState, ServerView, ToolsView, ToolsPage } from "settings/tools.slint";
 import { FactView, LessonView, MemoryView, MemoryPage, PlaceView, WordView } from "settings/memory.slint";
@@ -13,6 +14,7 @@ import { RoutineView, RoutinesView, RoutinesPage } from "settings/routines.slint
 export {
     AccessView, GuardView, RiceView, SettingsView, VoiceModelView, VoiceView, WakeView, ServerState, ServerView, ToolsView, FactView, MemoryView, RoutineView,
     RoutinesView, LessonView, WordView, MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PlaceView,
+    UpdateView,
 }
 
 export component SettingsPage inherits VerticalLayout {
@@ -27,7 +29,12 @@ export component SettingsPage inherits VerticalLayout {
     in property <PetView> pet;
     in property <AccessView> access;
     in property <[RiceView]> rices;
-    in-out property <int> tab;
+    in property <UpdateView> update;
+    in-out property <int> tab: -1;          // which page; before the first, the few things most people need
+    callback look-for-update;
+    callback install-update;
+    callback pick-update-mode(int);
+    callback set-on-taskbar(bool);
     in-out property <string> pasted;
     in-out property <string> pasted-key;
     in-out property <string> routine-name;
@@ -52,6 +59,7 @@ export component SettingsPage inherits VerticalLayout {
     callback remove-voice(string);
     callback set-wake(bool);
     callback learn-name;
+    callback name-it(string);
     callback cancel-learning;
     callback pick-language(int);
     callback set-ask-at-once(bool);
@@ -107,7 +115,34 @@ export component SettingsPage inherits VerticalLayout {
     padding-top: 18px;
     alignment: start;
 
-    Segmented {
+    if root.tab < 0: SimplePage {
+        padding-top: 4px;
+        view: root.view;
+        minds: root.minds;
+        voice: root.voice;
+        tools: root.tools;
+        pet: root.pet;
+        update: root.update;
+        rices: root.rices;
+        letters: root.access.size;
+        go-to(page) => { root.tab = page; }
+        pick-rice(id) => { root.pick-rice(id); }
+        pick-own-size(index) => { root.pick-own-size(index); }
+        download-voice(id) => { root.download-voice(id); }
+        cancel-download => { root.cancel-download(); }
+        set-wake(on) => {
+            // The first time it has to learn how they say it: that is in the page of the voice.
+            root.tab = on && !root.voice.wake.known ? 2 : root.tab;
+            root.set-wake(on);
+        }
+        set-computer(on) => { root.set-computer(on); }
+        set-starts(on) => { root.set-starts(on); }
+        look-for-update => { root.look-for-update(); }
+        install-update => { root.install-update(); }
+        quit => { root.quit(); }
+    }
+
+    if root.tab >= 0: Segmented {
         model: ["IAs", "Aparência", "Voz", "Ferramentas", "Memória", "Rotinas", "Acessibilidade"];
         current-index <=> root.tab;
     }
@@ -142,6 +177,11 @@ export component SettingsPage inherits VerticalLayout {
         pick-sleeps(index) => { root.pick-sleeps(index); }
         set-talks(on) => { root.set-talks(on); }
         set-starts(on) => { root.set-starts(on); }
+        set-on-taskbar(on) => { root.set-on-taskbar(on); }
+        update: root.update;
+        look-for-update => { root.look-for-update(); }
+        install-update => { root.install-update(); }
+        pick-update-mode(index) => { root.pick-update-mode(index); }
     }
 
     if root.tab == 2: VoicePage {
@@ -156,6 +196,7 @@ export component SettingsPage inherits VerticalLayout {
         level: root.level;
         set-wake(on) => { root.set-wake(on); }
         learn-name => { root.learn-name(); }
+        name-it(called) => { root.name-it(called); }
         cancel-learning => { root.cancel-learning(); }
     }
 

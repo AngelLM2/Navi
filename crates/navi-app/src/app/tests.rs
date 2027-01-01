@@ -255,11 +255,17 @@ fn a_conversation_from_the_window_to_the_provider_and_back() {
 fn a_second_navi_finds_the_first() {
     let folder = tempfile::tempdir().expect("a folder");
     let settings = folder.path().join("settings.toml");
-    let first = the_only_one(Some(&settings)).expect("a lock");
+    let first = the_only_one(Some(&settings), false).expect("a lock");
+    // The new one waits for the one it takes the place of.
+    let waits = std::thread::spawn({
+        let settings = settings.clone();
+        move || the_only_one(Some(&settings), true).expect("a lock").is_some()
+    });
     assert!(first.is_some());
-    assert!(the_only_one(Some(&settings)).expect("a lock").is_none());
+    assert!(the_only_one(Some(&settings), false).expect("a lock").is_none());
     drop(first);
-    assert!(the_only_one(Some(&settings)).expect("a lock").is_some());
+    assert!(waits.join().expect("no panic"));
+    assert!(the_only_one(Some(&settings), false).expect("a lock").is_some());
 }
 
 /// Hands that find an empty desk.
@@ -363,6 +369,10 @@ async fn uses_the_computer(app: Rc<App>, provider: FakeProvider) {
     window.invoke_ask("o que tem nesta janela?".into());
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("Computador__read_window"), "{asked}");
+    // What goes with every question, whatever it is. An AI that is free takes so little in a minute that more than
+    // this would be all of it.
+    let plain = app.toolbox(&app.talk()).weight(true) + app.told().len();
+    assert!(plain < 6000, "{plain} letters");
     uses(&mut socket, "Computador__read_window", "{}");
     until("the question", || window.get_asking_permission()).await;
     let card = window.get_permission();
@@ -500,7 +510,10 @@ async fn keeps_things(app: Rc<App>, provider: FakeProvider, reopened: &dyn Fn() 
     // What it was told once is there in the next conversation, and not in the middle of this one.
     window.invoke_ask("me chame de Bia".into());
     let (asked, mut socket) = provider.next();
-    assert!(asked.contains("Navi__remember") && asked.contains("search_web") && asked.contains("pesquisar"), "{asked}");
+    assert!(
+        asked.contains("Navi__remember") && asked.contains("search_web") && asked.contains("more_tools"),
+        "{asked}"
+    );
     uses(&mut socket, "Navi__remember", "{\"fact\":\"Quer ser chamada de Bia\"}");
     let asked = answers("Combinado, Bia!");
     assert!(!asked.contains("- [1] Quer ser chamada de Bia"), "the beginning does not change halfway");
@@ -752,13 +765,18 @@ async fn rests_as_a_character(app: Rc<App>, provider: FakeProvider) {
     assert_eq!(shown(), (false, true), "it becomes the character");
     app.show();
     window.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
-    assert_eq!(shown(), (false, true), "Alt+F4 too: it does not vanish");
+    assert!(app.gone.take(), "Alt+F4, or its button in the taskbar, closes it");
+    window.invoke_hide_window();
 
     // Asked by voice, it answers without its window.
     app.heard("quanto é 2 mais 2?");
     assert_eq!(pet.get_balloon(), "“quanto é 2 mais 2?”");
     let (_, mut socket) = provider.next();
     begin(&mut socket);
+    // In the middle of something, it asks once.
+    window.invoke_quit();
+    assert!(!app.gone.get() && window.get_notice().contains("Feche de novo"));
+    window.set_notice(SharedString::new());
     piece(&mut socket, "São **4**.", true);
     until("the end", || window.get_phase() == Phase::Done).await;
     assert_eq!((pet.get_balloon().as_str(), shown()), ("São 4.", (false, true)));
@@ -1097,7 +1115,7 @@ async fn goes_on_with_another(app: Rc<App>, provider: FakeProvider, other: FakeP
     let ids: Vec<&str> = team.members.iter().map(|member| member.id.as_str()).collect();
     assert_eq!(ids, ["openai", "ollama"], "the other, and the one that answers");
 
-    window.invoke_ask("oi".into());
+    window.invoke_ask("oi, o que o GPT acha?".into());
     let (asked, mut socket) = provider.next();
     assert!(asked.contains("Equipe__ask_teammate") && asked.contains("Equipe__discuss"), "{asked}");
     over(&mut socket);

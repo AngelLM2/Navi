@@ -38,6 +38,8 @@ pub struct Place {
 mod system {
     use slint::winit_030::winit::monitor::MonitorHandle;
 
+    use std::time::Duration;
+
     use super::{Place, Window};
 
     pub fn undress(_window: &Window) {}
@@ -78,6 +80,21 @@ mod system {
     }
 
     pub fn in_taskbar(_window: &Window, _shown: bool) {}
+
+    pub fn into_taskbar(window: &Window) {
+        window.set_minimized(true);
+    }
+
+    /// Nobody is ever away, here: what waits for that waits for the person.
+    pub fn away_for() -> Duration {
+        Duration::ZERO
+    }
+
+    pub fn is_watching() -> bool {
+        false
+    }
+
+    pub fn give_memory_back() {}
 
     pub fn show_quietly(window: &Window, shown: bool) {
         window.set_visible(shown);
@@ -122,6 +139,7 @@ mod system {
 #[allow(unsafe_code)]
 mod system {
     use std::mem::size_of_val;
+    use std::time::Duration;
 
     use slint::winit_030::winit::platform::windows::WindowExtWindows;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -138,12 +156,18 @@ mod system {
     use windows::Win32::System::StationsAndDesktops::{
         CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
     };
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::Shell::{
+        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+        SHChangeNotify, SHQueryUserNotificationState,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
-        SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-        SystemParametersInfoW, WS_EX_NOACTIVATE,
+        SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+        SetWindowLongPtrW, ShowWindow, SystemParametersInfoW, WS_EX_NOACTIVATE,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
@@ -208,6 +232,37 @@ mod system {
 
     pub fn in_taskbar(window: &Window, shown: bool) {
         window.set_skip_taskbar(!shown);
+    }
+
+    /// Only its button is left of it, and the keyboard stays with who has it.
+    pub fn into_taskbar(window: &Window) {
+        window.set_skip_taskbar(false);
+        if let Some(window) = handle(window) {
+            // SAFETY: it is a window of this program, in its own thread.
+            let _ = unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
+        }
+    }
+
+    /// For how long nobody has touched the keyboard or the mouse.
+    pub fn away_for() -> Duration {
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // SAFETY: it writes one of these, whose size is given. Both clocks go around together.
+        let gone =
+            unsafe { GetLastInputInfo(&raw mut last).as_bool().then(|| GetTickCount().wrapping_sub(last.dwTime)) };
+        Duration::from_millis(gone.unwrap_or_default().into())
+    }
+
+    /// A film, a game or a presentation has the whole screen: nothing should come over it.
+    pub fn is_watching() -> bool {
+        // SAFETY: it only asks.
+        let state = unsafe { SHQueryUserNotificationState() };
+        state.is_ok_and(|state| [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&state))
+    }
+
+    /// What is not being used now goes back to Windows, for other programs. What is needed again comes back by itself.
+    pub fn give_memory_back() {
+        // SAFETY: of this very process, whose handle needs no closing; these two values ask for just that.
+        let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
     }
 
     /// Without giving it the keyboard, which the usual way of showing a window does.
@@ -385,6 +440,7 @@ mod system {
 }
 
 pub use system::{
-    front, give_front, in_taskbar, is_locked, leave_the_keyboard, motion, opens_guides, place, place_at, screen_at,
-    show_quietly, start_with_system, starts_with_system, text_size, undress,
+    away_for, front, give_front, give_memory_back, in_taskbar, into_taskbar, is_locked, is_watching,
+    leave_the_keyboard, motion, opens_guides, place, place_at, screen_at, show_quietly, start_with_system,
+    starts_with_system, text_size, undress,
 };

@@ -1,8 +1,8 @@
 // How Navi looks, what it is when nobody uses it, and how it is called.
 import { Theme, Metrics } from "../theme.slint";
 import { Icons } from "../icons.slint";
-import { Button, Pressable, Tip } from "../controls.slint";
-import { Middle, Problem, Row, ShownEdit } from "parts.slint";
+import { Button, Pressable, Segmented, Tip } from "../controls.slint";
+import { Middle, Problem, Quiet, Row, ShownEdit, UpdateView } from "parts.slint";
 import { MascotRows, PetView } from "mascot.slint";
 
 export struct RiceView {
@@ -69,6 +69,11 @@ export component LooksPage inherits VerticalLayout {
     callback pick-sleeps(int);
     callback set-talks(bool);
     callback set-starts(bool);
+    callback set-on-taskbar(bool);
+    in property <UpdateView> update;
+    callback look-for-update;
+    callback install-update;
+    callback pick-update-mode(int);
     padding-top: 20px;
     spacing: 16px;
 
@@ -127,6 +132,24 @@ export component LooksPage inherits VerticalLayout {
         pick-sleeps(index) => { root.pick-sleeps(index); }
         set-talks(on) => { root.set-talks(on); }
         set-starts(on) => { root.set-starts(on); }
+        set-on-taskbar(on) => { root.set-on-taskbar(on); }
+    }
+
+    if root.update.can: Row {
+        label: "Atualizar";
+        Segmented {
+            horizontal-stretch: 1;
+            model: ["Sozinho", "Me perguntar", "Nunca"];
+            current-index: root.update.mode;
+            selected => {
+                root.pick-update-mode(self.current-index);
+            }
+        }
+
+        Quiet {
+            text: root.update.mode == 0 ? "Procura a cada 4 horas, e troca quando você não está usando o computador. Só o Navi é baixado, do GitHub, e conferido antes."
+                : root.update.mode == 1 ? "Procura a cada 4 horas e avisa. Só troca quando você disser." : "Só procura quando você clicar.";
+        }
     }
 
     Row {
@@ -142,6 +165,11 @@ export component LooksPage inherits VerticalLayout {
                 overflow: elide;
             }
 
+            if root.update.said != "": Quiet {
+                text: root.update.said;
+                vertical-alignment: center;
+            }
+
             // The notices of the libraries and fonts that go inside the program.
             Button {
                 text: "Licenças";
@@ -150,8 +178,21 @@ export component LooksPage inherits VerticalLayout {
                 }
             }
 
+            if root.update.can: Button {
+                text: root.update.ready ? "Atualizar agora" : "Procurar versão nova";
+                primary: root.update.ready;
+                enabled: !root.update.busy;
+                clicked => {
+                    if (root.update.ready) {
+                        root.install-update();
+                    } else {
+                        root.look-for-update();
+                    }
+                }
+            }
+
             Button {
-                text: "Sair do Navi";
+                text: "Fechar o Navi";
                 clicked => {
                     root.quit();
                 }

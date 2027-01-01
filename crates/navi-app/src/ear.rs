@@ -110,6 +110,9 @@ mod deaf {
     }
 
     impl Call {
+        pub fn called(&self) -> &str {
+            "Navi"
+        }
         pub fn is_known(&self) -> bool {
             false
         }
@@ -122,7 +125,10 @@ mod deaf {
     pub struct Lesson(());
 
     impl Lesson {
-        pub fn line(&self) -> Option<(&'static str, usize, usize)> {
+        pub fn of(_called: &str) -> Self {
+            Self(())
+        }
+        pub fn line(&self) -> Option<(String, usize, usize)> {
             None
         }
         pub fn take(&mut self, _samples: &[f32], _said: &str) -> Result<(), String> {

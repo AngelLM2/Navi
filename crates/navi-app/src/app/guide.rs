@@ -1179,7 +1179,7 @@ impl App {
         self.lesson.asked.replace(Some((guide, false)));
         self.tell_of_guides(Ok(String::new()));
         // It is there when they open the window; what they are doing in it now is not taken from under them.
-        if !self.window.window().is_visible() || self.talk().conversation.borrow().is_empty() {
+        if !self.is_in_sight() || self.talk().conversation.borrow().is_empty() {
             self.show_the_conversation();
             self.window.set_in_guides(true);
         }

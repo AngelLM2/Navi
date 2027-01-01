@@ -14,7 +14,7 @@ import {
 import { Examples, HistoryPage, PastView, Welcome } from "pages.slint";
 import { ProjectBar, ProjectsPage, ProjectsView, ProjectView, WorkChip, WorkState, WorkView } from "projects.slint";
 import {
-    AccessView, FactView, LessonView, WordView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
+    AccessView, UpdateView, FactView, LessonView, WordView, MemberState, MemberView, MemoryView, MeterView, MindsView, OfferView, PetView, PlaceView, RiceView, RoutinesView, RoutineView,
     GuardView, ServerState, ServerView, SettingsPage, SettingsView, ToolsView, VoiceModelView, VoiceView,
     WakeView,
 } from "settings.slint";
@@ -24,7 +24,7 @@ export {
     BlockKind, BlockView, Exchange, Look, PermissionView, Remedy, RiceView, ServerState, ServerView, SettingsView, Theme,
     ToolState, GuardView, ToolsView, VoiceModelView, VoiceView, WakeView, FactView, MemoryView, RoutinesView, RoutineView, PastView,
     MemberState, MemberView, MeterView, MindsView, OfferView, PetView, PetWindow, PlaceView, Mood,
-    AccessView, MarkView, MarkWindow, PointWindow, ReaderWindow, GuideWindow, GuidesView, GuideView, StageView,
+    AccessView, UpdateView, MarkView, MarkWindow, PointWindow, ReaderWindow, GuideWindow, GuidesView, GuideView, StageView,
 }
 
 // Speaking: not now, being heard, being written down.
@@ -123,6 +123,7 @@ export component AppWindow inherits Window {
     in property <MindsView> minds;
     in property <PetView> pet;
     in property <AccessView> access;
+    in property <UpdateView> update;
     in property <bool> on-top: true;
     in property <bool> tucks: true;         // it has somewhere to go while it works
     in property <string> other;             // the AI that can go on in the place of this one
@@ -247,6 +248,10 @@ export component AppWindow inherits Window {
     callback pick-rice <=> settings-page.pick-rice;
     callback save-hotkey <=> settings-page.save-hotkey;
     callback quit <=> settings-page.quit;
+    callback look-for-update <=> settings-page.look-for-update;
+    callback install-update <=> settings-page.install-update;
+    callback pick-update-mode <=> settings-page.pick-update-mode;
+    callback set-on-taskbar <=> settings-page.set-on-taskbar;
     callback open-licenses <=> settings-page.open-licenses;
     callback download-voice <=> settings-page.download-voice;
     callback cancel-download <=> settings-page.cancel-download;
@@ -254,6 +259,7 @@ export component AppWindow inherits Window {
     callback remove-voice <=> settings-page.remove-voice;
     callback set-wake <=> settings-page.set-wake;
     callback learn-name <=> settings-page.learn-name;
+    callback name-it <=> settings-page.name-it;
     callback cancel-learning <=> settings-page.cancel-learning;
     callback pick-language <=> settings-page.pick-language;
     callback set-ask-at-once <=> settings-page.set-ask-at-once;
@@ -348,6 +354,7 @@ export component AppWindow inherits Window {
         root.in-projects = false;
         root.in-guides = false;
         if (root.in-settings) {
+            root.settings-tab = -1;
             root.settings-opened();
         } else {
             input.focus();
@@ -602,10 +609,11 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.ready && root.speech == Speech.none: VerticalLayout {
+                // For who has any: the others find them in all the settings, or by asking.
+                if root.speech == Speech.none && (root.in-projects || root.project != "" || root.projects.projects.length > 0): VerticalLayout {
                     alignment: center;
                     IconButton {
-                        icon: root.in-projects ? Icons.close : Icons.folder;
+                        icon: root.in-projects ? Icons.left : Icons.folder;
                         tone: root.project != "" ? Theme.accent : Theme.dim;
                         label: root.in-projects ? "Fechar os projetos" : "Projetos (Ctrl+P)";
                         clicked => {
@@ -618,7 +626,7 @@ export component AppWindow inherits Window {
                 if root.in-guides && root.speech == Speech.none: VerticalLayout {
                     alignment: center;
                     IconButton {
-                        icon: Icons.close;
+                        icon: Icons.left;
                         label: "Fechar as aulas (Ctrl+L)";
                         clicked => {
                             root.toggle-guides();
@@ -629,7 +637,7 @@ export component AppWindow inherits Window {
                 if root.started && root.speech == Speech.none: VerticalLayout {
                     alignment: center;
                     IconButton {
-                        icon: root.in-history ? Icons.close : Icons.clock;
+                        icon: root.in-history ? Icons.left : Icons.clock;
                         label: root.in-history ? "Fechar as conversas" : "Conversas (Ctrl+H)";
                         clicked => {
                             root.toggle-history();
@@ -650,24 +658,17 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.busy && root.tucks: VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        icon: Icons.down;
-                        label: "Recolher e continuar trabalhando";
-                        clicked => {
-                            root.tuck();
-                        }
-                    }
-                }
-
                 VerticalLayout {
                     alignment: center;
                     IconButton {
-                        icon: root.in-settings ? Icons.close : Icons.settings;
-                        label: root.in-settings ? "Fechar ajustes" : "Ajustes (Ctrl+,)";
+                        icon: root.in-settings ? Icons.left : Icons.settings;
+                        label: root.in-settings ? (root.settings-tab >= 0 ? "Voltar" : "Fechar ajustes") : "Ajustes (Ctrl+,)";
                         clicked => {
-                            root.toggle-settings();
+                            if (root.in-settings && root.settings-tab >= 0) {
+                                root.settings-tab = -1;
+                            } else {
+                                root.toggle-settings();
+                            }
                         }
                     }
                 }
@@ -679,12 +680,12 @@ export component AppWindow inherits Window {
                     IconButton {
                         icon: Icons.mic;
                         tone: Theme.accent;
-                        label: "Atento ao “Ei, Navi”. Clique para ver nos ajustes";
+                        label: "Atento a “" + root.voice.wake.called + "”. Clique para ver nos ajustes";
                         clicked => {
-                            root.settings-tab = 2;
                             if (!root.in-settings) {
                                 root.toggle-settings();
                             }
+                            root.settings-tab = 2;
                         }
                     }
                 }
@@ -696,7 +697,7 @@ export component AppWindow inherits Window {
                         // Open for whoever calls it, it is never out of sight.
                         tone: root.speech == Speech.listening || root.voice.wake.on ? Theme.accent : Theme.dim;
                         enabled: root.speech != Speech.writing;
-                        label: root.speech == Speech.listening ? "Pronto" : (root.voice.wake.on ? "Atento ao “Ei, Navi”. " : "") + "Falar (ou segure " + root.settings.hotkey + ")";
+                        label: root.speech == Speech.listening ? "Pronto" : (root.voice.wake.on ? "Atento a “" + root.voice.wake.called + "”. " : "") + "Falar (ou segure " + root.settings.hotkey + ")";
                         clicked => {
                             root.speak();
                         }
@@ -727,6 +728,32 @@ export component AppWindow inherits Window {
                             size: 19px;
                             source: root.busy ? Icons.stop : Icons.send;
                             color: parent.enabled ? Theme.on : Theme.dim;
+                        }
+                    }
+                }
+
+                // As any window has them.
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: 6px;
+                    IconButton {
+                        size: 30px;
+                        icon: Icons.minus;
+                        label: root.busy ? "Recolher e continuar trabalhando" : "Recolher (Esc)";
+                        clicked => {
+                            root.hide-window();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        size: 30px;
+                        icon: Icons.close;
+                        label: "Fechar o Navi";
+                        clicked => {
+                            root.quit();
                         }
                     }
                 }
@@ -956,6 +983,7 @@ export component AppWindow inherits Window {
                     minds: root.minds;
                     pet: root.pet;
                     access: root.access;
+                    update: root.update;
                     read-window => { root.read-window(); }
                     guides => { root.toggle-guides(); }
                     pasted-key <=> root.pasted-key;
@@ -1095,7 +1123,7 @@ export component TrayIcon inherits SystemTrayIcon {
     in property <bool> reads;               // it can read aloud here
     in property <bool> hears;               // the microphone is open, for whoever calls it
     icon: root.hears ? @image-url("icon-ears.png") : @image-url("icon.png");
-    tooltip: root.hears ? "Navi, atento ao “Ei, Navi”" : "Navi";
+    tooltip: root.hears ? "Navi, com o microfone aberto para quando você chamar" : "Navi";
     clicked => {
         root.open();
     }

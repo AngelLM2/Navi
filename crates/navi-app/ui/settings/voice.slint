@@ -2,7 +2,7 @@
 import { Theme, Metrics } from "../theme.slint";
 import { Icons, Icon } from "../icons.slint";
 import { Button, IconButton, Segmented, Switch, Waves } from "../controls.slint";
-import { Card, Middle, Row, Problem, Quiet } from "parts.slint";
+import { Card, Middle, Row, Problem, Quiet, ShownEdit } from "parts.slint";
 
 export struct VoiceModelView {
     id: string,
@@ -18,6 +18,8 @@ export struct VoiceModelView {
 export struct WakeView {
     on: bool,
     can: bool,              // there is a model on this computer
+    known: bool,            // it has learned how they say it
+    called: string,         // what they call it
     line: string,           // what to say now, for it to learn; empty, nothing is being learned
     step: string,           // "1 de 4"
     note: string,
@@ -54,6 +56,7 @@ export component VoicePage inherits VerticalLayout {
     in property <float> level;              // how loud the microphone is now, 0..1
     callback set-wake(bool);
     callback learn-name;
+    callback name-it(string);
     callback cancel-learning;
 
     if root.view.wake.line == "": VerticalLayout {
@@ -177,7 +180,7 @@ export component VoicePage inherits VerticalLayout {
                 Middle {
                     horizontal-stretch: 1;
                     ShownSwitch {
-                        text: "Atender quando eu disser “Ei, Navi”";
+                        text: "Vir quando eu chamar: “" + root.view.wake.called + "”";
                         shown: root.view.wake.on;
                         enabled: root.view.wake.can;
                         toggled => {
@@ -198,6 +201,32 @@ export component VoicePage inherits VerticalLayout {
 
             Quiet {
                 text: root.view.wake.note;
+            }
+        }
+
+        if root.view.wake.can: Row {
+            label: "Ele atende por";
+            HorizontalLayout {
+                spacing: 8px;
+                called := ShownEdit {
+                    shown: root.view.wake.called;
+                    accessible-label: "Como você quer chamar o Navi";
+                    accepted(text) => {
+                        root.name-it(text);
+                    }
+                }
+
+                Button {
+                    text: "Gravar";
+                    enabled: called.text != root.view.wake.called && called.text != "";
+                    clicked => {
+                        root.name-it(called.text);
+                    }
+                }
+            }
+
+            Quiet {
+                text: "Pode ser qualquer nome curto. Nomes de duas ou três sílabas, que ninguém da casa tem, funcionam melhor.";
             }
         }
 

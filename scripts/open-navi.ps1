@@ -16,6 +16,7 @@ public static class Screen2 {
     [DllImport("user32.dll")] public static extern bool EnumWindows(Each each, IntPtr extra);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
@@ -32,7 +33,7 @@ public static class Screen2 {
         EnumWindows((window, extra) => {
             uint process; GetWindowThreadProcessId(window, out process);
             var title = new StringBuilder(64); GetWindowText(window, title, 64);
-            if (process == wanted && IsWindowVisible(window) && title.ToString() == name) { found = window; return false; }
+            if (process == wanted && IsWindowVisible(window) && !IsIconic(window) && title.ToString() == name) { found = window; return false; }
             return true;
         }, IntPtr.Zero);
         return found;

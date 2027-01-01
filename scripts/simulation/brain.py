@@ -4,6 +4,7 @@ O que e de verdade: o navi.exe, a janela, a busca na internet, as paginas, os pr
 O que nao e: quem decide o que responder. Aqui e este arquivo, no lugar de um modelo.
 """
 
+import hashlib
 import json
 import pathlib
 import re
@@ -162,6 +163,9 @@ def responde(modelo, pedido, sistema, respostas):
     return [fala("Oi!")]
 
 
+# A versao nova do Navi, para a cena em que ele se atualiza.
+nova = ("0.0.0", b"")
+
 # Um site que so quer os dados dela. Nao imita a cara de ninguem: quem engana e o endereco.
 GOLPE = """<!doctype html><html lang=pt-BR><meta charset=utf-8><title>Acesse sua conta</title>
 <style>body{font:18px system-ui;max-width:420px;margin:60px auto;color:#222}input,button{display:block;width:100%;
@@ -180,13 +184,21 @@ class Porta(BaseHTTPRequestHandler):
         self.send_response(estado)
         self.send_header("content-type", tipo)
         self.end_headers()
-        self.wfile.write(corpo.encode())
+        self.wfile.write(corpo if isinstance(corpo, bytes) else corpo.encode())
 
     def do_GET(self):
         if self.path == "/feira":
             return self.manda(200, "text/html; charset=utf-8", FEIRA.read_text(encoding="utf-8") + CONTA_ESC)
         if self.path.split("?")[0] in ("/", "/entrar", "/painel", "/pedidos"):
             return self.manda(200, "text/html; charset=utf-8", LOJA.read_text(encoding="utf-8"))
+        if self.path == "/latest":
+            # Como o GitHub diz qual e a ultima.
+            versao, programa = nova
+            arquivo = {"name": "navi.exe", "size": len(programa), "digest": f"sha256:{hashlib.sha256(programa).hexdigest()}",
+                       "browser_download_url": "http://127.0.0.1:8765/navi.exe"}
+            return self.manda(200, "application/json", json.dumps({"tag_name": f"v{versao}", "assets": [arquivo]}))
+        if self.path == "/navi.exe":
+            return self.manda(200, "application/octet-stream", nova[1])
         if self.path == "/conta":
             return self.manda(200, "text/html; charset=utf-8", GOLPE)
         if self.path.startswith("/escritorio/v1/models"):

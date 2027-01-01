@@ -9,7 +9,7 @@ use std::time::Duration;
 use navi_computer::guard::{Guard, News};
 use navi_core::data::guard::Danger;
 use navi_core::data::settings::Rest;
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{App, Failure};
@@ -55,6 +55,9 @@ impl App {
     pub(super) fn listen_to_guard(self: &Rc<Self>, mut news: UnboundedReceiver<News>) -> Result<(), Failure> {
         let pet = &self.corner.window;
         pet.on_do_it(self.then(|app| {
+            if app.updates.is_asking() {
+                return app.take_the_new_one();
+            }
             let real = app.guarding.shown.borrow().as_ref().and_then(Danger::real);
             app.warning_is_over();
             if let Some(real) = real
@@ -64,12 +67,15 @@ impl App {
             }
         }));
         pet.on_hush_it(self.then(|app| {
+            if app.updates.is_asking() {
+                return app.not_now();
+            }
             let key = app.guarding.shown.borrow().as_ref().map(Danger::key);
             app.warning_is_over();
             app.settings.borrow_mut().guard.quiet.extend(key);
             app.guard_changed();
         }));
-        pet.on_close_it(self.then(|app| app.warning_is_over()));
+        pet.on_close_it(self.then(|app| if app.updates.is_asking() { app.not_now() } else { app.warning_is_over() }));
 
         let window = &self.window;
         window.on_set_guard(self.with(|app, on: bool| {
@@ -128,6 +134,8 @@ impl App {
         if self.lesson_says_it() {
             return;
         }
+        // This matters more than what the other balloon asked.
+        self.updates.asking.set(false);
         self.touched();
         if !self.is_a_pet_now() {
             self.guarding.came_out.set(true);
@@ -153,7 +161,7 @@ impl App {
         self.say_nothing();
         self.calm_down();
         // They may have put the character there meanwhile, and then it stays.
-        let has_a_place = self.rests() == Rest::Pet && !self.window.window().is_visible();
+        let has_a_place = self.rests() == Rest::Pet && !self.is_in_sight();
         if self.guarding.came_out.replace(false) && !has_a_place {
             self.hide_pet();
         }
@@ -163,7 +171,7 @@ impl App {
 /// It needs the event loop of the test of the whole app.
 #[cfg(test)]
 pub(super) fn it_warns_and_can_be_hushed(app: &Rc<App>) {
-    use slint::Model;
+    use slint::{ComponentHandle, Model};
 
     let (window, pet) = (&app.window, &app.corner.window);
     let page = |host: &str| Danger::Page {

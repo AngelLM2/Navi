@@ -24,6 +24,8 @@ export struct MemberView {
 }
 
 export struct MindsView {
+    who: string,                // the one that answers; empty, nobody does yet
+    who-note: string,
     members: [MemberView],
     plans: [MemberView],        // the programs of the plans, on or not
     offers: [OfferView],        // what else may be used, and is not on

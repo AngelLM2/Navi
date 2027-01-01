@@ -425,11 +425,14 @@ impl App {
     /// The safe is opened only for whoever is looking, or is on.
     pub(super) fn show_minds(&self) {
         let list = |views: Vec<MemberView>| ModelRc::new(VecModel::from(views));
-        let members = self.on().iter().map(|id| self.member_view(id)).collect();
+        let members: Vec<MemberView> = self.on().iter().map(|id| self.member_view(id)).collect();
+        let who = members.iter().find(|member| member.answers).cloned().unwrap_or_default();
         let plans = Program::ALL.into_iter().map(|program| self.member_view(program.id())).collect();
         let answers = self.models_view();
         let pasting = self.minds.pasting.borrow();
         self.window.set_minds(MindsView {
+            who: who.name,
+            who_note: who.note,
             members: list(members),
             plans: list(plans),
             offers: ModelRc::new(VecModel::from(self.offers())),

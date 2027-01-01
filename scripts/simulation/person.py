@@ -10,6 +10,7 @@ import math
 import os
 import pathlib
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,18 @@ def print_da_tela(nome):
 
 def navi():
     return auto.WindowControl(searchDepth=1, Name="Navi")
+
+
+def aberto(segundos=0.2):
+    """A janela dele esta a vista. Recolhida, so o botao dela fica na barra de tarefas."""
+    fim = time.time() + segundos
+    while True:
+        janela = navi()
+        if janela.Exists(0.1, 0.05) and not ctypes.windll.user32.IsIconic(janela.NativeWindowHandle):
+            return True
+        if time.time() > fim:
+            return False
+        time.sleep(0.1)
 
 
 def controle(nome, tipo=None, espera=12):
@@ -204,10 +217,10 @@ def respondeu(texto, segundos=60):
 
 def na_frente():
     """Chama o Navi pelo atalho, como ela faria."""
-    if navi().Exists(0.5, 0.1) and ctypes.windll.user32.GetForegroundWindow() == navi().NativeWindowHandle:
+    if aberto() and ctypes.windll.user32.GetForegroundWindow() == navi().NativeWindowHandle:
         return
     aperta("ctrl", "shift", "espaco")
-    assert navi().Exists(6, 0.2), "o atalho nao chamou o Navi"
+    assert aberto(6), "o atalho nao chamou o Navi"
     time.sleep(0.8)
 
 
@@ -223,6 +236,12 @@ def sossega():
         else:
             return
         time.sleep(0.8)
+
+
+def abre_os_ajustes():
+    """Primeiro vem os poucos que quase todo mundo usa; os outros ficam atras de um botao."""
+    aperta("ctrl", ",")
+    clica("Todos os ajustes")
 
 
 def tudo():
@@ -267,7 +286,8 @@ def cena(titulo):
 
 def abre_o_navi():
     # Tambem para o que o Windows abrir por ela: dois cliques num arquivo.
-    os.environ.update(NAVI_SETTINGS=str(AJUSTES), NAVI_PROGRAMS=str(PROGRAMAS))
+    # Ele so procura uma versao nova na cena dela.
+    os.environ.update(NAVI_SETTINGS=str(AJUSTES), NAVI_PROGRAMS=str(PROGRAMAS), NAVI_ATUALIZA="nunca")
     processo = subprocess.Popen([str(EXE)])
     navi().Exists(20, 0.2)
     time.sleep(1.5)
@@ -377,7 +397,7 @@ def lembra():
 
 @cena("9. Ela liga o uso do computador nos ajustes")
 def ajustes():
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("Ferramentas", None)
     espera("Pesquisar na internet")
     time.sleep(1.5)
@@ -469,7 +489,7 @@ def vira_mascote():
     aperta("esc")
     aperta("esc")
     assert mascote().Exists(6, 0.2), "o mascote nao apareceu"
-    assert not navi().Exists(0.5, 0.1), "a janela continuou aberta"
+    assert not aberto(), "a janela continuou aberta"
     na_mao = ctypes.windll.user32.GetForegroundWindow()
     assert na_mao != mascote().NativeWindowHandle, "o mascote tomou o teclado"
     time.sleep(2)
@@ -480,13 +500,13 @@ def vira_mascote():
     anda(x, y)
     ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
     ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
-    assert navi().Exists(6, 0.2), "o clique nao abriu a janela"
+    assert aberto(6), "o clique nao abriu a janela"
     assert not mascote().Exists(0.5, 0.1), "ficaram os dois"
 
 
 @cena("15. Ela liga o modo sem perguntas")
 def sem_perguntas():
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("Ferramentas", None)
     clica("Nunca perguntar", None)
     espera("um erro da IA ou uma página mal-intencionada")
@@ -523,7 +543,7 @@ def repete():
 
 @cena("17. Ela já assina o Claude: usa o plano dela, sem chave, e vê o limite")
 def plano():
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("IAs", None)
     rola_ate("Meu plano do Claude")
     clica("Meu plano do Claude")
@@ -546,7 +566,7 @@ def plano():
 
 @cena("18. A equipe: o Claude e o Gemini discutem, e ela lê tudo")
 def equipe():
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("IAs", None)
     rola_ate("As que estão ligadas também conversam entre si")
     janela = navi().BoundingRectangle
@@ -570,7 +590,7 @@ def aprende():
     aperta("ctrl", "n")
     pede("como eu gosto das planilhas?")
     respondeu("O total na última linha.")
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("Memória", None)
     rola_ate("Usar o que já veio com o Navi")
     espera("Planilhas com o total na última linha")
@@ -581,7 +601,7 @@ def aprende():
 
 @cena("20. Cola o endereço de outra IA, e o Navi descobre o que tem lá")
 def endereco_de_outra():
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("IAs", None)
     rola_ate("Chave de qualquer IA", "EditControl")
     clica("Chave de qualquer IA", "EditControl")
@@ -600,7 +620,7 @@ def endereco_de_outra():
     pede("quem é você?")
     respondeu("Sou a IA do escritório")
     # E volta para a de antes.
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     rola_ate("Usar Claude")
     clica("Usar Claude")
     rola_ate("Tirar 127.0.0.1")
@@ -725,7 +745,7 @@ def frente(janela):
 
 def vira_so_o_mascote():
     for _ in range(4):
-        if mascote().Exists(0.8, 0.2) and not navi().Exists(0.2, 0.1):
+        if mascote().Exists(0.8, 0.2) and not aberto():
             return
         # Com outra janela na frente, o Esc seria dela.
         na_frente()
@@ -749,7 +769,7 @@ def sem_voz():
     print_da_tela("23-sem-voz")
     # Nesta maquina so ha vozes em ingles. Ela escolhe uma assim mesmo.
     na_frente()
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("Acessibilidade", None)
     espera("Ler a janela de trás")
     espera("Pôr uma voz")
@@ -829,7 +849,7 @@ def aumenta():
     # E a janela do proprio Navi.
     na_frente()
     largura = navi().BoundingRectangle.width()
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("Acessibilidade", None)
     rola_ate("Grande")
     clica("Grande", None)
@@ -943,7 +963,7 @@ def ensina():
     na_frente()
     pede("vou te ensinar a baixar o relatório de dezembro")
     ate(lambda: "Faça a tarefa do seu jeito" in na_barra(), 10, lambda: f"nao comecou a gravar: {na_barra()}")
-    assert not navi().Exists(0.5, 0.1), "a janela do Navi ficou na frente"
+    assert not aberto(), "a janela do Navi ficou na frente"
     time.sleep(1.5)
     print_da_tela("28-gravando")
     desde, usado = time.time(), processador()
@@ -1176,7 +1196,7 @@ def golpe():
     toca(mascote().ButtonControl(Name="Não avisar aqui").BoundingRectangle)
     ate(lambda: "Cuidado" not in balao(), 5, lambda: f"continuou falando: {balao()}")
     na_frente()
-    aperta("ctrl", ",")
+    abre_os_ajustes()
     clica("Ferramentas", None)
     rola_ate("Não avisa mais: nubank-fatura.localhost")
     time.sleep(1)
@@ -1189,9 +1209,47 @@ def golpe():
     subprocess.run(["taskkill", "/f", "/im", "chrome.exe"], capture_output=True)
 
 
-@cena("34. As licenças do que vai dentro dele, num clique")
-def licencas():
+@cena("34. Ela só quer as cores e as letras: a primeira tela dos ajustes basta")
+def ajustes_simples():
     aperta("ctrl", ",")
+    espera("Todos os ajustes")
+    assert "Novo MCP" not in tudo() and "Modelo" not in tudo(), "mostrou demais"
+    time.sleep(1)
+    print_da_tela("34-simples")
+    largura = navi().BoundingRectangle.width()
+    clica("Maiores", None)
+    ate(lambda: navi().BoundingRectangle.width() > largura * 1.1, 6, "as letras nao cresceram")
+    time.sleep(1)
+    clica("Normais", None)
+    ate(lambda: abs(navi().BoundingRectangle.width() - largura) < 6, 6, "as letras nao voltaram")
+    aperta("esc")
+
+
+def na_barra_de_tarefas():
+    barra_dela = auto.PaneControl(searchDepth=1, ClassName="Shell_TrayWnd")
+    for item, _ in auto.WalkControl(barra_dela, maxDepth=12):
+        if item.ControlTypeName == "ButtonControl" and (item.Name or "").startswith("Navi"):
+            return item
+    return None
+
+
+@cena("35. Recolhido, ele fica na barra de tarefas, e um clique traz de volta")
+def barra_de_tarefas():
+    clica("Recolher")
+    ate(lambda: not aberto() and mascote().Exists(0.2, 0.1), 6, "nao recolheu")
+    botao = na_barra_de_tarefas()
+    assert botao is not None, "nao ha botao dele na barra de tarefas"
+    time.sleep(1)
+    print_da_tela("35-barra")
+    toca(botao.BoundingRectangle)
+    ate(aberto, 6, "o clique na barra nao trouxe a janela")
+    ate(lambda: not a_vista("Navi, mascote"), 4, "o mascote ficou junto da janela")
+    time.sleep(1)
+
+
+@cena("36. As licenças do que vai dentro dele, num clique")
+def licencas():
+    abre_os_ajustes()
     clica("Aparência", None)
     rola_ate("Licenças")
     espera("Navi 3.")
@@ -1202,7 +1260,7 @@ def licencas():
     aperta("esc")
 
 
-@cena("35. Esquecido, ele dorme no canto dele")
+@cena("37. Esquecido, ele dorme no canto dele")
 def dorme():
     for _ in range(3):
         if mascote().Exists(1, 0.2):
@@ -1213,9 +1271,45 @@ def dorme():
     time.sleep(70)
 
 
-memoria = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {processo.pid}).WorkingSet64 / 1MB"],
-                         capture_output=True, text=True).stdout.strip()
-notas.append(f"memoria do Navi no fim: {memoria} MB")
+def memoria(de):
+    """O que o Gerenciador de Tarefas mostra, e o que e so dele."""
+    return subprocess.run(["powershell", "-NoProfile", "-Command",
+                           f"$p = Get-Process -Id {de}; '{{0:N1}} MB, e {{1:N1}} MB so dele' -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB)"],
+                          capture_output=True, text=True).stdout.strip()
+
+
+notas.append(f"memoria do Navi no fim: {memoria(processo.pid)}")
+
+
+@cena("38. Saiu uma versão nova: ele avisa, e um clique troca")
+def atualiza():
+    global processo
+    processo.kill()
+    processo.wait()
+    # A "nova" e esta mesma, com outro numero por dentro.
+    atual = subprocess.run([str(EXE), "--versao"], capture_output=True, text=True).stdout.strip()
+    numero = int(re.search(r"(\d+)$", atual).group(1))
+    nova = re.sub(r"\d+$", str(numero + 1), atual)
+    assert len(nova) == len(atual), "esta troca precisa de numeros do mesmo tamanho"
+    dele = PASTA / "programa"
+    dele.mkdir(exist_ok=True)
+    shutil.copy(EXE, dele / "navi.exe")
+    brain.nova = (nova, EXE.read_bytes().replace(atual.encode(), nova.encode()))
+    os.environ["NAVI_ATUALIZA"] = "http://127.0.0.1:8765/"
+    processo = subprocess.Popen([str(dele / "navi.exe"), "--quieto"])
+    ate(lambda: "Chegou uma versão nova" in balao(), 40, lambda: f"nao avisou: {balao()}")
+    time.sleep(1.5)
+    print_da_tela("38-avisa")
+    toca(mascote().ButtonControl(Name="Atualizar agora").BoundingRectangle)
+    processo.wait(40)
+    ate(lambda: f"Atualizei para a versão {nova}" in balao(), 40, lambda: f"a nova nao abriu: {balao()}")
+    time.sleep(1)
+    print_da_tela("38-trocou")
+    assert (dele / "navi.exe").read_bytes() == brain.nova[1], "o arquivo nao e o novo"
+    ate(lambda: not (dele / "navi-anterior.exe").exists(), 15, "a versao anterior ficou la")
+    subprocess.run(["taskkill", "/f", "/im", "navi.exe"], capture_output=True)
+
+
 processo.kill()
 gravando = False
 camera.join()

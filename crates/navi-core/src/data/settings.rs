@@ -64,6 +64,7 @@ pub struct Settings {
     pub access: Access,
     pub teaching: Teaching,
     pub guard: Guarding,
+    pub updates: Updating,
 }
 
 /// Who works in the person's projects, and how.
@@ -117,6 +118,8 @@ pub struct Pet {
     pub sleeps_after: u32,
     /// It says in a balloon what it is doing and what it answered.
     pub talks: bool,
+    /// There is a button of it in the taskbar too.
+    pub taskbar: bool,
     /// Where the person left it, in the screen's pixels.
     pub place: Option<[i32; 2]>,
 }
@@ -134,6 +137,7 @@ impl Default for Pet {
             size: Self::SIZES[1],
             sleeps_after: Self::SLEEPS[1],
             talks: true,
+            taskbar: true,
             place: None,
         }
     }
@@ -150,11 +154,13 @@ pub struct Voice {
     pub ask_at_once: bool,
     /// Come when it is called by its name: the microphone stays open. Off until the person wants it.
     pub wake: bool,
+    /// What they call it; empty is “Navi”.
+    pub called: String,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Self { model: String::new(), language: "pt".to_owned(), ask_at_once: true, wake: false }
+        Self { model: String::new(), language: "pt".to_owned(), ask_at_once: true, wake: false, called: String::new() }
     }
 }
 
@@ -224,6 +230,23 @@ impl Default for Teaching {
     }
 }
 
+/// What is done about a newer Navi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Updating {
+    /// It takes the place of this one when nobody is using the computer.
+    #[default]
+    Auto,
+    /// It is brought, and waits for the person.
+    Ask,
+    /// Nobody looks for it, unless the person does.
+    Off,
+}
+
+impl Updating {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Ask, Self::Off];
+}
+
 /// The guard against tricks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -271,6 +294,7 @@ impl Default for Settings {
             access: Access::default(),
             teaching: Teaching::default(),
             guard: Guarding::default(),
+            updates: Updating::default(),
         }
     }
 }

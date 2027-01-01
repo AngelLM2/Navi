@@ -17,6 +17,7 @@ mod talk;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod update;
 mod wake;
 
 use std::cell::{Cell, RefCell};
@@ -25,7 +26,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use navi_browser::Pages;
 use navi_computer::guard::Guard;
@@ -69,6 +70,10 @@ const NARROWEST: f32 = 480.0;
 /// The hotkey held for longer than this is to speak, not to open or close.
 const HOLD: Duration = Duration::from_millis(300);
 /// The window does not wait longer than this to know where the person was.
+/// Closing it twice within this is meant.
+const INSISTS: Duration = Duration::from_secs(10);
+/// What the one before takes to close, at most.
+const HANDS_OVER: Duration = Duration::from_secs(30);
 const CONTEXT_WAIT: Duration = Duration::from_millis(250);
 const CLOSING: Duration = Duration::from_secs(4);
 
@@ -117,6 +122,13 @@ struct App {
     folder: PathBuf,
     memory: Arc<Mutex<Memory>>,
     routines: Arc<Mutex<Routines>>,
+    /// Only its button in the taskbar is left of the window.
+    away: Cell<bool>,
+    /// When the person wanted to close it in the middle of some work.
+    closing: Cell<Option<Instant>>,
+    /// It is leaving.
+    gone: Cell<bool>,
+    updates: update::Updates,
     /// At the side of the screen, beside the browser.
     aside: Cell<bool>,
     /// Which search in the old conversations is the current one.
@@ -148,7 +160,8 @@ pub fn run() -> Result<(), Failure> {
     let path = std::env::var_os("NAVI_SETTINGS").map(PathBuf::from).or_else(Settings::default_path);
     let is_quiet = std::env::args().any(|word| word == crate::QUIETLY);
     let given = std::env::args_os().skip(1).map(PathBuf::from).find(|path| guide::is_a_guide(path));
-    let Some(_only) = the_only_one(path.as_ref())? else {
+    let after_another = std::env::args().any(|word| word == crate::UPDATED);
+    let Some(only) = the_only_one(path.as_ref(), after_another)? else {
         if !is_quiet {
             guide::hand_over(&keeps::folder(path.as_deref()), given.as_deref());
         }
@@ -231,25 +244,43 @@ pub fn run() -> Result<(), Failure> {
     let quietly = is_quiet && app.window.get_ready();
     match app.rests() {
         _ if given.is_some() => given.iter().for_each(|path| app.receive(path)),
-        Rest::Pet if quietly => app.show_pet(),
-        Rest::Hidden if quietly => {}
+        rest if quietly && rest != Rest::Window => {
+            if rest == Rest::Pet {
+                app.show_pet();
+            }
+            if app.is_in_the_taskbar() {
+                app.go_to_the_taskbar();
+            }
+            app.rest_the_memory();
+        }
         _ => app.show(),
     }
+    app.look_after_updates();
     let ended = slint::run_event_loop_until_quit();
     app.wake.close();
     app.voice.close();
     let pages = app.pages.clone();
     // A browser that does not close in time is left to the person.
     let _ = app.runtime.block_on(async move { tokio::time::timeout(CLOSING, pages.close()).await });
+    // Whoever comes next waits for this.
+    drop(only);
+    app.updates.begin_the_next();
     Ok(ended?)
 }
 
 /// A second Navi would fight for the same hotkey: it leaves at once. The lock goes away with the process.
-fn the_only_one(settings: Option<&PathBuf>) -> Result<Option<File>, Failure> {
+/// `after_another`: the one before is still closing, and this one takes its place.
+fn the_only_one(settings: Option<&PathBuf>, after_another: bool) -> Result<Option<File>, Failure> {
     let folder = settings.and_then(|path| path.parent()).map_or_else(std::env::temp_dir, PathBuf::from);
     std::fs::create_dir_all(&folder)?;
     let lock = File::create(folder.join("navi.lock"))?;
-    match lock.try_lock() {
+    let until = Instant::now() + if after_another { HANDS_OVER } else { Duration::ZERO };
+    let mut locked = lock.try_lock();
+    while matches!(locked, Err(std::fs::TryLockError::WouldBlock)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(200));
+        locked = lock.try_lock();
+    }
+    match locked {
         Ok(()) => Ok(Some(lock)),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
@@ -283,6 +314,7 @@ impl App {
         let pointed = computer.as_ref().and_then(Computer::pointed);
         let (own_size, sizes) = mpsc::unbounded_channel();
         let app = Rc::new(Self {
+            updates: update::Updates::new(&folder),
             window: AppWindow::new()?,
             runtime,
             settings: RefCell::new(settings),
@@ -317,6 +349,9 @@ impl App {
             guarding: guard::Guarding::new(guard),
             teach,
             folder,
+            away: Cell::default(),
+            closing: Cell::default(),
+            gone: Cell::default(),
             aside: Cell::default(),
             looked: Cell::default(),
             context: RefCell::default(),
@@ -345,8 +380,8 @@ impl App {
         window.on_retry(app.then(App::retry));
         window.on_new_conversation(app.then(App::new_conversation));
         window.on_hide_window(app.then(App::hide));
-        // Alt+F4, or the taskbar: it goes where it always goes, and does not vanish with the ears open.
-        let close = app.then(App::hide);
+        // Alt+F4, or its button in the taskbar.
+        let close = app.then(App::close);
         window.window().on_close_requested(move || {
             close();
             slint::CloseRequestResponse::KeepWindowShown
@@ -374,6 +409,7 @@ impl App {
         app.listen_to_aloud(news)?;
         app.listen_to_guides(watched, begun)?;
         app.listen_to_guard(dangers)?;
+        app.listen_to_updates();
         app.listen_to_sizes(sizes);
         if let Some(pointed) = pointed {
             app.listen_to_pointing(pointed);
@@ -452,13 +488,14 @@ impl App {
         if self.window.get_in_settings() {
             self.load_reading_voices();
         }
-        if !self.window.window().is_visible() && !self.window.get_occupied() && self.is_for_the_guides() {
+        if !self.is_in_sight() && !self.window.get_occupied() && self.is_for_the_guides() {
             self.show_guides();
             self.window.set_in_guides(true);
         }
         if self.window.show().is_err() {
             return;
         }
+        self.away.set(false);
         self.hide_pet();
         // The browser was closed: the middle is free again.
         if self.aside.get() && !self.pages.is_open() {
@@ -470,7 +507,7 @@ impl App {
             if let Ok(window) = app.window.window().winit_window().await {
                 app.settle_size();
                 window.set_minimized(false);
-                desktop::in_taskbar(&window, app.rests() == Rest::Window);
+                desktop::in_taskbar(&window, app.is_in_the_taskbar());
                 // As a window of its own, it is where the person left it.
                 if app.rests() != Rest::Window || !app.corner.dragged.get() {
                     app.corner.dragged.set(false);
@@ -574,6 +611,7 @@ impl App {
         let settle: Rc<dyn Fn()> = Rc::new(self.then(|app| app.settle_size()));
         // And when its limits change, Slint gives the window a size in the system's measure, not in this one.
         let resize: Rc<dyn Fn()> = Rc::new(self.then(|app| app.resize(app.window.get_wanted_height())));
+        let back: Rc<dyn Fn()> = Rc::new(self.then(App::is_back_from_the_taskbar));
         let dropped = self.with(|app, path: PathBuf| app.dropped(&path));
         self.window.window().on_winit_window_event(move |window, event| {
             let again = match event {
@@ -582,6 +620,7 @@ impl App {
                     None
                 }
                 winit::event::WindowEvent::ScaleFactorChanged { .. } => Some(settle.clone()),
+                winit::event::WindowEvent::Focused(true) => Some(back.clone()),
                 winit::event::WindowEvent::Resized(size) => {
                     let is_other = (size.width as f32 - WIDTH * window.scale_factor()).abs() > 1.5;
                     // Put away, it has no size.
@@ -661,16 +700,86 @@ impl App {
             self.window.window().with_winit_window(|window| window.set_minimized(true));
             return;
         }
-        // It stays if it cannot hide.
-        let _ = self.window.hide();
+        if self.is_in_the_taskbar() {
+            self.go_to_the_taskbar();
+        } else {
+            // It stays if it cannot hide.
+            let _ = self.window.hide();
+        }
         if self.rests() == Rest::Pet {
             self.show_pet();
         }
+        self.rest_the_memory();
+    }
+
+    /// Is the window there to be seen?
+    fn is_in_sight(&self) -> bool {
+        self.window.window().is_visible() && !self.away.get()
+    }
+
+    fn is_in_the_taskbar(&self) -> bool {
+        self.rests() == Rest::Window || self.settings.borrow().pet.taskbar
+    }
+
+    /// Only its button stays, and a click on it brings the window back.
+    fn go_to_the_taskbar(self: &Rc<Self>) {
+        let window = self.window.window();
+        if window.is_visible() {
+            if window.with_winit_window(desktop::into_taskbar).is_some() {
+                self.away.set(true);
+            } else {
+                let _ = self.window.hide();
+            }
+            return;
+        }
+        // It was never seen, and the system only makes a window that is shown: nobody loses the keyboard for it.
+        let front = desktop::front();
+        if desktop::quietly(|| self.window.show()).is_err() {
+            return;
+        }
+        let app = self.clone();
+        let settled = slint::spawn_local(async move {
+            if let Ok(window) = app.window.window().winit_window().await {
+                desktop::into_taskbar(&window);
+                app.away.set(true);
+                desktop::give_front(front);
+            }
+        });
+        debug_assert!(settled.is_ok(), "there is an event loop");
+    }
+
+    /// Somebody clicked on its button in the taskbar.
+    fn is_back_from_the_taskbar(self: &Rc<Self>) {
+        let is_open = self.window.window().with_winit_window(|window| window.is_minimized() == Some(false));
+        if self.away.get() && is_open == Some(true) {
+            self.come_to_front();
+        }
+    }
+
+    /// A while after nobody uses it, what it does not need goes back to the system.
+    fn rest_the_memory(self: &Rc<Self>) {
+        let rest = self.then(|app| {
+            if !app.is_in_sight() && !app.is_at_work() {
+                desktop::give_memory_back();
+            }
+        });
+        self.updates.resting.start(slint::TimerMode::SingleShot, Duration::from_secs(20), rest);
+    }
+
+    /// The person is done with it. In the middle of some work, it asks once.
+    fn close(self: &Rc<Self>) {
+        let has_insisted = self.closing.get().is_some_and(|when| when.elapsed() < INSISTS);
+        if !(self.is_at_work() || self.lesson.is_on()) || has_insisted {
+            return self.quit();
+        }
+        self.closing.set(Some(Instant::now()));
+        self.window.set_notice("Ainda estou trabalhando. Feche de novo para parar tudo e sair.".into());
+        self.say("Ainda estou trabalhando. Feche de novo para parar tudo e sair.", false);
     }
 
     fn is_in_front(&self) -> bool {
         let window = self.window.window();
-        window.is_visible() && window.with_winit_window(|window| window.has_focus()).unwrap_or(false)
+        self.is_in_sight() && window.with_winit_window(|window| window.has_focus()).unwrap_or(false)
     }
 
     /// The hotkey. A tap calls Navi or sends it away; held, it listens until it is let go. The character
@@ -716,7 +825,9 @@ impl App {
         if self.save_later.running() {
             self.save_now();
         }
-        // It fails only when the loop is over already.
+        self.gone.set(true);
+        // It fails only when the loop is over already. Of a test, it is the loop of all of it.
+        #[cfg(not(test))]
         let _ = slint::quit_event_loop();
     }
 

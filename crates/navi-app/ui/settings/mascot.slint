@@ -12,6 +12,7 @@ export struct PetView {
     talks: bool,
     starts: bool,           // with the system
     can-start: bool,
+    on-taskbar: bool,
 }
 
 export component MascotRows inherits VerticalLayout {
@@ -22,6 +23,7 @@ export component MascotRows inherits VerticalLayout {
     callback pick-sleeps(int);
     callback set-talks(bool);
     callback set-starts(bool);
+    callback set-on-taskbar(bool);
     spacing: 16px;
 
     Card {
@@ -71,6 +73,14 @@ export component MascotRows inherits VerticalLayout {
         checked: root.view.on-top;
         toggled => {
             root.set-on-top(self.checked);
+        }
+    }
+
+    if root.view.rest != 1: Switch {
+        text: "Ícone na barra de tarefas";
+        checked: root.view.on-taskbar;
+        toggled => {
+            root.set-on-taskbar(self.checked);
         }
     }
 
