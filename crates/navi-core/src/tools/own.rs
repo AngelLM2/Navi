@@ -13,9 +13,9 @@ use crate::data::lessons::{Lessons, PROJECTS};
 use crate::data::memory::Memory;
 use crate::data::places::Places;
 use crate::data::routines::{Routine, Routines, Step};
-use crate::data::skills::Skill;
+use crate::data::skills::{self, Skill};
 use crate::data::store::lock;
-use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
+use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource, kits};
 
 const SERVER: &str = "Navi";
 
@@ -191,27 +191,30 @@ impl ToolSource for Own {
             tools.push(tool(
                 "remember",
                 "Guardar na memória",
-                "Keeps one lasting fact about the person for the next conversations, in their language, short: \
-                 \"Prefere respostas curtas\". Not what matters only now, and never secrets, documents, health or money.",
+                "Keeps one lasting fact about the person (what to call them, their work, what they like), short and in their language, without asking, \
+                 when they tell you one. Not what matters only now, and never secrets, documents, health or money.",
                 json!({"fact": {"type": "string"}}),
                 &["fact"],
             ));
-            tools.push(tool(
-                "forget",
-                "Esquecer",
-                "Forgets a fact, by its number, when the person asks or it is no longer true.",
-                json!({"number": {"type": "integer"}}),
-                &["number"],
-            ));
+            tools.push(ToolInfo {
+                kits: &[kits::SKILLS],
+                ..tool(
+                    "forget",
+                    "Esquecer",
+                    "Forgets a fact, by its number, when the person asks or it is no longer true.",
+                    json!({"number": {"type": "integer"}}),
+                    &["number"],
+                )
+            });
             tools.push(tool(
                 "learn",
                 "Aprender",
-                "Keeps how this person wants something done, from a correction of theirs: a short order that makes sense by itself, in their language, \
-                 like \"Planilhas sempre com o total na última linha\". Not facts about them (remember), nor what is only for now. \
+                "When they correct how you did something, or say how they want it from now on (“não, sempre…”, “da próxima vez…”), do it right and keep the \
+                 rule with this, without asking: a short order, in their language. Not what is only for now. \
                  Or a name that the voice wrote wrong, with heard and meant alone.",
                 json!({
                     "rule": {"type": "string"},
-                    "about": {"type": "string", "description": format!("Where it holds: an app's name in brackets, a site's host, a project's name, \"{PROJECTS}\" for any project. Leave out for everywhere")},
+                    "about": {"type": "string", "description": format!("Where it holds: an app, a site's host, a project, \"{PROJECTS}\" for any project. Leave out for everywhere")},
                     "instead_of": {"type": "integer", "description": "The number of the lesson that this one corrects"},
                     "heard": {"type": "string", "description": "As the voice wrote it"},
                     "meant": {"type": "string", "description": "As it is"},
@@ -221,6 +224,7 @@ impl ToolSource for Own {
         }
         tools.push(ToolInfo {
             permission: Permission::EachTime,
+            kits: &[kits::ROUTINES],
             ..tool(
                 "save_routine",
                 "Criar rotina",
@@ -250,6 +254,7 @@ impl ToolSource for Own {
         if self.remembers {
             tools.push(ToolInfo {
                 permission: Permission::Ask,
+                kits: &[kits::COMPUTER, kits::SITES],
                 ..tool(
                     "note_place",
                     "Anotar como um app funciona",
@@ -267,6 +272,7 @@ impl ToolSource for Own {
         if self.tables.is_some() {
             tools.push(ToolInfo {
                 permission: Permission::Ask,
+                kits: &[kits::SKILLS],
                 ..tool(
                     "save_table",
                     "Salvar uma planilha",
@@ -296,13 +302,14 @@ impl ToolSource for Own {
         }
         drop(guides);
         if !self.skills.is_empty() {
-            tools.push(tool(
+            let list = skills::told(&self.skills);
+            tools.push(ToolInfo { kits: &[kits::SKILLS], ..tool(
                 "use_skill",
                 "Usar habilidade",
-                "Reads how to do a kind of work well. Call it before starting whenever one of your skills fits.",
+                &format!("Reads how to do a kind of work well. Call it before starting, when one of these fits:\n{}", list.trim_end()),
                 json!({"name": {"type": "string", "enum": self.skills.iter().map(|skill| &skill.name).collect::<Vec<_>>()}}),
                 &["name"],
-            ));
+            )});
         }
         tools
     }

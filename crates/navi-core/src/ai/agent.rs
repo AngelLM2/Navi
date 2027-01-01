@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::Engine as _;
 use genai::chat::{ChatMessage, ChatRole, ContentPart, MessageContent, ToolResponse};
@@ -12,55 +13,29 @@ use crate::ai::bench::{Bench, told};
 pub use crate::ai::bench::{Decision, Event, Question};
 use crate::ai::chat::{ChatError, Ending, Target, without_thoughts};
 use crate::ai::conversation::{ToolUse, UseState};
+use crate::ai::pace;
 use crate::ai::program::{self, Asking, Heard, Passing, Plan, Reach};
 use crate::ai::prompt::NO_TOOLS;
 use crate::data::lessons::Lessons;
 use crate::data::places::Places;
 use crate::data::routines::Routine;
+use crate::data::store::lock;
 use crate::tools::bridge::Bridge;
 use crate::tools::{THINK_HARDER, ToolOutput, Toolbox, Trust};
 
-/// Past this, what the tools answered long ago is left out: a task of hours reads hundreds of pages.
-const MOST_READ: usize = 320_000;
+/// Past this, in letters, what the tools answered long ago is left out. It is read again at each step.
+const MOST_READ: usize = 60_000;
 /// The last answers of tools always stay.
-const STILL_FRESH: usize = 14;
-const LEFT_OUT: &str = "(Left out, because it was long ago. Read it again if you need it.)";
+const STILL_FRESH: usize = 6;
+/// It is quicker to wait this much than to begin again with another model.
+const MOMENT: Duration = Duration::from_secs(8);
+/// More than this, and the person is told instead.
+const LONGEST_WAIT: Duration = Duration::from_secs(75);
+const MOST_WAITS: usize = 8;
 
 /// A task that needs more rounds than this is going in circles. Left alone to work, it may be long.
 fn most_rounds(trust: Trust) -> usize {
     if trust == Trust::Ask { 60 } else { 400 }
-}
-
-/// Takes the old readings out, all at once and not a little each time: a provider reads again for full
-/// price whatever comes after a change.
-fn tidy(messages: &mut [ChatMessage]) {
-    let size = |message: &ChatMessage| -> usize {
-        message.content.tool_responses().iter().map(|response| response.content.len()).sum::<usize>()
-            + if message.role == ChatRole::User { 6000 * message.content.binaries().len() } else { 0 }
-    };
-    if messages.iter().map(size).sum::<usize>() < MOST_READ {
-        return;
-    }
-    let tools: Vec<usize> = (0..messages.len()).filter(|at| messages[*at].role == ChatRole::Tool).collect();
-    let Some(&until) = tools.len().checked_sub(STILL_FRESH).and_then(|at| tools.get(at)) else { return };
-    for (at, message) in messages[..until].iter_mut().enumerate() {
-        // The picture of a tool comes in a message of its own, right after its answer.
-        let of_a_tool = message.role == ChatRole::User && at > 0 && tools.contains(&(at - 1));
-        if message.role != ChatRole::Tool && !of_a_tool {
-            continue;
-        }
-        let parts = std::mem::take(&mut message.content).into_parts().into_iter().map(|part| match part {
-            ContentPart::ToolResponse(mut response) => {
-                if response.content.len() > 400 {
-                    response.content = LEFT_OUT.to_owned();
-                }
-                ContentPart::ToolResponse(response)
-            }
-            ContentPart::Binary(_) => ContentPart::from_text(LEFT_OUT),
-            part => part,
-        });
-        message.content = parts.collect();
-    }
 }
 
 #[derive(Debug)]
@@ -118,28 +93,58 @@ pub async fn answer(work: Work, events: mpsc::UnboundedSender<Event>) -> Result<
     let client = target.client()?;
     let already = messages.len();
     let mut with_tools = !toolbox.is_empty() || stronger.is_some();
+    let mut toolbox = toolbox.with_rules(&lock(&lessons).of_kits());
+    // What was asked is the last thing in its message: before it goes what was sent along.
+    if let Some(asked) =
+        messages.last().and_then(|message| message.content.texts().last().map(|text| (*text).to_owned()))
+    {
+        toolbox.expect(&asked);
+    }
     let mut bench =
         Bench::new(toolbox, granted, trust, tainted, Some(target.clone()), (places, lessons), events.clone());
     let mut forgetful = false;
     let mut swapped = false;
+    let (mut waits, mut shrunk) = (0, BTreeSet::new());
     // Taking over because the other one is out is only for this answer.
     let mut for_good = strong;
     let mut tokens = [0; 2];
 
     for _ in 0..most_rounds(trust) {
-        tidy(&mut messages);
+        pace::tidy(&mut messages, MOST_READ, STILL_FRESH);
         target.model = stronger.clone().filter(|_| strong).unwrap_or_else(|| light.clone());
         let tools = if with_tools { bench.toolbox.offered(stronger.is_some()) } else { Vec::new() };
         let system = if with_tools { system.clone() } else { format!("{system}{NO_TOOLS}") };
+        let always = system.len() + if with_tools { bench.toolbox.weight(stronger.is_some()) } else { 0 };
+        let sent = pace::fitting(&target.model, &messages, always);
         let said = AtomicBool::new(false);
         let say = |piece| {
             said.store(true, Ordering::Relaxed);
             drop(events.send(Event::Piece(piece)));
         };
-        let step = match target.step(&client, &messages, &system, &tools, &mut forgetful, say).await {
+        let step = match target.step(&client, &sent, &system, &tools, &mut forgetful, say).await {
             // Some small local models know no tools: they still can talk.
             Err(ChatError::Other(why)) if with_tools && why.contains("does not support tools") => {
                 with_tools = false;
+                continue;
+            }
+            // By itself it was more than a minute takes: now that this is known, less is sent.
+            Err(ChatError::Wait(pace))
+                if pace.is_too_large() && !said.load(Ordering::Relaxed) && shrunk.insert(target.model.clone()) =>
+            {
+                pace::learn(&target.model, pace.limit.unwrap_or_default());
+                continue;
+            }
+            Err(ChatError::Wait(pace))
+                if !pace.is_too_large()
+                    && !said.load(Ordering::Relaxed)
+                    && waits < MOST_WAITS
+                    && (pace.wait <= MOMENT || (swapped || stronger.is_none()) && pace.wait <= LONGEST_WAIT) =>
+            {
+                if let Some(limit) = pace.limit {
+                    pace::learn(&target.model, limit);
+                }
+                waits += 1;
+                bench.waits(pace.wait, target.provider.name()).await;
                 continue;
             }
             // Each model has its own limit: the other one may still answer.
@@ -237,6 +242,7 @@ async fn by_plan(work: Work, plan: &Plan, events: mpsc::UnboundedSender<Event>) 
     let Work { target, system, messages, toolbox, granted, trust, tainted, places, lessons, mut thread, .. } = work;
     let found = toolbox.found().clone();
     let has_tools = !toolbox.is_empty();
+    let toolbox = toolbox.with_rules(&lock(&lessons).of_kits());
     let bench = Bench::new(toolbox, granted, trust, tainted, None, (places, lessons), events.clone());
     let outside = bench.outside.clone();
     let bench = Arc::new(tokio::sync::Mutex::new(bench));
@@ -352,27 +358,4 @@ pub async fn follow(work: Work, title: &str, routine: &Routine, events: mpsc::Un
     let thinker = Some(target).filter(|target| target.plan.is_none() && !target.model.is_empty());
     let mut bench = Bench::new(toolbox, granted, trust, tainted, thinker, (places, lessons), events);
     bench.run_steps(title, routine.steps.clone(), routine.items.clone()).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_long_task_forgets_what_it_read_long_ago() {
-        let read = |id: usize, size: usize| {
-            ChatMessage::tool(MessageContent::from(ToolResponse::new(format!("c{id}"), "x".repeat(size))))
-        };
-        let mut messages = vec![ChatMessage::user("faça")];
-        messages.extend((0..30).map(|id| read(id, 20_000)));
-        messages.push(read(30, 10));
-        tidy(&mut messages);
-        let size = |message: &ChatMessage| message.content.tool_responses()[0].content.len();
-        assert!(messages[1..=17].iter().all(|message| size(message) == LEFT_OUT.len()));
-        assert!(messages[18..31].iter().all(|message| size(message) == 20_000), "the last ones stay");
-        let before = messages.clone();
-        tidy(&mut messages);
-        assert_eq!(before.len(), messages.len());
-        assert_eq!(size(&messages[20]), 20_000, "and then nothing changes for a while");
-    }
 }

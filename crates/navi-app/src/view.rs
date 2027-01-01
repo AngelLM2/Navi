@@ -347,6 +347,7 @@ pub fn show_answer(answer: &[Part], shown: &VecModel<BlockView>) {
 
 pub fn remedy(error: &ChatError) -> Remedy {
     match error {
+        ChatError::Wait(_) if error.is_over() => Remedy::Settings,
         ChatError::NoKey(_)
         | ChatError::NoModel
         | ChatError::NoPlace
@@ -362,6 +363,7 @@ pub fn remedy(error: &ChatError) -> Remedy {
         | ChatError::ProviderDown(_)
         | ChatError::Offline(_)
         | ChatError::FreeMinuteOver
+        | ChatError::Wait(_)
         | ChatError::OllamaOff
         | ChatError::Other(_) => Remedy::Retry,
     }

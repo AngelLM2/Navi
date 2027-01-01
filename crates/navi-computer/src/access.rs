@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
+use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource, kits};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -78,6 +78,7 @@ fn tool(name: &str, title: &str, description: &str, properties: Value, required:
     ToolInfo {
         title: title.to_owned(),
         permission: Permission::Free,
+        kits: &[kits::ALOUD],
         judged: true,
         ..ToolInfo::new(SERVER, name, description, schema)
     }

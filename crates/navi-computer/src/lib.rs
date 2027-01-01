@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use futures::future::BoxFuture;
 use image::RgbaImage;
 use navi_core::tools::internet::Internet;
-use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
+use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource, kits};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
@@ -275,6 +275,7 @@ fn tool(name: &str, title: &str, grant: &str, description: &str, properties: Val
         title: title.to_owned(),
         permission: Permission::AskEachConversation,
         grant: grant.to_owned(),
+        kits: &[kits::COMPUTER],
         judged: true,
         ..ToolInfo::new(SERVER, name, description, schema)
     }

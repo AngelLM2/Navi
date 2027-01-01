@@ -6,13 +6,14 @@ use futures::StreamExt;
 use genai::adapter::AdapterKind;
 use genai::chat::{
     CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatRole, ChatStreamEvent, ContentPart, MessageContent,
-    StopReason, Tool, ToolCall,
+    ReasoningEffort, StopReason, Tool, ToolCall,
 };
 use genai::resolver::{AuthData, Endpoint, ProviderConfig, ServiceTargetResolver};
 use genai::{Client, Headers, ServiceTarget};
 use serde_json::{Value, json};
 
 use crate::ai::companies::Proof;
+use crate::ai::pace::Pace;
 use crate::ai::program::{Plan, Program};
 use crate::ai::provider::Provider;
 
@@ -84,6 +85,8 @@ pub enum ChatError {
     FreeDayOver,
     #[error("O uso grátis tem limite por minuto. Espere um minuto e tente de novo.")]
     FreeMinuteOver,
+    #[error("{0}")]
+    Wait(Pace),
     #[error("O modelo “{0}” não vê imagens. Pergunte sem a imagem, ou escolha outro nos ajustes.")]
     Blind(String),
     #[error("{} está com problemas agora. Tente de novo.", .0.name())]
@@ -107,14 +110,21 @@ pub enum ChatError {
 impl ChatError {
     /// It will not answer again so soon, but another AI may. One that is only busy is not over.
     pub fn is_over(&self) -> bool {
+        let is_long = |pace: &Pace| pace.wait > Duration::from_secs(300);
         matches!(self, Self::FreeDayOver | Self::PlanOver { .. } | Self::NoCredit(_))
+            || matches!(self, Self::Wait(pace) if is_long(pace))
     }
 
     /// Another model of the same provider may still answer.
     pub(crate) fn is_of_the_model(&self) -> bool {
         matches!(
             self,
-            Self::Busy | Self::FreeDayOver | Self::FreeMinuteOver | Self::UnknownModel(_) | Self::ProviderDown(_)
+            Self::Busy
+                | Self::FreeDayOver
+                | Self::FreeMinuteOver
+                | Self::Wait(_)
+                | Self::UnknownModel(_)
+                | Self::ProviderDown(_)
         )
     }
 }
@@ -290,6 +300,10 @@ impl Target {
             .with_capture_tool_calls(true)
             .with_capture_reasoning_content(true)
             .with_capture_usage(true);
+        // The light one answers small questions: thinking long about them costs more than all the rest.
+        if self.model.contains("gpt-oss") && self.strong.as_ref() != Some(&self.model) {
+            options = options.with_reasoning_effort(ReasoningEffort::Low);
+        }
         if self.adapter() == AdapterKind::OpenAIResp {
             options = for_openai(options);
         }
@@ -359,7 +373,13 @@ impl Target {
             genai::Error::ChatResponse { body, .. } => return ChatError::Other(message_in(&body.to_string())),
             other => return ChatError::Other(short(&other.to_string())),
         };
-        self.means(status, &body)
+        let after = error.headers().and_then(|headers| headers.get("retry-after")?.to_str().ok()?.parse().ok());
+        let pace = Pace::read(&body, after.map(Duration::from_secs));
+        match (self.means(status, &body), pace) {
+            (ChatError::Busy | ChatError::FreeMinuteOver, Some(pace)) => ChatError::Wait(pace),
+            (_, Some(pace)) if status == Some(413) => ChatError::Wait(pace),
+            (told, _) => told,
+        }
     }
 
     /// What an error of the provider's means for the person; without a number, it was not reached.

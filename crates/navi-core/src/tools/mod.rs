@@ -2,6 +2,7 @@
 
 pub(crate) mod bridge;
 pub mod internet;
+pub mod kits;
 pub mod login;
 pub mod mcp;
 pub mod own;
@@ -15,6 +16,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+
+use kits::{KITS, MORE_TOOLS};
 
 /// Up to this many, the model sees them all. Beyond it a model starts to pick wrong, and the
 /// descriptions alone fill its memory: it searches instead.
@@ -79,6 +82,8 @@ pub struct ToolInfo {
     /// What it does is there in the next conversations.
     pub lasting: bool,
     pub longest: Duration,
+    /// The kits it comes in (see [`kits`]); none, it is always there. Only for Navi's own.
+    pub kits: &'static [&'static str],
     /// Its source looks at each use and says when it is serious. Of the others nothing is known but what
     /// they are called.
     pub judged: bool,
@@ -99,6 +104,7 @@ impl ToolInfo {
             pictures: false,
             lasting: false,
             longest: LONGEST,
+            kits: &[],
             judged: false,
         }
     }
@@ -333,13 +339,14 @@ fn repeat_tool(thinks: bool) -> (String, Value) {
 #[derive(Clone, Default)]
 pub struct Toolbox {
     entries: Vec<Entry>,
+    /// What searches brought, and the kits that are open.
     found: BTreeSet<String>,
 }
 
 impl Toolbox {
     /// `own`: Navi's own tools. `found`: what searches brought earlier in this conversation.
     pub fn new(own: &[Arc<dyn ToolSource>], others: &[Arc<dyn ToolSource>], found: BTreeSet<String>) -> Self {
-        let mut taken = BTreeSet::from([FIND_TOOLS, THINK_HARDER, REPEAT].map(str::to_owned));
+        let mut taken = BTreeSet::from([FIND_TOOLS, MORE_TOOLS, THINK_HARDER, REPEAT].map(str::to_owned));
         let mut entries = Vec::new();
         for (sources, own) in [(own, true), (others, false)] {
             for source in sources {
@@ -373,6 +380,61 @@ impl Toolbox {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
+    /// What is known of doing well what a kit is for goes with its first tool, and costs nothing until then.
+    #[must_use]
+    pub fn with_rules(mut self, rules: &[(&str, String)]) -> Self {
+        for (kit, rules) in rules.iter().filter(|(_, rules)| !rules.trim().is_empty()) {
+            if let Some(first) = self.entries.iter_mut().find(|entry| entry.own && entry.info.kits.contains(kit)) {
+                first.info.description = format!("{}\n\nDone well:\n{}", first.info.description, rules.trim_end());
+            }
+        }
+        self
+    }
+
+    fn has(&self, kit: &str) -> bool {
+        self.entries.iter().any(|entry| entry.own && entry.info.kits.contains(&kit))
+    }
+
+    fn is_open(&self, kit: &str) -> bool {
+        self.found.contains(&kits::mark(kit))
+    }
+
+    /// The kits that what was asked will surely need.
+    pub(crate) fn expect(&mut self, asked: &str) {
+        let said: Vec<String> = words(asked).collect();
+        // A project, another AI or a skill is also called by its own name.
+        let is_named = |kit: &str| {
+            [kits::PROJECTS, kits::TEAM, kits::SKILLS].contains(&kit)
+                && self.entries.iter().filter(|entry| entry.own && entry.info.kits.contains(&kit)).any(|entry| {
+                    let mut names = Vec::new();
+                    choices(&entry.info.schema, &mut names);
+                    names.iter().flat_map(|name| words(name)).any(|word| word.len() > 2 && said.contains(&word))
+                })
+        };
+        let needed = KITS.iter().filter(|kit| self.has(kit.id) && (kit.is_for(&said) || is_named(kit.id)));
+        let needed: Vec<&str> = needed.map(|kit| kit.id).collect();
+        self.found.extend(needed.into_iter().map(kits::mark));
+    }
+
+    /// Brings a kit into the model's sight, and says what is in it.
+    pub(crate) fn bring(&mut self, kit: &str) -> String {
+        let Some(kit) = KITS.iter().find(|known| known.id == kit.trim() && self.has(known.id)) else {
+            let there: Vec<&str> = KITS.iter().filter(|kit| self.has(kit.id)).map(|kit| kit.id).collect();
+            return format!("There is no such kit. There are: {}.", there.join(", "));
+        };
+        self.found.insert(kits::mark(kit.id));
+        let names = self.entries.iter().filter(|entry| entry.own && entry.info.kits.contains(&kit.id));
+        format!("Now available to call: {}.", names.map(|entry| entry.id.as_str()).collect::<Vec<_>>().join(", "))
+    }
+
+    fn is_in_sight(&self, entry: &Entry, searches: bool) -> bool {
+        if entry.own {
+            entry.info.kits.is_empty() || entry.info.kits.iter().any(|kit| self.is_open(kit))
+        } else {
+            !searches || self.found.contains(&entry.id)
+        }
+    }
+
     fn searches(&self) -> bool {
         self.entries.iter().filter(|entry| !entry.own).count() > ALL_AT_ONCE
     }
@@ -396,13 +458,18 @@ impl Toolbox {
         listed
     }
 
+    /// How much of a question these tools take, in letters: a token is about four.
+    pub fn weight(&self, helped: bool) -> usize {
+        serde_json::to_string(&self.offered(helped)).map_or(0, |text| text.len())
+    }
+
     /// What the model has in sight now. `helped`: there is a stronger model to hand over to.
     pub(crate) fn offered(&self, helped: bool) -> Vec<genai::chat::Tool> {
         let searches = self.searches();
         let mut offered: Vec<genai::chat::Tool> = self
             .entries
             .iter()
-            .filter(|entry| !searches || entry.own || self.found.contains(&entry.id))
+            .filter(|entry| self.is_in_sight(entry, searches))
             .map(|entry| {
                 genai::chat::Tool::new(entry.id.clone())
                     .with_description(entry.info.description.clone())
@@ -428,7 +495,26 @@ impl Toolbox {
                     })),
             );
         }
-        if !self.entries.is_empty() {
+        let closed: Vec<&kits::Kit> = KITS.iter().filter(|kit| self.has(kit.id) && !self.is_open(kit.id)).collect();
+        if !closed.is_empty() {
+            let lines: Vec<String> = closed.iter().map(|kit| format!("- {}: {}", kit.id, kit.about)).collect();
+            offered.push(
+                genai::chat::Tool::new(MORE_TOOLS)
+                    .with_description(format!(
+                        "You see only some of your tools. This brings the others, a kit at a time. Call it at once, without a word about it, \
+                         whenever the request needs one, and always before saying that you cannot do something:\n{}",
+                        lines.join("\n")
+                    ))
+                    .with_schema(json!({
+                        "type": "object",
+                        "properties": {"kit": {"type": "string", "enum": closed.iter().map(|kit| kit.id).collect::<Vec<_>>()}},
+                        "required": ["kit"],
+                    })),
+            );
+        }
+        // Nothing is done many times over with a search.
+        let acts = [kits::COMPUTER, kits::SITES, kits::SKILLS, kits::ROUTINES].iter().any(|kit| self.is_open(kit));
+        if acts || self.entries.iter().any(|entry| !entry.own) {
             let (description, schema) = repeat_tool(true);
             offered.push(genai::chat::Tool::new(REPEAT).with_description(description).with_schema(schema));
         }
@@ -436,11 +522,9 @@ impl Toolbox {
             offered.push(
                 genai::chat::Tool::new(THINK_HARDER)
                     .with_description(
-                        "Hands this request to a stronger model, which starts it over with the same conversation and tools. \
-                         Call it alone and first, before writing anything, when the request needs research in several sources, \
-                         several steps in apps or on pages, more than a few lines of code, careful reasoning or mathematics, \
-                         a text that matters, or when the person asks you to think harder. \
-                         Do not call it for conversation, quick questions, one search, short texts, translations or opening something: those are yours.",
+                        "Hands this request to a stronger model, with the same conversation and tools. Call it alone and first when it needs \
+                         several sources or steps, more than a few lines of code, careful reasoning or mathematics, a text that matters, \
+                         or when they ask you to think harder. Not for talk, quick questions, one search, short texts, translations or opening something.",
                     )
                     .with_schema(json!({"type": "object", "properties": {}})),
             );
@@ -494,6 +578,19 @@ impl Toolbox {
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
         scored.into_iter().take(FOUND).map(|(_, entry)| entry).collect()
+    }
+}
+
+/// The values that something in this may take, when they are only some.
+fn choices(schema: &Value, found: &mut Vec<String>) {
+    match schema {
+        Value::Object(fields) => {
+            let all = fields.get("enum").and_then(Value::as_array);
+            found.extend(all.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+            fields.values().for_each(|value| choices(value, found));
+        }
+        Value::Array(all) => all.iter().for_each(|value| choices(value, found)),
+        _ => {}
     }
 }
 

@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::data::places::Place;
 use crate::data::store::plain;
+use crate::tools::kits;
 
 #[derive(Debug, Deserialize)]
 struct Note {
@@ -24,6 +25,9 @@ struct Notes {
 #[derive(Debug, Default, Deserialize)]
 struct Lessons {
     sempre: Vec<String>,
+    computador: Vec<String>,
+    sites: Vec<String>,
+    leitura: Vec<String>,
     projetos: Vec<String>,
 }
 
@@ -37,6 +41,8 @@ pub(crate) struct Base {
     /// By each of the names it may have.
     pub places: BTreeMap<String, Place>,
     pub always: Vec<String>,
+    /// What goes with the tools of each kit, and only then.
+    pub kits: [(&'static str, Vec<String>); 3],
     pub projects: Vec<String>,
     /// As it is heard, and as it is written.
     pub words: Vec<(String, String)>,
@@ -51,7 +57,13 @@ pub(crate) static BASE: LazyLock<Base> = LazyLock::new(|| {
     let places = notes.unwrap_or_default().into_iter().flat_map(|Note { ids, name, notes }| {
         ids.into_iter().map(move |id| (plain(&id), Place { name: name.clone(), notes: notes.clone() }))
     });
-    Base { places: places.collect(), always: lessons.sempre, projects: lessons.projetos, words: words.palavras }
+    Base {
+        places: places.collect(),
+        always: lessons.sempre,
+        kits: [(kits::COMPUTER, lessons.computador), (kits::SITES, lessons.sites), (kits::ALOUD, lessons.leitura)],
+        projects: lessons.projetos,
+        words: words.palavras,
+    }
 });
 
 /// How much there is, for the person: lessons, and apps and sites.
@@ -60,7 +72,8 @@ pub fn size() -> (usize, usize) {
     let mut names: Vec<&str> = base.places.values().map(|place| place.name.as_str()).collect();
     names.sort_unstable();
     names.dedup();
-    (base.always.len() + base.projects.len(), names.len())
+    let of_kits: usize = base.kits.iter().map(|(_, lessons)| lessons.len()).sum();
+    (base.always.len() + of_kits + base.projects.len(), names.len())
 }
 
 /// All of it, to be read by the person.
@@ -80,7 +93,13 @@ mod tests {
     #[test]
     fn all_that_came_is_read() {
         let base = &*BASE;
-        assert!(base.places.len() > 25 && base.always.len() >= 10 && base.projects.len() >= 7 && base.words.len() > 15);
+        assert!(
+            base.places.len() > 25
+                && base.always.len() >= 3
+                && base.kits.iter().all(|(_, lessons)| !lessons.is_empty())
+                && base.projects.len() >= 7
+                && base.words.len() > 15
+        );
         assert_eq!(base.places["excel"].name, "Excel");
         assert_eq!(base.places["web whatsapp com"].name, base.places["whatsapp"].name);
         for (id, place) in &base.places {
@@ -88,7 +107,7 @@ mod tests {
         }
         // They go with every conversation.
         let all: usize = base.always.iter().map(String::len).sum();
-        assert!(all < 2200, "{all}");
+        assert!(all < 500, "{all}");
         for (heard, meant) in &base.words {
             assert!(!heard.is_empty() && heard == &heard.to_lowercase() && heard != meant, "{heard}");
         }

@@ -111,6 +111,12 @@ impl Lessons {
         self.written(base, &[""])
     }
 
+    /// What came with Navi of doing well what the tools of each kit are for.
+    pub fn of_kits(&self) -> Vec<(&'static str, String)> {
+        let base = if self.with_base { BASE.kits.as_slice() } else { &[] };
+        base.iter().map(|(kit, lessons)| (*kit, self.written(lessons, &[]))).collect()
+    }
+
     /// Those for work in this project.
     pub fn told_in(&self, project: &str) -> String {
         let base = if self.with_base { BASE.projects.as_slice() } else { &[] };

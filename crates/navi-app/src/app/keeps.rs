@@ -12,7 +12,6 @@ use navi_core::data::base;
 use navi_core::data::history::{self, Saved};
 use navi_core::data::lessons;
 use navi_core::data::routines::{Routine, Routines};
-use navi_core::data::skills;
 use navi_core::tools::{ToolOutput, Trust};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -247,7 +246,6 @@ impl App {
             day: view::today(),
             facts: if settings.memory { lock(&self.memory).told() } else { String::new() },
             lessons: if settings.memory { lock(&self.lessons).told() } else { String::new() },
-            skills: skills::told(&skills::all(Some(&self.skills_folder()))),
             routines: lock(&self.routines).told(),
             guides: if self.computer.is_some() { lock(&self.guides).told() } else { String::new() },
             alone: settings.trust == Trust::Full,

@@ -16,7 +16,7 @@ use navi_core::code::snapshot::Changes;
 use navi_core::code::worker::Worker;
 use navi_core::data::history;
 use navi_core::data::settings::Code;
-use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
+use navi_core::tools::{Permission, ToolInfo, ToolOutput, ToolSource, kits};
 use serde_json::{Map, Value, json};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -50,6 +50,7 @@ impl ToolSource for Workshop {
         vec![ToolInfo {
             title: "Trabalhar num projeto".to_owned(),
             permission: Permission::Ask,
+            kits: &[kits::PROJECTS],
             judged: true,
             ..ToolInfo::new(
                 "Projetos",

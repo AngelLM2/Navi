@@ -14,12 +14,12 @@ use crate::tools::mcp::{self, ConnectError, Connected, Server};
 use crate::tools::{Permission, ToolInfo, ToolOutput, ToolSource};
 
 const SERVER: &str = "Internet";
-const RESULTS: usize = 8;
+const RESULTS: usize = 5;
 const MOST_PAGES: usize = 5;
 /// Then the other one is asked.
 const PATIENCE: Duration = Duration::from_secs(25);
 /// What a model gets of one search or reading.
-const LONGEST: usize = 24_000;
+const LONGEST: usize = 12_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Places {

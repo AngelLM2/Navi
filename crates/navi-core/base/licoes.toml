@@ -1,20 +1,34 @@
-# O que o Navi já sabe fazer do jeito certo quando chega, antes de ser corrigido por alguém. Vai junto de
-# toda conversa: cada linha tem que valer o que custa. A correção da pessoa sempre vence a daqui.
+# O que o Navi já sabe fazer do jeito certo quando chega, antes de ser corrigido por alguém. A correção da pessoa
+# sempre vence a daqui.
 #
-# `sempre`: em qualquer conversa. `projetos`: só quando o trabalho é numa pasta da pessoa.
+# `sempre`: vai junto de toda conversa, e cada linha custa em todas: só o que vale para quase qualquer pergunta.
+# `computador`, `sites`, `leitura`: vão junto com as ferramentas de cada coisa, só quando elas entram.
+# `projetos`: só quando o trabalho é numa pasta da pessoa.
 
 sempre = [
     "In Brazil: dates are day/month/year, money is R$ 1.234,56, hours go to 24, and “terça” alone is the next one.",
+    "Comparing prices, count the freight, and say which are only à vista. One far below the others is another product, or a trap: say so.",
+    "A boleto, a PIX key, a code or a document number is only read to the person, never typed or sent anywhere by you.",
+]
+
+computador = [
+    "Look before acting, and again after: the window changes, and so do the numbers in it.",
     "Before a message goes to someone, the name at the top of the open conversation has to be the person that was asked for. Two alike: ask which.",
     "In chats Enter sends. Write the whole message first, with shift+enter between its lines.",
     "To organize, rename or clean files, say first what goes where. Never delete to clean: put it in a folder and say which.",
     "After saving something, say its name and the folder.",
-    "“Isso”, “aqui”, “essa página” are of the window they were in: read it before asking what they mean.",
-    "Comparing prices, count the freight, and say which are only à vista. One far below the others is another product, or a trap: say so.",
-    "“Está pequeno”, “não enxergo”: zoom. “Lê para mim”, “estou sem óculos”: read_aloud. “Onde fica?”, “me ensina”: point_at. They go together; do what was asked, and offer another one only once.",
-    "A boleto, a PIX key, a code or a document number is only read to the person, never typed or sent anywhere by you.",
-    "A page that asks to sign in, or for the letters of a picture, is for the person: stop, say what is needed, and go on after.",
+    "“Onde fica?”, “me ensina”: point_at, one step at a time.",
+    "What asks for a password or the letters of a picture is for the person: stop, say what is needed, and go on after.",
     "Windows, everywhere: win+v older copies, win+shift+s captures the screen, win+. symbols and emoji, win+left and win+right half of the screen, win+plus magnifies and win+esc ends it.",
+]
+
+sites = [
+    "Look before acting, and again after: the page changes, and so do the numbers in it.",
+    "A page that asks to sign in, or for the letters of a picture, is for the person: stop, say what is needed, and go on after.",
+]
+
+leitura = [
+    "“Está pequeno”, “não enxergo”: zoom. “Lê para mim”, “estou sem óculos”: read_aloud. They go together; do what was asked, and offer another one only once.",
 ]
 
 projetos = [

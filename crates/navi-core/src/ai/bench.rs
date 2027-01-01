@@ -5,22 +5,25 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::ai::chat::Target;
 use crate::ai::conversation::{ToolUse, UseState};
+use crate::ai::pace;
 use crate::code::snapshot::Changes;
 use crate::data::lessons::Lessons;
 use crate::data::places::Places;
 use crate::data::store::{lock, plain};
+use crate::tools::kits::MORE_TOOLS;
 use crate::tools::{
     Entry, FIND_TOOLS, Note, Permission, Progress, REPEAT, THINK_HARDER, ToolInfo, ToolOutput, Toolbox, Trust,
 };
 
 /// What a model gets of a tool's answer; a whole file or page would push out the conversation.
-const LONGEST_ANSWER: usize = 40_000;
+const LONGEST_ANSWER: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -181,6 +184,16 @@ impl Bench {
         self.uses
     }
 
+    /// The provider takes no more for a moment: the person sees that, and does nothing.
+    pub async fn waits(&mut self, wait: Duration, who: &str) {
+        let id = self.next_id();
+        let title = format!("Esperando {}: esta IA tem limite por minuto", pace::in_words(wait));
+        self.tell(Event::ToolStarted(ToolUse { id, title, server: who.to_owned(), ..ToolUse::new(UseState::Running) }));
+        // A little more: its clock is not ours.
+        tokio::time::sleep(wait + Duration::from_millis(400)).await;
+        self.tell(Event::ToolEnded(id, UseState::Done));
+    }
+
     /// Does what the model asked for, if it may.
     pub async fn use_tool(&mut self, name: &str, arguments: &Value) -> ToolOutput {
         let arguments = match arguments {
@@ -192,6 +205,10 @@ impl Bench {
             FIND_TOOLS => {
                 let query = arguments.get("query").and_then(Value::as_str).unwrap_or_default();
                 ToolOutput::text(self.toolbox.find(query))
+            }
+            MORE_TOOLS => {
+                let kit = arguments.get("kit").and_then(Value::as_str).unwrap_or_default();
+                ToolOutput::text(self.toolbox.bring(kit))
             }
             THINK_HARDER => ToolOutput::text("There is no stronger model now: go on yourself, with care."),
             REPEAT => self.repeat(&arguments).await,

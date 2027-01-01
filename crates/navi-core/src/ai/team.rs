@@ -13,7 +13,7 @@ use crate::ai::chat::{ChatError, Target};
 use crate::ai::program::{self, Asking, Heard, Reach};
 use crate::data::store::lock;
 use crate::data::usage::Usage;
-use crate::tools::{Permission, Progress, ToolInfo, ToolOutput, ToolSource};
+use crate::tools::{Permission, Progress, ToolInfo, ToolOutput, ToolSource, kits};
 
 const SERVER: &str = "Equipe";
 const LONGEST: Duration = Duration::from_secs(45 * 60);
@@ -185,6 +185,7 @@ impl ToolSource for Team {
                 title: title.to_owned(),
                 permission,
                 longest: LONGEST,
+                kits: &[kits::TEAM],
                 ..ToolInfo::new(
                     SERVER,
                     name,

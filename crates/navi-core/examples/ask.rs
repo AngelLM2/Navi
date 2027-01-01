@@ -31,7 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let internet = Arc::new(Internet::default());
     internet.heard(&question);
     let skills = skills::all(None);
-    let system = prompt::system(&Told { skills: skills::told(&skills), ..Told::default() });
+    let system = prompt::system(&Told::default());
     let own = Own { skills, remembers: true, ..Own::default() };
     let sources: [Arc<dyn ToolSource>; 2] = [Arc::new(own), internet];
     let toolbox = Toolbox::new(&sources, &[], BTreeSet::new());

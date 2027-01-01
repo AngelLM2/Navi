@@ -212,6 +212,78 @@ async fn a_model_without_tools_still_talks() {
 }
 
 #[tokio::test]
+async fn navi_waits_for_the_minute_and_not_the_person() {
+    let full = "on tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000. Please try again in 120ms.";
+    let full = (429, json!({"error": {"message": full}}).to_string());
+    let seen = run(vec![full.clone(), full, says("Oi.")], &[], Vec::new()).await;
+    assert!(seen.result.is_ok(), "{:?}", seen.result);
+    assert_eq!((seen.text.as_str(), seen.asked.len()), ("Oi.", 3));
+    assert_eq!(seen.states, [UseState::Running, UseState::Done, UseState::Running, UseState::Done], "it is seen");
+
+    // Too long to be waited for: they are told when it comes back.
+    let day = "on tokens per day (TPD): Limit 200000, Used 199999, Requested 2000. Please try again in 14m3s.";
+    let seen = run(vec![(429, json!({"error": {"message": day}}).to_string())], &[], Vec::new()).await;
+    let said = seen.result.expect_err("it is over").to_string();
+    assert!(said.contains("volta em 15 minutos"), "{said}");
+}
+
+#[tokio::test]
+async fn what_is_too_large_is_sent_smaller() {
+    let large =
+        "Request too large on tokens per minute (TPM): Limit 2000, Requested 9000, please reduce your message size";
+    let (target, asked) = provider(vec![(413, json!({"error": {"message": large}}).to_string()), says("Sim.")]).await;
+    let target = Target { model: "pequeno".into(), ..target };
+    let mut conversation = Conversation::default();
+    conversation.ask(&"antiga ".repeat(2000), Vec::new());
+    conversation.answer("certo");
+    conversation.ask("e agora?", Vec::new());
+    let (events, _news) = mpsc::unbounded_channel();
+    let report = answer(Work { target, messages: conversation.messages("m"), ..Work::default() }, events).await;
+    assert!(report.is_ok(), "{report:?}");
+    let asked = asked.lock().expect("asked").clone();
+    let sizes: Vec<usize> = asked.iter().map(|asked| asked["messages"].to_string().len()).collect();
+    assert!(sizes[0] > 14_000 && sizes[1] < 2000, "{sizes:?}");
+    assert!(asked[1]["messages"].to_string().contains("e agora?"));
+}
+
+#[tokio::test]
+async fn a_kit_comes_when_it_is_needed() {
+    /// As the hands on the computer.
+    struct Hands;
+    impl ToolSource for Hands {
+        fn tools(&self) -> Vec<ToolInfo> {
+            let look = ToolInfo::new("Computador", "read_window", "Reads the window", json!({"type": "object"}));
+            vec![ToolInfo { kits: &[navi_core::tools::kits::COMPUTER], permission: Permission::Free, ..look }]
+        }
+        fn call(&self, _: &str, _: Map<String, Value>) -> BoxFuture<'_, ToolOutput> {
+            Box::pin(async { ToolOutput::text("um botão") })
+        }
+    }
+    let ask = async |question: &str, answers: Vec<(u16, String)>| {
+        let (target, asked) = provider(answers).await;
+        let mut conversation = Conversation::default();
+        conversation.ask(question, Vec::new());
+        let (events, _news) = mpsc::unbounded_channel();
+        let toolbox = Toolbox::new(&[Arc::new(Hands)], &[], BTreeSet::new());
+        let report = answer(Work { target, messages: conversation.messages("m"), toolbox, ..Work::default() }, events);
+        let found = report.await.expect("an answer").found;
+        let names = |asked: &Value| -> Vec<String> {
+            let tools = asked["tools"].as_array().cloned().unwrap_or_default();
+            tools.iter().filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned)).collect()
+        };
+        (asked.lock().expect("asked").iter().map(names).collect::<Vec<_>>(), found)
+    };
+    // Nobody spoke of the computer: only the way to it goes along. The model asks for it, and has it.
+    let bring = calls(&[("more_tools", json!({"kit": "computer"}))]);
+    let (seen, found) = ask("o que é isto?", vec![bring, says("Um botão.")]).await;
+    assert_eq!(seen[0], ["more_tools"]);
+    assert_eq!(seen[1], ["Computador__read_window", "repeat"]);
+    assert!(found.contains("kit:computer"), "the next questions have it too");
+    let (seen, _) = ask("o que tem nesta janela?", vec![says("Um botão.")]).await;
+    assert_eq!(seen[0], ["Computador__read_window", "repeat"], "nobody has to ask");
+}
+
+#[tokio::test]
 async fn going_in_circles_ends() {
     let answers = vec![calls(&[("casa__abrir", json!({}))]); 60];
     let seen = run(answers, &["casa/abrir"], Vec::new()).await;

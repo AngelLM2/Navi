@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use futures::future::BoxFuture;
 use navi_core::tools::internet::{self, Internet};
 use navi_core::tools::risk;
-use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, called};
+use navi_core::tools::{Permission, Picture, ToolInfo, ToolOutput, ToolSource, called, kits};
 use serde_json::{Map, Value, json};
 
 use browser::{Browser, Now};
@@ -278,6 +278,7 @@ impl ToolSource for Pages {
             title: title.to_owned(),
             permission: Permission::AskEachConversation,
             grant: GRANT.to_owned(),
+            kits: &[kits::SITES],
             judged: true,
             ..ToolInfo::new(
                 SERVER,
